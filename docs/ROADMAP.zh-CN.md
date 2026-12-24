@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-25  
-基线版本：`v1.5.0`  
+基线版本：`v1.6.0`  
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -17,6 +17,8 @@
 - 2026-12-25：M1-8 任务预算与模型兼容已完成（v1.4.9）：单任务支持 Token / 金额 / 轮数 / 时长预算，超限在工具执行前或模型调用间自动停止并写预算事件与中文原因；非法 tool_calls 与空响应统一校验并自动纠正重试 2 次，仍失败给出中文报错；新增 7 家国内主流 OpenAI 兼容厂商预设与设置页三步接入；工作区输入栏新增预算面板与任务卡预算徽标。
 - 2026-12-25：M2-1 增量代码索引 + M2-4 repomap 升级已完成（v1.5.0）：采用官方 tree-sitter 绑定解析 Go / TS / TSX / JS / Python，按文件 hash 增量解析，符号 / 调用与类型引用 / import 写入独立 SQLite（重启不丢）；支持忽略目录、分层 `.gitignore`、大小/数量上限与语法错误容错；新增 `codeindex` 工具与 5 个 HTTP API；`repomap` 移除旧正则实现，改为索引驱动并输出模块摘要、入口文件、测试映射、热点调用/依赖与文件符号地图，支持关键词与子目录过滤；1 万文件实测首次约 1.9 秒、增量约 0.18 秒。
 
+- 2026-12-25：M2-2 语义代码搜索已完成（v1.6.0）：在增量索引上新增代码块与 SQLite FTS5 全文索引，自实现中英文分词（camelCase/snake_case/路径 + 中文单字/二元组），关键词检索完全本地；新增 `codeindex search`（自然语言/关键词，结果带文件、行号、符号与片段）与 `embed`（用户自带 OpenAI 兼容 `/embeddings` 分批生成向量）；用户级 BYOK 设置默认关闭，开启后做关键词 + 向量混合检索，关闭、未生成向量或上游失败自动退回关键词；旧索引首次打开自动补建代码块；前端设置页新增「代码语义搜索」区；1 万文件首次索引约 3.5 秒、增量约 0.17 秒。
+
 ## 0. 结论先行
 
 Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对话与工作区智能体、bwrap 严格沙箱、bash AST 策略、MCP 官方 Go SDK、Skills / hooks / Python 插件、工作流、改试卷、记忆、资料库、PWA 离线、Go SDK、badseed-cli、备份恢复与线上运维都有真实实现，不是空壳。
@@ -25,7 +27,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 1. **真实浏览器操作与视觉验收**：没有内置浏览器 / 截图 / 点击 / DOM 检查工具。
 2. **长任务运行治理**：多智能体并行（v1.4.4）、持久队列/步骤级断点恢复（v1.4.5）、交互式 PTY 终端（v1.4.6）、沙箱网络/资源治理（v1.4.7）、提示注入/工具输出隔离（v1.4.8）与任务预算/模型兼容（v1.4.9）已补齐；仍缺更强提示注入隔离与子智能体级细粒度预算联动等。
-3. **代码理解与 IDE 级能力**：增量代码索引与索引驱动 repomap 已补齐（v1.5.0）；仍缺语义代码搜索（M2-2）与 LSP 全量能力（workspace symbols / rename / code actions）。
+3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）与语义代码搜索（v1.6.0）已补齐；仍缺 LSP 全量能力（workspace symbols / rename / code actions，M2-3）。
 4. **工作流编排深度**：现有顺序工作流够用，但缺并行、条件分支、失败重试、超时、Webhook/事件触发与模板生态。
 5. **记忆与知识库检索**：仍是分词 + 同义词评分，缺 SQLite FTS5 / 向量混合检索、索引管理、归档/回收站、来源追溯。
 6. **插件生态分发与治理**：有 Agent Plugins 1.0 专项市场，但缺远程目录、版本更新、校验签名、权限清单与插件 UI 承载规范。
@@ -113,7 +115,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | ID | 任务 | 具体做法 | 依赖/生态 | 验收 |
 |---|---|---|---|---|
 | M2-1 ✅ | 增量代码索引（v1.5.0 已完成） | 已用官方 tree-sitter 绑定解析 Go / TS / TSX / JS / Python；按文件 mtime/size/hash 增量更新符号、调用与类型引用、import；独立 SQLite 持久化，支持分层 `.gitignore`、忽略目录、大小/数量上限与语法错误容错；提供 `codeindex` 工具与 HTTP API | tree-sitter go-tree-sitter + 官方语法模块，无正则语言解析 | 1 万文件实测首次索引约 1.9 秒、增量约 0.18 秒；重启后状态保留 |
-| M2-2 | 语义代码搜索 | SQLite FTS5 关键词 + 可选用户 embedding 模型向量检索（sqlite-vec 或等价成熟方案）；结果带文件/行号/符号；BYOK、隐私优先，可关闭 | SQLite FTS5 / sqlite-vec | 自然语言问“登录限流在哪”能返回相关文件与行号；关闭 embedding 时仍可关键词检索 |
+| M2-2 ✅ | 语义代码搜索（v1.6.0 已完成） | 代码块 + SQLite FTS5 关键词检索（中文单字/二元组 + ASCII camelCase/snake_case/路径拆词，本地零联网），结果带文件/行号/区间/符号/片段；可选用户自带 embedding 模型（复用已保存模型来源的 OpenAI 兼容 `/embeddings`，默认关闭、BYOK）做向量 + 关键词混合检索，关闭/未向量化/失败自动退回关键词；`codeindex search` / `embed` 工具与设置页配置、测试、分批生成向量；向量为归一化 float32 BLOB 存独立索引库；旧索引自动补建代码块 | 复用 modernc SQLite FTS5（已验证支持 MATCH/bm25）与现有 BYOK 模型存储/SSRF 防护客户端；不引入额外向量库依赖 | `TestKeywordSearchChineseAndEnglish` 覆盖“登录限流在哪”返回 `auth/login.go` 行号与中文片段；关闭 embedding 仍可关键词检索；`TestHybridSearchByokEmbeddingLifecycle` 用伪 embedding 验证排序、回退与模型切换；API 测试用本地假 `/embeddings` 服务验证 BYOK/关闭不联网/失败回退；1 万文件首次约 3.5 秒、增量约 0.17 秒 |
 | M2-3 | LSP 能力补齐 | 增加 workspace/symbol、documentSymbol、rename、codeAction、references 批量、诊断缓存；`format` 优先 LSP 返回 edits；LSP 配置向导 | 已有 `go.lsp.dev/jsonrpc2`；复用 `.badseed/lsp.json` | rename/codeAction 在真实 Go/TS 项目可用；未安装 server 时有明确安装指引 |
 | M2-4 ✅ | repomap 升级（v1.5.0 已完成） | 旧正则 `repomap` 已删除；改为自动增量更新索引后生成代码地图，含模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，支持关键词（含正文命中）与子目录过滤 | 复用 M2-1 `codeindex` 索引 | 1 万文件索引后稳定生成；可按关键词/目录过滤；单次构建增量约 0.18 秒 |
 | M2-5 | 多项目工作区 | 用户可创建/切换多个项目目录，每个项目独立 `AGENTS.md`、策略、索引、依赖与产物；工作区 UI 项目切换器 | 复用 projects 表与 workspace.Root | 同一账号两个项目并行任务互不串文件；切换项目状态不混 |

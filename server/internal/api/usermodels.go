@@ -166,7 +166,12 @@ func (a *API) handleAddUserModelsBatch(w http.ResponseWriter, r *http.Request, u
 }
 
 func (a *API) handleDeleteUserModel(w http.ResponseWriter, r *http.Request, u store.User) {
-	_ = a.st.DeleteUserModel(u.ID, r.PathValue("id"))
+	id := r.PathValue("id")
+	if cfg, err := a.st.GetCodeSearchSettings(u.ID); err == nil && cfg.UserModelID == id {
+		// 删掉被语义代码搜索引用的模型时，一并关闭向量配置，避免留下失效引用。
+		_ = a.st.ResetCodeSearchSettings(u.ID)
+	}
+	_ = a.st.DeleteUserModel(u.ID, id)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

@@ -158,8 +158,8 @@ func formatCodeIndexStatus(st codeindex.RootStatus) string {
 	if st.Truncated {
 		trunc = "；已达扫描上限，只覆盖部分文件"
 	}
-	return fmt.Sprintf("代码索引已建立：%d 个文件 / %d 行，%d 个符号，%d 条调用与类型引用，%d 条 import；语言 %s；上次耗时 %d ms，更新时间 %s%s。",
-		st.Files, st.Lines, st.Symbols, st.Refs, st.Imports, langs, st.DurationMs,
+	return fmt.Sprintf("代码索引已建立：%d 个文件 / %d 行，%d 个符号，%d 条调用与类型引用，%d 条 import，%d 个可搜索代码块（已向量化 %d）；语言 %s；上次耗时 %d ms，更新时间 %s%s。关键词搜索可用 codeindex action=search 直接查询。",
+		st.Files, st.Lines, st.Symbols, st.Refs, st.Imports, st.Chunks, st.Embedded, langs, st.DurationMs,
 		time.Unix(st.UpdatedAt, 0).Format("2006-01-02 15:04:05"), trunc)
 }
 
@@ -190,12 +190,12 @@ func formatCodeIndexReport(rep codeindex.Report) string {
 		trunc = fmt.Sprintf("；已达上限（max_files=%d）或总读取上限，索引只覆盖部分文件", rep.MaxFiles)
 	}
 	fmt.Fprintf(&b, "- 本次扫描 %d 个源码文件：解析 %d、复用 %d、删除 %d、跳过 %d%s\n", rep.Files, rep.Parsed, rep.Reused, rep.Removed, rep.Skipped, trunc)
-	fmt.Fprintf(&b, "- 索引内共 %d 个文件 / %d 行：%d 个符号，%d 条调用与类型引用，%d 条 import\n", rep.IndexedFiles, rep.Lines, rep.Symbols, rep.Refs, rep.Imports)
+	fmt.Fprintf(&b, "- 索引内共 %d 个文件 / %d 行：%d 个符号，%d 条调用与类型引用，%d 条 import，%d 个可搜索代码块（已向量化 %d）\n", rep.IndexedFiles, rep.Lines, rep.Symbols, rep.Refs, rep.Imports, rep.Chunks, rep.Embedded)
 	fmt.Fprintf(&b, "- 语言：%s；耗时 %d ms；更新时间 %s\n", codeindexLangSummary(rep.Languages), rep.DurationMs, time.Unix(rep.UpdatedAt, 0).Format("2006-01-02 15:04:05"))
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func (a *API) runCodeIndexTool(ctx context.Context, root string, args map[string]any) agentToolOutcome {
+func (a *API) runCodeIndexTool(ctx context.Context, u store.User, root string, args map[string]any) agentToolOutcome {
 	action := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
 	if action == "" {
 		action = "status"
@@ -333,7 +333,80 @@ func (a *API) runCodeIndexTool(ctx context.Context, root string, args map[string
 			fmt.Fprintf(&b, "%s:%d  → %s\n", im.Path, im.Line, im.Module)
 		}
 		return agentToolOutcome{Summary: label, Output: strings.TrimRight(b.String(), "\n")}
+	case "search":
+		q := strings.TrimSpace(argStr(args, "query"))
+		if q == "" {
+			q = strings.TrimSpace(argStr(args, "q"))
+		}
+		if q == "" {
+			return agentToolOutcome{Summary: "搜索代码", Output: "缺少 query（自然语言问题或关键词，例如“登录限流在哪”或 loginRateLimit）", IsError: true}
+		}
+		mode := strings.ToLower(strings.TrimSpace(argStr(args, "mode")))
+		if mode == "" {
+			mode = "auto"
+		}
+		if mode != "auto" && mode != "keyword" && mode != "hybrid" {
+			return agentToolOutcome{Summary: "搜索代码", Output: "mode 只支持 auto / keyword / hybrid", IsError: true}
+		}
+		pathPrefix := strings.TrimSpace(argStr(args, "path"))
+		if strings.Contains(pathPrefix, "..") {
+			return agentToolOutcome{Summary: "搜索代码", Output: "path 不能包含 ..", IsError: true}
+		}
+		limit := argInt(args, "limit")
+		if limit <= 0 {
+			limit = 8
+		}
+		if limit > 30 {
+			limit = 30
+		}
+		if _, err := codeindex.BuildContext(ctx, dbPath, root, codeindex.DefaultBuildOptions()); err != nil {
+			return agentToolOutcome{Summary: "搜索代码", Output: "先更新代码索引失败：" + err.Error(), IsError: true}
+		}
+		opts := codeindex.SearchOptions{Mode: mode, Limit: limit, PathPrefix: pathPrefix}
+		if mode != "keyword" {
+			if emb, _, eff := a.codeSearchEmbedder(u); eff.Effective && emb != nil {
+				opts.Embedder = emb
+				opts.EmbeddingModel = emb.embName
+			}
+		}
+		srep, err := codeindex.Search(ctx, dbPath, root, q, opts)
+		if err != nil {
+			return agentToolOutcome{Summary: "搜索代码", Output: "代码搜索失败：" + err.Error(), IsError: true}
+		}
+		label := "搜索代码 · " + truncRunes(q, 24)
+		if len(srep.Results) == 0 {
+			label = "搜索代码（无结果）· " + truncRunes(q, 24)
+		}
+		return agentToolOutcome{Summary: label, Output: formatCodeSearchReport(srep)}
+	case "embed":
+		if u.ID == 0 {
+			return agentToolOutcome{Summary: "生成代码向量", Output: "当前上下文没有用户账号，无法读取代码向量配置", IsError: true}
+		}
+		emb, cfg, eff := a.codeSearchEmbedder(u)
+		if !eff.Effective || emb == nil {
+			return agentToolOutcome{Summary: "生成代码向量", Output: "尚未开启或未配置好向量检索：" + firstNonEmpty(eff.Reason, "请先到设置里开启并选择 embedding 模型"), IsError: true}
+		}
+		limit := argInt(args, "limit")
+		if limit <= 0 {
+			limit = 64
+		}
+		if limit > 512 {
+			return agentToolOutcome{Summary: "生成代码向量", Output: "limit 最大 512", IsError: true}
+		}
+		if _, err := codeindex.BuildContext(ctx, dbPath, root, codeindex.DefaultBuildOptions()); err != nil {
+			return agentToolOutcome{Summary: "生成代码向量", Output: "先更新代码索引失败：" + err.Error(), IsError: true}
+		}
+		erep, err := codeindex.EmbedPending(ctx, dbPath, root, cfg.EmbeddingModel, emb, limit)
+		if err != nil {
+			return agentToolOutcome{Summary: "生成代码向量", Output: "生成代码向量失败：" + err.Error(), IsError: true}
+		}
+		out := fmt.Sprintf("已生成代码向量：本次 %d 个代码块（%d 批），模型 %s；索引共 %d 个代码块，已向量化 %d，待处理 %d；耗时 %d ms。",
+			erep.Embedded, erep.Batches, erep.Model, erep.Total, erep.Total-erep.Pending, erep.Pending, erep.DurationMs)
+		if erep.Pending > 0 {
+			out += fmt.Sprintf("\n还有 %d 个代码块未向量化，可再次调用 codeindex action=embed（可传 limit）继续。", erep.Pending)
+		}
+		return agentToolOutcome{Summary: fmt.Sprintf("生成代码向量（%d 块，剩余 %d）", erep.Embedded, erep.Pending), Output: out}
 	default:
-		return agentToolOutcome{Summary: "代码索引", Output: "不支持的 action：" + action + "；可用 build / status / symbols / refs / imports", IsError: true}
+		return agentToolOutcome{Summary: "代码索引", Output: "不支持的 action：" + action + "；可用 build / status / symbols / refs / imports / search / embed", IsError: true}
 	}
 }

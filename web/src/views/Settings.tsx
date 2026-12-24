@@ -3,6 +3,7 @@ import { centerActiveTab } from "../ux"
 import { api, type AutoModelInfo, type Me, type Model } from "../api"
 import { IconTrash } from "../components/Icons"
 import { toast } from "sonner"
+import { CodeSearchSettings } from "../components/CodeSearchSettings"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { openFeedback } from "../components/FeedbackDialog"
 import { disablePush, enablePush, getPushStatus, pushSupported, type PushStatus } from "../push"
@@ -1241,6 +1242,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                 <p className="small muted" style={{ marginBottom: 0 }}>开启联网搜索时，会优先使用你保存的来源；没有就自动用平台配置。</p>
               </div>
             )}
+            <CodeSearchSettings models={myModels} />
           </div>
 
           {models.some((m) => !m.mine) && (() => {

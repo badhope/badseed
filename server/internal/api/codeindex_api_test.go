@@ -1,6 +1,7 @@
 package api
 
 import (
+	"badseed.local/internal/store"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -30,42 +31,42 @@ func TestCodeIndexAgentToolAndHTTPAPI(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, ".gitignore"), []byte("web/*.test.ts\n"), 0o644)
 
 	// 智能体工具：build → status → symbols → refs → imports
-	out := a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "build"})
+	out := a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "build"})
 	if out.IsError || !strings.Contains(out.Output, "解析 2") || !strings.Contains(out.Output, "代码索引已更新") {
 		t.Fatalf("build tool output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "status"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "status"})
 	if out.IsError || !strings.Contains(out.Output, "代码索引已建立") || !strings.Contains(out.Output, "符号") {
 		t.Fatalf("status output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "symbols", "query": "Greet"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "symbols", "query": "Greet"})
 	if out.IsError || !strings.Contains(out.Output, "pkg/greet.go") || !strings.Contains(out.Output, "method") || !strings.Contains(out.Output, "Greeter.Greet") {
 		t.Fatalf("symbols output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "refs", "name": "Greet"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "refs", "name": "Greet"})
 	if out.IsError || !strings.Contains(out.Output, "[调用]") || !strings.Contains(out.Output, "pkg/greet.go") {
 		t.Fatalf("refs output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "imports", "module": "strings"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "imports", "module": "strings"})
 	if out.IsError || !strings.Contains(out.Output, "pkg/greet.go") || !strings.Contains(out.Output, "→ strings") {
 		t.Fatalf("imports output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "symbols", "query": "IgnoredFn"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "symbols", "query": "IgnoredFn"})
 	if out.IsError || strings.Contains(out.Output, "web/ignored.test.ts") {
 		t.Fatalf("gitignored file should not be indexed: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "refs"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "refs"})
 	if !out.IsError {
 		t.Fatalf("refs without name should fail: %+v", out)
 	}
 
 	// 增量：只改一个文件。
 	_ = os.WriteFile(filepath.Join(root, "pkg", "greet.go"), []byte("package pkg\n\nfunc NewThing() int { return 1 }\n"), 0o644)
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "build"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "build"})
 	if out.IsError || !strings.Contains(out.Output, "解析 1") || !strings.Contains(out.Output, "复用 1") {
 		t.Fatalf("incremental output unexpected: %+v", out)
 	}
-	out = a.runCodeIndexTool(context.Background(), root, map[string]any{"action": "symbols", "query": "NewThing"})
+	out = a.runCodeIndexTool(context.Background(), store.User{}, root, map[string]any{"action": "symbols", "query": "NewThing"})
 	if out.IsError || !strings.Contains(out.Output, "NewThing") {
 		t.Fatalf("new symbol missing: %+v", out)
 	}

@@ -126,6 +126,23 @@ func agentToolReplaySafe(name string) bool {
 	return false
 }
 
+// agentToolCallReplaySafe 在工具级判断上再排除会消耗用户自带模型额度的操作（如 codeindex embed），
+// 断点恢复时宁可让模型先确认，也不重复请求 embedding 服务。
+func agentToolCallReplaySafe(name, arguments string) bool {
+	if !agentToolReplaySafe(name) {
+		return false
+	}
+	if name == "codeindex" {
+		var args map[string]any
+		if json.Unmarshal([]byte(arguments), &args) == nil {
+			if act, _ := args["action"].(string); strings.EqualFold(strings.TrimSpace(act), "embed") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func interruptedToolNotice(name string) string {
 	return fmt.Sprintf("上次服务中断时，%s 正在执行，结果未知。为避免重复写文件或重复执行命令，系统没有自动重试。请先检查工作区里的实际状态，确认后再决定是否重新调用。", name)
 }

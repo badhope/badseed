@@ -115,6 +115,9 @@ func Open(dataDir string) (*Store, error) {
 	if err := s.migrateUserModels(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateCodeSearch(); err != nil {
+		return nil, err
+	}
 	if err := s.migrateAssistants(); err != nil {
 		return nil, err
 	}

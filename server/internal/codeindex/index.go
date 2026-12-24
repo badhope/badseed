@@ -24,6 +24,7 @@ const (
 	DefaultMaxFiles     = 20000
 	DefaultMaxFileSize  = 1 << 20   // 单文件 1 MiB
 	DefaultMaxTotalSize = 256 << 20 // 单次扫描读取上限 256 MiB
+	chunkVersion        = 2         // 代码块 + FTS 索引结构版本；旧索引首次打开时会自动重建代码块
 )
 
 // BuildOptions 控制一次索引的上限；默认值足以覆盖 1 万文件级项目。
@@ -52,6 +53,8 @@ type Report struct {
 	Symbols      int            `json:"symbols"`
 	Refs         int            `json:"refs"`
 	Imports      int            `json:"imports"`
+	Chunks       int            `json:"chunks"`
+	Embedded     int            `json:"embedded"`
 	Lines        int            `json:"lines"`
 	Languages    map[string]int `json:"languages"`
 	DurationMs   int64          `json:"duration_ms"`
@@ -72,6 +75,8 @@ type RootStatus struct {
 	Symbols      int            `json:"symbols"`
 	Refs         int            `json:"refs"`
 	Imports      int            `json:"imports"`
+	Chunks       int            `json:"chunks"`
+	Embedded     int            `json:"embedded"`
 	Languages    map[string]int `json:"languages,omitempty"`
 	MaxFiles     int            `json:"max_files"`
 	LastError    string         `json:"last_error,omitempty"`
@@ -138,8 +143,27 @@ func migrate(db *sql.DB) error {
 			refs INTEGER NOT NULL DEFAULT 0,
 			imports INTEGER NOT NULL DEFAULT 0,
 			languages TEXT NOT NULL DEFAULT '{}',
-			last_error TEXT NOT NULL DEFAULT ''
+			last_error TEXT NOT NULL DEFAULT '',
+			chunk_version INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS ci_chunks(
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			root TEXT NOT NULL,
+			path TEXT NOT NULL,
+			lang TEXT NOT NULL DEFAULT '',
+			start_line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL,
+			symbol TEXT NOT NULL DEFAULT '',
+			kind TEXT NOT NULL DEFAULT '',
+			content TEXT NOT NULL,
+			tokens TEXT NOT NULL DEFAULT '',
+			embedding BLOB,
+			embedding_model TEXT NOT NULL DEFAULT '',
+			embedded_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_ci_chunks_root_path ON ci_chunks(root, path)`,
+		`CREATE INDEX IF NOT EXISTS idx_ci_chunks_root_embed ON ci_chunks(root, embedding_model)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS ci_search_fts USING fts5(tokens, symbols, path, tokenize='unicode61')`,
 		`CREATE TABLE IF NOT EXISTS ci_files(
 			root TEXT NOT NULL,
 			path TEXT NOT NULL,
@@ -193,7 +217,33 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("初始化代码索引表失败：%w", err)
 		}
 	}
+	// v1.5.0 之前的 ci_roots 没有 chunk_version 列；补列后旧索引会在下一次构建时自动补建代码块。
+	if err := ensureColumn(db, "ci_roots", "chunk_version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("升级代码索引表失败：%w", err)
+	}
 	return nil
+}
+
+func ensureColumn(db *sql.DB, table, column, def string) error {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
+	return err
 }
 
 var builtinSkipDirs = map[string]bool{
@@ -331,6 +381,10 @@ func BuildContext(ctx context.Context, dbPath, root string, opts BuildOptions) (
 
 	rep := Report{Root: canon, MaxFiles: opts.MaxFiles, Languages: map[string]int{}}
 
+	var oldChunkVersion int
+	_ = db.QueryRow(`SELECT COALESCE(chunk_version,0) FROM ci_roots WHERE root=?`, canon).Scan(&oldChunkVersion)
+	needChunkMigrate := oldChunkVersion < chunkVersion
+
 	// 1. 走盘收集候选文件，应用内置忽略目录、分层 .gitignore 与大小/数量上限。
 	var candidates []candidate
 	truncated := false
@@ -456,7 +510,7 @@ func BuildContext(ctx context.Context, dbPath, root string, opts BuildOptions) (
 		sum := sha256.Sum256(raw)
 		hash := hex.EncodeToString(sum[:])
 		old, hasOld := existing[c.Path]
-		if !opts.Force && hasOld && old.Hash == hash && old.Err == "" {
+		if !opts.Force && !needChunkMigrate && hasOld && old.Hash == hash && old.Err == "" {
 			rep.Reused++
 			rep.Languages[c.Lang]++
 			if old.Size != c.Size || old.Mod != c.Mod {
@@ -502,6 +556,9 @@ func BuildContext(ctx context.Context, dbPath, root string, opts BuildOptions) (
 				return Report{}, err
 			}
 		}
+		if err := replaceFileChunks(ctx, tx, canon, c.Path, c.Lang, raw, parsed.Symbols); err != nil {
+			return Report{}, err
+		}
 	}
 
 	// 3. 清理已经不存在的文件（只在没有触发数量上限时执行，避免把没扫到的文件误删）。
@@ -514,6 +571,9 @@ func BuildContext(ctx context.Context, dbPath, root string, opts BuildOptions) (
 			_, _ = delRef.Exec(canon, p)
 			_, _ = delImp.Exec(canon, p)
 			if _, err := delFile.Exec(canon, p); err == nil {
+				if err := deleteFileChunks(ctx, tx, canon, p); err != nil {
+					return Report{}, err
+				}
 				rep.Removed++
 			}
 		}
@@ -525,20 +585,28 @@ func BuildContext(ctx context.Context, dbPath, root string, opts BuildOptions) (
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM ci_symbols WHERE root=?`, canon).Scan(&rep.Symbols)
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM ci_refs WHERE root=?`, canon).Scan(&rep.Refs)
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM ci_imports WHERE root=?`, canon).Scan(&rep.Imports)
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM ci_chunks WHERE root=?`, canon).Scan(&rep.Chunks)
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM ci_chunks WHERE root=? AND embedding IS NOT NULL AND length(embedding)>0`, canon).Scan(&rep.Embedded)
 	_ = tx.QueryRow(`SELECT COALESCE(SUM(lines),0) FROM ci_files WHERE root=?`, canon).Scan(&rep.Lines)
 
 	rep.DurationMs = time.Since(start).Milliseconds()
 	rep.UpdatedAt = time.Now().Unix()
 	langJSON, _ := json.Marshal(rep.Languages)
-	_, err = tx.Exec(`INSERT INTO ci_roots(root,updated_at,duration_ms,files,parsed,skipped,truncated,lines,symbols,refs,imports,languages,last_error)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'')
+	newCV := chunkVersion
+	if rep.Truncated {
+		// 截断扫描时可能有文件没被重新分块，保留旧的版本标记，下次完整构建再补。
+		newCV = oldChunkVersion
+	}
+	_, err = tx.Exec(`INSERT INTO ci_roots(root,updated_at,duration_ms,files,parsed,skipped,truncated,lines,symbols,refs,imports,languages,last_error,chunk_version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'',?)
 		ON CONFLICT(root) DO UPDATE SET
 			updated_at=excluded.updated_at, duration_ms=excluded.duration_ms, files=excluded.files,
 			parsed=excluded.parsed, skipped=excluded.skipped, truncated=excluded.truncated,
 			lines=excluded.lines, symbols=excluded.symbols, refs=excluded.refs,
-			imports=excluded.imports, languages=excluded.languages, last_error=''`,
+			imports=excluded.imports, languages=excluded.languages, last_error='',
+			chunk_version=MAX(ci_roots.chunk_version, excluded.chunk_version)`,
 		canon, rep.UpdatedAt, rep.DurationMs, rep.IndexedFiles, rep.Parsed, rep.Skipped,
-		boolInt(rep.Truncated), rep.Lines, rep.Symbols, rep.Refs, rep.Imports, string(langJSON))
+		boolInt(rep.Truncated), rep.Lines, rep.Symbols, rep.Refs, rep.Imports, string(langJSON), newCV)
 	if err != nil {
 		return Report{}, err
 	}
@@ -593,6 +661,8 @@ func Status(dbPath, root string) (RootStatus, error) {
 	st.Refs = refs
 	st.Imports = imps
 	st.LastError = lastErr
+	_ = db.QueryRow(`SELECT COUNT(*) FROM ci_chunks WHERE root=?`, canon).Scan(&st.Chunks)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM ci_chunks WHERE root=? AND embedding IS NOT NULL AND length(embedding)>0`, canon).Scan(&st.Embedded)
 	_ = json.Unmarshal([]byte(langJSON), &st.Languages)
 	return st, nil
 }
