@@ -113,6 +113,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_task ON agent_events(task_id, id);
 	if err := s.ensureAgentSubtasksSchema(); err != nil {
 		return err
 	}
+	if err := s.ensureAgentRunsSchema(); err != nil {
+		return err
+	}
 	s.closeStaleAgentSubtasks()
 	return nil
 }
@@ -130,9 +133,24 @@ func (s *Store) CreateAgentTask(userID int64, sessionID, prompt, model, modelNam
 		ID: NewID(), UserID: userID, SessionID: sessionID, Prompt: prompt, Model: model, ModelName: modelName,
 		Status: "queued", PermissionMode: permissionMode, Reasoning: "auto", Goal: false, Role: roleID, CreatedAt: now, UpdatedAt: now,
 	}
-	_, err := s.db.Exec(`INSERT INTO agent_tasks(id, user_id, session_id, prompt, model, model_name, status, permission_mode, role, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.UserID, t.SessionID, t.Prompt, t.Model, t.ModelName, t.Status, t.PermissionMode, t.Role, t.CreatedAt, t.UpdatedAt)
-	return t, err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return t, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO agent_tasks(id, user_id, session_id, prompt, model, model_name, status, permission_mode, role, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.UserID, t.SessionID, t.Prompt, t.Model, t.ModelName, t.Status, t.PermissionMode, t.Role, t.CreatedAt, t.UpdatedAt); err != nil {
+		return t, err
+	}
+	// 持久队列行与任务同事务创建：哪怕进程在启动执行协程前被 kill，重启也能从队列里捡起这个任务。
+	if _, err := tx.Exec(`INSERT INTO agent_task_runs(task_id, user_id, status, max_attempts, created_at, updated_at) VALUES(?,?,?,?,?,?)`,
+		t.ID, t.UserID, "queued", defaultAgentTaskMaxAttempts, t.CreatedAt, now); err != nil {
+		return t, err
+	}
+	if err := tx.Commit(); err != nil {
+		return t, err
+	}
+	return t, nil
 }
 
 // SetAgentTaskOptions 记录任务的推理强度与目标模式。
@@ -272,6 +290,14 @@ func (s *Store) UpdateAgentTaskStatus(taskID, status, result, errText string, ro
 	_, err := s.db.Exec(`UPDATE agent_tasks SET status=?, result=?, error=?, rounds=?, updated_at=?, finished_at=CASE WHEN ? > 0 THEN ? ELSE finished_at END WHERE id=?`,
 		status, result, errText, rounds, now, fin, fin, taskID)
 	if err == nil {
+		if status == "done" || status == "error" || status == "cancelled" {
+			// 状态先同步到队列行，但租约留给执行内核退出时的 FinishAgentTaskRun 释放，确保计费与子任务清理完成前心跳仍有效。
+			// 任务已终态不会再恢复，清掉大体积断点 JSON，避免 SQLite 长期膨胀。
+			_, _ = s.db.Exec(`UPDATE agent_task_runs SET status=?, last_error=CASE WHEN ?<>'' THEN ? ELSE last_error END, checkpoint_json='', updated_at=? WHERE task_id=?`,
+				status, errText, errText, now, taskID)
+		} else if status == "running" || status == "waiting" {
+			_, _ = s.db.Exec(`UPDATE agent_task_runs SET status=?, updated_at=? WHERE task_id=? AND lease_owner<>''`, status, now, taskID)
+		}
 		notifyAgentChange(taskID)
 	}
 	return err
@@ -460,7 +486,9 @@ func (s *Store) CancelAgentTask(userID int64, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errors.New("任务不在运行中")
 	}
-	_, _ = s.db.Exec(`UPDATE agent_events SET status='cancelled', done_at=? WHERE task_id=? AND status='waiting'`, time.Now().Unix(), id)
+	now := time.Now().Unix()
+	_, _ = s.db.Exec(`UPDATE agent_task_runs SET status='cancelled', lease_owner='', lease_until=0, checkpoint_json='', updated_at=? WHERE task_id=?`, now, id)
+	_, _ = s.db.Exec(`UPDATE agent_events SET status='cancelled', done_at=? WHERE task_id=? AND status='waiting'`, now, id)
 	notifyAgentChange(id)
 	return nil
 }
@@ -550,7 +578,8 @@ func (s *Store) SetTaskCallbackError(taskID, msg string) {
 // 避免重启后任务永久显示“进行中”并占住用户的专项/工作区并发位。
 func (s *Store) RecoverInterruptedAgentTasks() (int64, error) {
 	now := time.Now().Unix()
-	rows, err := s.db.Query(`SELECT id FROM agent_tasks WHERE status IN ('queued','running','waiting')`)
+	// 有持久队列行的任务交给 API 层按断点恢复；这里只兜底旧版本遗留、没有队列行的活跃任务。
+	rows, err := s.db.Query(`SELECT t.id FROM agent_tasks t WHERE t.status IN ('queued','running','waiting') AND NOT EXISTS (SELECT 1 FROM agent_task_runs r WHERE r.task_id=t.id)`)
 	if err != nil {
 		return 0, err
 	}

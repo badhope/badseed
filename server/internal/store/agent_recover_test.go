@@ -15,6 +15,10 @@ func TestRecoverInterruptedAgentTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 模拟旧版本遗留任务：没有持久队列行，才走一刀切的中断兜底。
+	if _, err := st.db.Exec(`DELETE FROM agent_task_runs WHERE task_id=?`, running.ID); err != nil {
+		t.Fatal(err)
+	}
 	_ = st.UpdateAgentTaskStatus(running.ID, "running", "", "", 0)
 	evID, err := st.AddAgentEvent(running.ID, "tool", "bash", "跑命令", "")
 	if err != nil {

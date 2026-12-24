@@ -208,7 +208,7 @@ const STATUS_LABEL: Record<string, string> = {
 const TOOL_LABEL: Record<string, string> = {
   ls: "浏览目录", read: "读取文件", write: "写入文件", edit: "编辑文件", apply_patch: "应用补丁", todowrite: "更新待办",
   grep: "搜索", glob: "查找文件", bash: "运行命令", webfetch: "抓取网页", diagnose: "项目诊断", lsp: "LSP 查询", format: "自动格式化", task: "子智能体",
-  skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP",
+  skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP", recover: "断点恢复",
   websearch: "联网搜索", repomap: "代码地图", git_read: "Git 查询", git_write: "Git 操作", terminal: "后台终端",
   goal_check: "目标验收检查",
 }

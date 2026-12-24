@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.4.4（2026-12-24）  
+版本：v1.4.5（2026-12-25）  
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -45,7 +45,7 @@
 
 ## 4.1 开发接入 API
 
-- 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复。
+- 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复；任务队列、租约心跳与每次工具调用断点落 SQLite，服务重启自动续跑未完成任务，改动类未决调用不自动重跑。
 - 工作区：`GET /api/workspace/files`、`GET /api/workspace/file?path=`、`PUT /api/workspace/file`（原始字节或 JSON）、`DELETE /api/workspace/file?path=`、`POST /api/workspace/upload`（multipart，10MB）；禁止 `.badseed` 与路径逃逸。
 - 完成回调：创建任务时传公网 `callback_url`，响应返回一次性 `callback_secret`；终态后 POST `task.finished`，头含 `X-Badseed-Event` / `X-Badseed-Task` / `X-Badseed-Signature: sha256=HMAC(secret, body)`，失败重试 2 次，只投递一次。
 - 令牌作用域：`full` 全部接口；`tasks` 智能体任务写操作 + 工作区只读 + `me`/`models`；`read` 仅 GET/HEAD。仅支持 `Authorization: Bearer`（旧 `X-API-Key` 已移除）。

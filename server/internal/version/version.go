@@ -3,4 +3,4 @@ package version
 
 // Version 平台版本号，遵循语义化版本 MAJOR.MINOR.PATCH。
 // 不兼容的接口/数据清理升 MAJOR，新增向后兼容能力升 MINOR，常规修复升 PATCH。
-const Version = "1.4.4"
+const Version = "1.4.5"

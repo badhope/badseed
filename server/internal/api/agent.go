@@ -1396,11 +1396,69 @@ func (a *API) notifyAgentTaskFinished(u store.User, task store.AgentTask, status
 }
 
 func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, paying bool) {
+	// 持久队列：先占用任务租约，只有持有租约的执行者才能运行和写断点。
+	// 旧任务/直接调用测试可能没有队列行，这里补一行，与任务同生命周期。
+	owner := fmt.Sprintf("badseed-%d-%s", os.Getpid(), task.ID)
+	_ = a.st.EnsureAgentTaskRun(task.ID, u.ID)
+	_ = a.st.SetAgentTaskRunPaying(task.ID, paying)
+	leaseDur := a.agentLeaseDuration()
+	leaseSec := int64((leaseDur + time.Second - 1) / time.Second)
+	if leaseSec < 1 {
+		leaseSec = 1
+	}
+	run, claimed, claimErr := a.st.ClaimAgentTaskRun(task.ID, owner, leaseSec)
+	if claimErr != nil {
+		log.Printf("[agent] 任务 %s 占用租约失败: %v", task.ID, claimErr)
+		return
+	}
+	if !claimed {
+		// 已取消、已完成或正被其它执行者持有租约：不要重复执行。
+		return
+	}
+	savedCP, resumed, cpErr := decodeAgentCheckpoint(run.CheckpointJSON)
+	if cpErr != nil {
+		log.Printf("[agent] 任务 %s 断点损坏: %v", task.ID, cpErr)
+		_ = a.st.MarkAgentTaskInterrupted(task.ID, "任务断点损坏，无法自动恢复；已写入工作区的文件会保留，请点「接着上次继续」。")
+		return
+	}
+	if resumed {
+		// 上一进程遗留的 running/waiting 事件统一标成中断，保留原始工具调用审计，界面不再转圈。
+		_ = a.st.MarkAgentEventsInterrupted(task.ID, "服务重启时该步骤未完成；任务从断点继续，已完成的调用结果会直接复用。")
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), agentTaskTimeout(a.cfg))
 	defer cancel()
 	agentCancels.Store(task.ID, cancel)
 	defer agentCancels.Delete(task.ID)
-
+	// 心跳续租；租约失效说明任务已被接管/取消，立刻停止本地执行，避免双写。
+	hbStop := make(chan struct{})
+	go func() {
+		tk := time.NewTicker(a.agentHeartbeatInterval())
+		defer tk.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hbStop:
+				return
+			case <-tk.C:
+				ok, err := a.st.HeartbeatAgentTaskRun(task.ID, owner, leaseSec)
+				if err == nil && !ok {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer close(hbStop)
+	// 释放租约必须最后执行（早注册晚触发），确保状态、计费、子任务清理都完成后再让队列行进入终态。
+	defer func() {
+		status := "error"
+		if cur, err := a.st.GetAgentTask(u.ID, task.ID); err == nil && cur.Status != "" {
+			status = cur.Status
+		}
+		_ = a.st.FinishAgentTaskRun(task.ID, owner, status, "")
+	}()
 	mainRoot := workspace.Root(a.cfg.DataDir, u.ID)
 	root := agentTaskRoot(mainRoot, task)
 	_ = workspace.EnsureRoot(root)
@@ -1415,11 +1473,24 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 	}()
 	// 任务开始前先完整拍快照：后续不管 write/edit 还是 bash 改文件，都能对比并一键回滚。
+	// 恢复执行时保留原任务的初始快照，绝不能拿半成品工作区覆盖，否则回滚与 diff 基线会错。
 	snapDir := workspace.SnapshotDir(root, task.ID)
-	_ = workspace.Snapshot(root, snapDir)
-	// 逐编辑版本：每次会改动工作区的工具执行后，只要文件与上一个版本不同就保存一份快照。
-	versionSeq := 0
+	versionSeq := savedCP.VersionSeq
+	if resumed {
+		if _, err := os.Stat(snapDir); err != nil {
+			_ = workspace.Snapshot(root, snapDir)
+		}
+	} else {
+		_ = workspace.Snapshot(root, snapDir)
+	}
 	versionBase := snapDir
+	if versionSeq > 0 {
+		if vdir := workspace.VersionDir(root, task.ID, versionSeq); vdir != "" {
+			if _, err := os.Stat(vdir); err == nil {
+				versionBase = vdir
+			}
+		}
+	}
 	saveEditVersion := func(toolName, summary string, isMCP bool) {
 		if toolName != "write" && toolName != "edit" && toolName != "apply_patch" && toolName != "format" && toolName != "bash" && toolName != "git_write" && toolName != "task" && !isMCP {
 			return
@@ -1453,10 +1524,15 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 	}
 
-	msgs := a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal)
-	if planOnly {
-		if sys, ok := msgs[0]["content"].(string); ok {
-			msgs[0]["content"] = sys + "\n\n当前运行在「先规划」只读模式：你只能使用只读工具调研（ls / read / grep / glob / webfetch / diagnose / lsp / task / skill / todowrite），不能写文件、执行命令或调用 MCP。请读完相关文件和项目约定后，给出清晰、可执行的实施计划（步骤、涉及文件、验证方式），不要假装已经修改；用户确认后会切到自动或确认模式再执行。"
+	var msgs []map[string]any
+	if resumed {
+		msgs = savedCP.Messages
+	} else {
+		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal)
+		if planOnly {
+			if sys, ok := msgs[0]["content"].(string); ok {
+				msgs[0]["content"] = sys + "\n\n当前运行在「先规划」只读模式：你只能使用只读工具调研（ls / read / grep / glob / webfetch / diagnose / lsp / task / skill / todowrite），不能写文件、执行命令或调用 MCP。请读完相关文件和项目约定后，给出清晰、可执行的实施计划（步骤、涉及文件、验证方式），不要假装已经修改；用户确认后会切到自动或确认模式再执行。"
+			}
 		}
 	}
 	defs := a.agentToolDefsFor(planOnly, true)
@@ -1513,8 +1589,10 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		go a.deliverTaskCallback(u.ID, task.ID)
 	}
 	_ = a.st.UpdateAgentTaskStatus(task.ID, "running", "", "", 0)
-	_, _ = runHooks("task.start", "", nil, task.Prompt)
-	_, _ = runPlugins("task.start", "", nil, task.Prompt)
+	if !resumed {
+		_, _ = runHooks("task.start", "", nil, task.Prompt)
+		_, _ = runPlugins("task.start", "", nil, task.Prompt)
+	}
 
 	var totalPrompt, totalCompletion int
 	var bgPrompt, bgCompletion atomic.Int64
@@ -1530,6 +1608,65 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	policyRemembered := map[string]bool{}
 	goalChecks := 0
 	rounds := 1
+	pendingCalls := []agentCheckpointCall{}
+	pendingIndex := 0
+	finalResult := ""
+	finalized := false
+	if resumed {
+		totalPrompt = savedCP.TotalPrompt
+		totalCompletion = savedCP.TotalCompletion
+		bgPrompt.Store(savedCP.BgPrompt)
+		bgCompletion.Store(savedCP.BgCompletion)
+		estPrompt = savedCP.EstPrompt
+		estCompletion = savedCP.EstCompletion
+		provID = savedCP.ProvID
+		gotModelResponse = savedCP.GotModelResponse
+		contextRetried = savedCP.ContextRetried
+		goalChecks = savedCP.GoalChecks
+		if savedCP.Rounds > 0 {
+			rounds = savedCP.Rounds
+		}
+		if savedCP.AllowedTools != nil {
+			allowedTools = savedCP.AllowedTools
+		}
+		if savedCP.PolicyRemembered != nil {
+			policyRemembered = savedCP.PolicyRemembered
+		}
+		pendingCalls = savedCP.Pending
+		pendingIndex = savedCP.PendingIndex
+		finalResult = savedCP.FinalResult
+		finalized = savedCP.Finalized
+	}
+	// 断点快照：每次工具调用后、每轮开始前、最终结果落盘前都写一次；只有租约持有者能写入。
+	saveCheckpoint := func(phase string) error {
+		cp := agentLoopCheckpoint{
+			Phase:            phase,
+			Messages:         msgs,
+			Pending:          pendingCalls,
+			PendingIndex:     pendingIndex,
+			Rounds:           rounds,
+			TotalPrompt:      totalPrompt,
+			TotalCompletion:  totalCompletion,
+			BgPrompt:         bgPrompt.Load(),
+			BgCompletion:     bgCompletion.Load(),
+			EstPrompt:        estPrompt,
+			EstCompletion:    estCompletion,
+			ProvID:           provID,
+			GotModelResponse: gotModelResponse,
+			ContextRetried:   contextRetried,
+			GoalChecks:       goalChecks,
+			AllowedTools:     allowedTools,
+			PolicyRemembered: policyRemembered,
+			VersionSeq:       versionSeq,
+			FinalResult:      finalResult,
+			Finalized:        finalized,
+		}
+		raw, err := encodeAgentCheckpoint(cp)
+		if err != nil {
+			return err
+		}
+		return a.st.SaveAgentTaskCheckpoint(task.ID, owner, rounds, raw)
+	}
 	// 任务结束时把实际/估算 token 与摘要计入事件，便于复盘计费与上下文膨胀。
 	defer func() {
 		stats := map[string]any{
@@ -1584,7 +1721,266 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			finish("error", "", "任务执行异常，已中止；已完成的改动可在下方回滚。", rounds)
 		}
 	}()
-	for ; rounds <= maxRounds; rounds++ {
+	// 完成收尾：先落最终断点，再写会话消息与完成钩子；最后更新任务 ended，重复恢复也不会重复写消息/重复触发完成钩子。
+	completeTask := func(result string) {
+		if cur, err := a.st.GetAgentTask(u.ID, task.ID); err == nil && cur.Status == "cancelled" {
+			return
+		}
+		if !finalized {
+			_ = a.st.UpdateAgentTaskStatus(task.ID, "running", result, "", rounds)
+			_, _ = a.st.AddMessage(task.SessionID, "assistant", result, am.ID)
+			_ = a.st.SetSessionModel(u.ID, task.SessionID, am.ID)
+			finalized = true
+			if err := saveCheckpoint("final"); err != nil {
+				log.Printf("[agent] 任务 %s 保存最终断点失败: %v", task.ID, err)
+				cancel()
+				return
+			}
+			_, _ = runHooks("task.complete", "", nil, result)
+			_, _ = runPlugins("task.complete", "", nil, result)
+		}
+		_ = a.st.UpdateAgentTaskStatus(task.ID, "done", result, "", rounds)
+		go a.deliverTaskCallback(u.ID, task.ID)
+		if a.cfg.MemoryAuto {
+			go a.extractMemory(u.ID, task.Prompt, result)
+		}
+	}
+
+	// 执行单次工具调用并返回要回填给模型的文本；这里只负责业务语义，落账本/写工具消息/存断点在调用方统一处理。
+	runToolCall := func(call nativeToolCall, round int) (string, bool) {
+		name := call.Function.Name
+		argRaw := strings.TrimSpace(call.Function.Arguments)
+		if argRaw == "" {
+			argRaw = "{}"
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(argRaw), &args); err != nil {
+			result := "工具参数不是合法 JSON：" + err.Error()
+			_, _ = a.st.AddAgentEvent(task.ID, "tool", name, "参数解析失败", truncRunes(argRaw, 1200))
+			return result, false
+		}
+		binding := mcpBindings[name]
+		summary := ""
+		if binding != nil {
+			summary = "MCP " + binding.tool.Server + " · " + binding.origName
+		} else {
+			summary = agentToolSummary(name, args)
+		}
+
+		if planOnly && (!planReadOnlyTools[name] || (name == "task" && argStr(args, "mode") == "write")) {
+			blockMsg := "当前是「先规划」只读模式，不能执行 " + name + " 或改动工作区。请使用只读工具继续调查，或把执行步骤写进计划交给用户确认。"
+			if evID, eerr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（已阻止）", truncRunes(argRaw, 2000)); eerr == nil && evID > 0 {
+				_ = a.st.FinishAgentEvent(evID, blockMsg, "error")
+			}
+			return blockMsg, false
+		}
+
+		policyCmd := policyToolCommand(name, args)
+		policyDecision := execpolicy.Decision{}
+		if policyCmd != "" {
+			policyDecision = policy.Evaluate(policyCmd)
+		}
+		if policyDecision.Action == "deny" {
+			denyMsg := "命令被工作区执行策略拒绝（deny 规则：" + policyDecision.Rule + "）"
+			if policyDecision.Detail != "" {
+				denyMsg += "；" + policyDecision.Detail
+			}
+			denyMsg += "，没有执行。请换一种不触碰该规则的做法，或由用户调整策略配置。"
+			if deID, derr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（策略拒绝）", truncRunes(argRaw, 2000)); derr == nil && deID > 0 {
+				_ = a.st.FinishAgentEvent(deID, denyMsg, "error")
+			}
+			return denyMsg, false
+		}
+		policyAsk := policyDecision.Action == "ask" && !policyRemembered[policyCmd]
+		policyAllow := policyDecision.Action == "allow"
+		if policyDecision.Action == "ask" && policyRemembered[policyCmd] {
+			policyAllow = true
+		}
+
+		if blocked, blockMsg := runHooks("tool.before", name, args, ""); blocked {
+			if beID, berr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（钩子阻止）", truncRunes(argRaw, 2000)); berr == nil && beID > 0 {
+				_ = a.st.FinishAgentEvent(beID, blockMsg, "error")
+			}
+			return blockMsg, false
+		}
+		if blocked, blockMsg := runPlugins("tool.before", name, args, ""); blocked {
+			if beID, berr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（插件阻止）", truncRunes(argRaw, 2000)); berr == nil && beID > 0 {
+				_ = a.st.FinishAgentEvent(beID, blockMsg, "error")
+			}
+			return blockMsg, false
+		}
+		approved := true
+		stopped := false
+		var evID int64
+		needApproval := toolNeedsApprovalForArgs(task.PermissionMode, name, args)
+		if policyAllow {
+			needApproval = false
+		}
+		if needApproval && allowedTools[name] && !policyAsk {
+			needApproval = false
+		}
+		if policyAsk {
+			needApproval = true
+		}
+		if needApproval {
+			waitSummary := summary
+			if policyAsk {
+				waitSummary = summary + "（策略需确认：" + truncRunes(policyDecision.Rule, 80) + "）"
+			}
+			evID, _ = a.st.AddAgentEventWaiting(task.ID, "tool", name, waitSummary, truncRunes(argRaw, 2000))
+			if evID > 0 {
+				var remember bool
+				approved, remember, stopped = a.waitToolApproval(ctx, u, task, evID, round)
+				if remember {
+					if policyAsk {
+						// 策略命中的危险命令只记住这一条精确命令，不放宽整个工具。
+						policyRemembered[policyCmd] = true
+					} else {
+						allowedTools[name] = true
+					}
+				}
+				if stopped {
+					if cur, err := a.st.GetAgentTask(u.ID, task.ID); err != nil || cur.Status != "cancelled" {
+						if ctx.Err() != nil {
+							finish("error", "", "任务超时或已中断", round)
+						}
+					}
+					return "", true
+				}
+			}
+		} else {
+			evID, _ = a.st.AddAgentEvent(task.ID, "tool", name, summary, truncRunes(argRaw, 2000))
+		}
+
+		if !approved {
+			// 拒绝或超时的提示已由 waitToolApproval 写入事件；这里把结果告诉模型，让它换方案或收尾。
+			status, approval, _ := a.st.GetAgentEventApproval(evID)
+			msgOut := "用户拒绝了这次操作，未执行。不要重复同一调用，请换方案或向用户说明。"
+			if status == "cancelled" || approval == "" {
+				msgOut = "这次操作没有获得确认，未执行。请向用户说明并结束，或改用不需要确认的方案。"
+			}
+			return msgOut, false
+		}
+		if needApproval && evID > 0 {
+			a.st.SetAgentEventRunning(evID)
+		}
+
+		var out agentToolOutcome
+		if name == "task" {
+			var subUsage upstreamUsage
+			out, subUsage = a.execTaskTool(ctx, task.ID, u, root, am, args, func(pt, ct int) {
+				bgPrompt.Add(int64(pt))
+				bgCompletion.Add(int64(ct))
+			})
+			totalPrompt += subUsage.PromptTokens
+			totalCompletion += subUsage.CompletionTokens
+		} else if binding != nil {
+			out = execMCPTool(ctx, binding, args)
+		} else {
+			out = a.execAgentToolForUser(ctx, u, root, name, args, call.ID)
+		}
+		status := "done"
+		if out.IsError {
+			status = "error"
+		}
+		if evID > 0 {
+			if out.Summary != "" && out.Summary != summary && name == "task" {
+				_ = a.st.UpdateAgentEventSummary(evID, out.Summary)
+			}
+			_ = a.st.FinishAgentEvent(evID, truncRunes(out.Output, 8000), status)
+		}
+		if !out.IsError {
+			saveEditVersion(name, summary, binding != nil)
+		} else {
+			saveEditVersion(name, summary+"（有错误）", binding != nil)
+		}
+		_, _ = runHooks("tool.after", name, args, out.Output)
+		_, _ = runPlugins("tool.after", name, args, out.Output)
+		return truncRunes(out.Output, 12000), false
+	}
+
+	if resumed {
+		detail := fmt.Sprintf("服务中断后从第 %d 轮断点恢复（第 %d 次执行）；已完成的工具结果直接复用，不重复写入。", rounds, run.Attempts)
+		if evID, err := a.st.AddAgentEvent(task.ID, "recover", "recover", "从断点恢复", detail); err == nil && evID > 0 {
+			_ = a.st.FinishAgentEvent(evID, detail, "done")
+		}
+	}
+	if resumed && savedCP.Phase == "final" && savedCP.FinalResult != "" {
+		finalResult = savedCP.FinalResult
+		completeTask(finalResult)
+		return
+	}
+	if !resumed {
+		if err := saveCheckpoint("ready"); err != nil {
+			log.Printf("[agent] 任务 %s 保存初始断点失败: %v", task.ID, err)
+			cancel()
+			return
+		}
+	}
+
+	for {
+		// 先把上一轮模型返回、但尚未执行/尚未落完结果的工具调用收尾；恢复时也走同一条路径。
+		if len(pendingCalls) > 0 {
+			for pendingIndex < len(pendingCalls) {
+				pc := pendingCalls[pendingIndex]
+				call := nativeToolCall{ID: pc.ID, Type: "function"}
+				call.Function.Name = pc.Name
+				call.Function.Arguments = pc.Arguments
+				content := ""
+				rec, gerr := a.st.GetAgentToolCall(task.ID, pc.Key)
+				switch {
+				case gerr == nil && rec.Status != "pending":
+					// 已落账的工具结果：恢复时直接复用，绝不重复执行。
+					if rec.Status == "interrupted" {
+						content = rec.Output
+					} else {
+						content = rec.Output
+					}
+				case gerr == nil && rec.Status == "pending" && !agentToolReplaySafe(pc.Name):
+					// 中断前正在执行的改动/执行类工具：结果未知，不自动重跑，交给模型先检查工作区。
+					content = interruptedToolNotice(pc.Name)
+					_ = a.st.FinishAgentToolCall(task.ID, pc.Key, "interrupted", content, true)
+					if evID, eerr := a.st.AddAgentEvent(task.ID, "recover", "recover", "断点恢复 · 未自动重试 "+pc.Name, truncRunes(content, 1200)); eerr == nil && evID > 0 {
+						_ = a.st.FinishAgentEvent(evID, content, "error")
+					}
+				default:
+					// 新调用或只读工具的 pending 重放：只读重放安全，改动类只有新调用会走到这里。
+					if gerr != nil {
+						_ = a.st.StartAgentToolCall(task.ID, pc.Key, rounds, pc.Name, truncRunes(pc.Arguments, 8000))
+					}
+					var stop bool
+					content, stop = runToolCall(call, rounds)
+					if stop {
+						return
+					}
+					_ = a.st.FinishAgentToolCall(task.ID, pc.Key, "done", content, false)
+				}
+				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": pc.ID, "content": content})
+				pendingIndex++
+				if err := saveCheckpoint("tools"); err != nil {
+					log.Printf("[agent] 任务 %s 保存工具断点失败: %v", task.ID, err)
+					cancel()
+					return
+				}
+			}
+			pendingCalls = nil
+			pendingIndex = 0
+			if rounds >= maxRounds {
+				finish("error", "", fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds), rounds)
+				return
+			}
+			rounds++
+			if err := saveCheckpoint("ready"); err != nil {
+				log.Printf("[agent] 任务 %s 保存轮次断点失败: %v", task.ID, err)
+				cancel()
+				return
+			}
+			continue
+		}
+		if rounds > maxRounds {
+			finish("error", "", fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds), rounds)
+			return
+		}
 		if ctx.Err() != nil {
 			if cur, err := a.st.GetAgentTask(u.ID, task.ID); err == nil && cur.Status == "cancelled" {
 				return
@@ -1630,7 +2026,6 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 				if evID, eerr := a.st.AddAgentEvent(task.ID, "context", "context", "上下文超长重试", detail); eerr == nil && evID > 0 {
 					_ = a.st.FinishAgentEvent(evID, detail, "done")
 				}
-				rounds--
 				continue
 			}
 		}
@@ -1681,195 +2076,57 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 						map[string]any{"role": "assistant", "content": result},
 						map[string]any{"role": "user", "content": "目标验收检查未通过：\n" + gaps + "\n请继续修正并验证；全部要求满足后再汇报完成。"},
 					)
+					rounds++
+					if err := saveCheckpoint("ready"); err != nil {
+						log.Printf("[agent] 任务 %s 保存目标验收断点失败: %v", task.ID, err)
+						cancel()
+						return
+					}
 					continue
 				}
 			}
-			_ = a.st.UpdateAgentTaskStatus(task.ID, "running", result, "", rounds)
-			_, _ = a.st.AddMessage(task.SessionID, "assistant", result, am.ID)
-			_ = a.st.SetSessionModel(u.ID, task.SessionID, am.ID)
-			_, _ = runHooks("task.complete", "", nil, result)
-			_, _ = runPlugins("task.complete", "", nil, result)
-			_ = a.st.UpdateAgentTaskStatus(task.ID, "done", result, "", rounds)
-			go a.deliverTaskCallback(u.ID, task.ID)
-			// 用量由函数退出时的 defer billUsage 统一结算（含失败/超时/取消路径）。
-			if a.cfg.MemoryAuto {
-				go a.extractMemory(u.ID, task.Prompt, result)
+			finalResult = result
+			if err := saveCheckpoint("final"); err != nil {
+				log.Printf("[agent] 任务 %s 保存最终结果断点失败: %v", task.ID, err)
+				cancel()
+				return
 			}
+			// 用量由函数退出时的 defer billUsage 统一结算（含失败/超时/取消路径）。
+			completeTask(result)
 			return
 		}
 
 		// 把 assistant 的工具调用历史加回去
 		tcs := make([]map[string]any, 0, len(calls))
-		for _, c := range calls {
-			if c.ID == "" {
-				c.ID = "call_" + store.NewID()[:8]
+		for i := range calls {
+			if calls[i].ID == "" {
+				calls[i].ID = "call_" + store.NewID()[:8]
 			}
+			c := calls[i]
 			tcs = append(tcs, map[string]any{
 				"id": c.ID, "type": "function",
 				"function": map[string]any{"name": c.Function.Name, "arguments": c.Function.Arguments},
 			})
 		}
+		// 把 assistant 的消息与待执行调用写入断点后，统一由主循环顶部的工具执行段处理（新任务与恢复任务共用一条路径）。
+		pendingCalls = make([]agentCheckpointCall, 0, len(calls))
 		msgs = append(msgs, map[string]any{"role": "assistant", "content": content, "tool_calls": tcs})
-
-		for _, call := range calls {
-			name := call.Function.Name
-			var args map[string]any
-			argRaw := strings.TrimSpace(call.Function.Arguments)
-			if argRaw == "" {
-				argRaw = "{}"
-			}
-			if err := json.Unmarshal([]byte(argRaw), &args); err != nil {
-				result := "工具参数不是合法 JSON：" + err.Error()
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": result})
-				_, _ = a.st.AddAgentEvent(task.ID, "tool", name, "参数解析失败", truncRunes(argRaw, 1200))
-				continue
-			}
-			binding := mcpBindings[name]
-			summary := ""
-			if binding != nil {
-				summary = "MCP " + binding.tool.Server + " · " + binding.origName
-			} else {
-				summary = agentToolSummary(name, args)
-			}
-
-			if planOnly && (!planReadOnlyTools[name] || (name == "task" && argStr(args, "mode") == "write")) {
-				blockMsg := "当前是「先规划」只读模式，不能执行 " + name + " 或改动工作区。请使用只读工具继续调查，或把执行步骤写进计划交给用户确认。"
-				if evID, eerr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（已阻止）", truncRunes(argRaw, 2000)); eerr == nil && evID > 0 {
-					_ = a.st.FinishAgentEvent(evID, blockMsg, "error")
-				}
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": blockMsg})
-				continue
-			}
-
-			policyCmd := policyToolCommand(name, args)
-			policyDecision := execpolicy.Decision{}
-			if policyCmd != "" {
-				policyDecision = policy.Evaluate(policyCmd)
-			}
-			if policyDecision.Action == "deny" {
-				denyMsg := "命令被工作区执行策略拒绝（deny 规则：" + policyDecision.Rule + "）"
-				if policyDecision.Detail != "" {
-					denyMsg += "；" + policyDecision.Detail
-				}
-				denyMsg += "，没有执行。请换一种不触碰该规则的做法，或由用户调整策略配置。"
-				if deID, derr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（策略拒绝）", truncRunes(argRaw, 2000)); derr == nil && deID > 0 {
-					_ = a.st.FinishAgentEvent(deID, denyMsg, "error")
-				}
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": denyMsg})
-				continue
-			}
-			policyAsk := policyDecision.Action == "ask" && !policyRemembered[policyCmd]
-			policyAllow := policyDecision.Action == "allow"
-			if policyDecision.Action == "ask" && policyRemembered[policyCmd] {
-				policyAllow = true
-			}
-
-			if blocked, blockMsg := runHooks("tool.before", name, args, ""); blocked {
-				if beID, berr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（钩子阻止）", truncRunes(argRaw, 2000)); berr == nil && beID > 0 {
-					_ = a.st.FinishAgentEvent(beID, blockMsg, "error")
-				}
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": blockMsg})
-				continue
-			}
-			if blocked, blockMsg := runPlugins("tool.before", name, args, ""); blocked {
-				if beID, berr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（插件阻止）", truncRunes(argRaw, 2000)); berr == nil && beID > 0 {
-					_ = a.st.FinishAgentEvent(beID, blockMsg, "error")
-				}
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": blockMsg})
-				continue
-			}
-			approved := true
-			stopped := false
-			var evID int64
-			needApproval := toolNeedsApprovalForArgs(task.PermissionMode, name, args)
-			if policyAllow {
-				needApproval = false
-			}
-			if needApproval && allowedTools[name] && !policyAsk {
-				needApproval = false
-			}
-			if policyAsk {
-				needApproval = true
-			}
-			if needApproval {
-				waitSummary := summary
-				if policyAsk {
-					waitSummary = summary + "（策略需确认：" + truncRunes(policyDecision.Rule, 80) + "）"
-				}
-				evID, _ = a.st.AddAgentEventWaiting(task.ID, "tool", name, waitSummary, truncRunes(argRaw, 2000))
-				if evID > 0 {
-					var remember bool
-					approved, remember, stopped = a.waitToolApproval(ctx, u, task, evID, rounds)
-					if remember {
-						if policyAsk {
-							// 策略命中的危险命令只记住这一条精确命令，不放宽整个工具。
-							policyRemembered[policyCmd] = true
-						} else {
-							allowedTools[name] = true
-						}
-					}
-					if stopped {
-						if cur, err := a.st.GetAgentTask(u.ID, task.ID); err != nil || cur.Status != "cancelled" {
-							if ctx.Err() != nil {
-								finish("error", "", "任务超时或已中断", rounds)
-							}
-						}
-						return
-					}
-				}
-			} else {
-				evID, _ = a.st.AddAgentEvent(task.ID, "tool", name, summary, truncRunes(argRaw, 2000))
-			}
-
-			if !approved {
-				// 拒绝或超时的提示已由 waitToolApproval 写入事件；这里把结果告诉模型，让它换方案或收尾。
-				status, approval, _ := a.st.GetAgentEventApproval(evID)
-				msgOut := "用户拒绝了这次操作，未执行。不要重复同一调用，请换方案或向用户说明。"
-				if status == "cancelled" || approval == "" {
-					msgOut = "这次操作没有获得确认，未执行。请向用户说明并结束，或改用不需要确认的方案。"
-				}
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": msgOut})
-				continue
-			}
-			if needApproval && evID > 0 {
-				a.st.SetAgentEventRunning(evID)
-			}
-
-			var out agentToolOutcome
-			if name == "task" {
-				var subUsage upstreamUsage
-				out, subUsage = a.execTaskTool(ctx, task.ID, u, root, am, args, func(pt, ct int) {
-					bgPrompt.Add(int64(pt))
-					bgCompletion.Add(int64(ct))
-				})
-				totalPrompt += subUsage.PromptTokens
-				totalCompletion += subUsage.CompletionTokens
-			} else if binding != nil {
-				out = execMCPTool(ctx, binding, args)
-			} else {
-				out = a.execAgentToolForUser(ctx, u, root, name, args, call.ID)
-			}
-			status := "done"
-			if out.IsError {
-				status = "error"
-			}
-			if evID > 0 {
-				if out.Summary != "" && out.Summary != summary && name == "task" {
-					_ = a.st.UpdateAgentEventSummary(evID, out.Summary)
-				}
-				_ = a.st.FinishAgentEvent(evID, truncRunes(out.Output, 8000), status)
-			}
-			if !out.IsError {
-				saveEditVersion(name, summary, binding != nil)
-			} else {
-				saveEditVersion(name, summary+"（有错误）", binding != nil)
-			}
-			_, _ = runHooks("tool.after", name, args, out.Output)
-			_, _ = runPlugins("tool.after", name, args, out.Output)
-			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": truncRunes(out.Output, 12000)})
+		for idx, call := range calls {
+			pendingCalls = append(pendingCalls, agentCheckpointCall{
+				Key:       fmt.Sprintf("%d:%d:%s", rounds, idx, call.ID),
+				ID:        call.ID,
+				Name:      call.Function.Name,
+				Arguments: call.Function.Arguments,
+			})
 		}
+		pendingIndex = 0
+		if err := saveCheckpoint("tools"); err != nil {
+			log.Printf("[agent] 任务 %s 保存工具调用断点失败: %v", task.ID, err)
+			cancel()
+			return
+		}
+		continue
 	}
-	finish("error", "", fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds), rounds)
 }
 
 // pruneAgentSnapshots 只保留该用户最近 20 个任务的快照，避免每次任务完整复制工作区导致 .badseed 无限增长。
@@ -1884,6 +2141,11 @@ func (a *API) pruneAgentSnapshots(userID int64, root, currentID string) {
 	}
 	workspace.PruneSnapshots(root, keep)
 	workspace.PruneVersions(root, keep)
+	ids := make([]string, 0, len(keep))
+	for id := range keep {
+		ids = append(ids, id)
+	}
+	_ = a.st.PruneAgentToolCalls(ids)
 }
 
 func (a *API) agentTaskMap(u store.User, t store.AgentTask) map[string]any {

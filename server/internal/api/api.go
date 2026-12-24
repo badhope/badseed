@@ -48,6 +48,8 @@ type API struct {
 	previewDocs          sync.Map       // token -> workspacePreviewDoc：工作区 HTML 沙箱预览的短期文档
 	ownDownMu            sync.Mutex
 	ownDown              map[string]time.Time // 用户自带模型最近被确认额度耗尽/Key 失效的时间，自动选择时先绕开一段时间
+	agentLease           time.Duration        // 智能体任务持久队列租约时长，测试可调小；默认 60s
+	agentHeartbeat       time.Duration        // 智能体任务心跳间隔，测试可调小；默认租约的 1/3
 }
 
 func New(cfg config.Config, st *store.Store) *API {
@@ -79,8 +81,9 @@ func New(cfg config.Config, st *store.Store) *API {
 	a.routes()
 	a.probePlatformModels()
 	if n, err := st.RecoverInterruptedAgentTasks(); err == nil && n > 0 {
-		log.Printf("[recover] 已标记 %d 个因重启中断的智能体任务", n)
+		log.Printf("[recover] 已标记 %d 个因重启中断的旧智能体任务", n)
 	}
+	a.recoverPersistedAgentTasks()
 	if n := st.RecoverWorkflowRuns(); n > 0 {
 		log.Printf("[recover] 已标记 %d 个因重启中断的工作流运行", n)
 	}
