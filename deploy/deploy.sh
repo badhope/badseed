@@ -45,10 +45,10 @@ scp_run "$ROOT/.local/release.tgz" "/tmp/bsv2pkg.tgz"
 ssh_run "REMOTE='$REMOTE' EXPECT='$VERSION' bash -s" <<'REMOTE'
 set -euo pipefail
 export EXPECT REMOTE
-# 工作区命令/插件/LSP 依赖 bubblewrap 做文件系统与密钥隔离；缺失时尽力补装一次。
-if ! command -v bwrap >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+# 工作区命令/插件/LSP 依赖 bubblewrap 做文件系统与密钥隔离，白名单代理模式依赖 socat 做沙箱内 TCP↔Unix 转发；缺失时尽力补装一次。
+if { ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; } && command -v apt-get >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap >/dev/null 2>&1 || echo "[deploy] bubblewrap 安装失败，将沿用降级沙箱" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap socat >/dev/null 2>&1 || echo "[deploy] bubblewrap/socat 安装失败，将沿用降级沙箱或禁用白名单模式" >&2
 fi
 TS="$(date +%Y%m%d-%H%M%S)"
 REL="$REMOTE/releases/$TS"
@@ -88,13 +88,21 @@ cat > /etc/systemd/system/badseed-v2.service.d/sandbox-strict.conf <<'UNIT'
 [Service]
 Environment=BS_SANDBOX_STRICT=1
 UNIT
+# cgroup v2 委派：把服务主进程放进 app 子组，父组因此没有内部进程，可启用 cpu/memory/pids 控制器并创建任务级 cgroup。
+cat > /etc/systemd/system/badseed-v2.service.d/sandbox-resources.conf <<'UNIT'
+[Service]
+Delegate=yes
+DelegateSubgroup=app
+UNIT
+# 清理早期手工测试用的重复 drop-in，统一由仓库维护的 sandbox-resources.conf 管理。
+rm -f /etc/systemd/system/badseed-v2.service.d/cgroup-delegate.conf
 systemctl daemon-reload
 systemctl start badseed-v2
 OK=0
 for i in $(seq 1 15); do
   sleep 1
   H="$(curl -fsS http://127.0.0.1:4400/api/health 2>/dev/null || true)"
-  if echo "$H" | grep -q "\"version\":\"$EXPECT\"" && echo "$H" | grep -q '"sandbox":"bwrap'; then OK=1; break; fi
+  if echo "$H" | grep -q "\"version\":\"$EXPECT\"" && echo "$H" | grep -q '"sandbox":"bwrap' && echo "$H" | grep -q '"resources":{"available":true'; then OK=1; break; fi
 done
 if [ "$OK" != "1" ]; then
   echo "[deploy] 健康检查失败，自动回滚…" >&2

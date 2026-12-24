@@ -65,6 +65,10 @@ func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u
 		writeErr(w, 400, "目标是一个目录，不能当文件写入")
 		return
 	}
+	if err := workspace.CheckWriteQuota(workspace.Root(a.cfg.DataDir, u.ID), full, len(content)); err != nil {
+		writeErr(w, 413, err.Error())
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		writeErr(w, 500, "创建目录失败")
 		return
@@ -133,6 +137,10 @@ func (a *API) handleWorkspaceUpload(w http.ResponseWriter, r *http.Request, u st
 	full, clean, err := a.workspaceWriteTarget(u, target)
 	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := workspace.CheckWriteQuota(workspace.Root(a.cfg.DataDir, u.ID), full, len(data)); err != nil {
+		writeErr(w, 413, err.Error())
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {

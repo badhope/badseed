@@ -50,6 +50,12 @@ type ptySession struct {
 	lastActivity time.Time
 	idleTimeout  time.Duration
 	maxLifetime  time.Duration
+	lastDiskScan time.Time
+	sbox         *sandboxRun
+	root         string
+	policy       SandboxPolicy
+	startUsed    int64
+	limitReason  string
 
 	stopOnce sync.Once
 	done     chan struct{}
@@ -111,6 +117,14 @@ func clampPTYSize(cols, rows int) (int, int) {
 // TerminalStartPTY 启动一个带真实 PTY 的交互式终端（bash / vim / top 等）。
 // 仍走 bwrap 沙箱与最小环境，并对空闲时间、最长存活时间与日志体积做上限保护。
 func TerminalStartPTY(root, command string, cols, rows int) (TerminalInfo, error) {
+	return TerminalStartPTYCtx(context.Background(), root, command, cols, rows)
+}
+
+// TerminalStartPTYCtx 与 TerminalStartPTY 相同，额外继承任务上下文（例如任务级断网开关）。
+func TerminalStartPTYCtx(ctx context.Context, root, command string, cols, rows int) (TerminalInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	command = strings.TrimSpace(command)
 	if command == "" {
 		command = "bash"
@@ -137,28 +151,47 @@ func TerminalStartPTY(root, command string, cols, rows int) (TerminalInfo, error
 		tr.seq++
 		id = fmt.Sprintf("t%d", tr.seq)
 	}
-	logPath := filepath.Join(terminalDir(root), id+".log")
-	logFile, err := os.Create(logPath)
+	policy, err := EffectiveSandboxPolicy(ctx, root)
 	if err != nil {
-		return TerminalInfo{}, err
+		return TerminalInfo{}, fmt.Errorf("读取工作区沙箱策略失败：%w", err)
 	}
 	extraEnv := []string{
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"BADSEED_TERMINAL=" + id,
-		"BADSEED_SANDBOXED=" + sandboxedBool(sandboxActive()),
+		"BADSEED_SANDBOXED=" + sandboxedBool(SandboxAvailable() && !(strings.EqualFold(strings.TrimSpace(os.Getenv("BS_SANDBOX")), "off") && SandboxStrict())),
 	}
-	cmd, _ := SandboxedPTYCommand(context.Background(), root, "/bin/bash", []string{"-c", command}, extraEnv)
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+	run, err := prepareSandboxRunWithPolicy(ctx, root, "/bin/bash", []string{"-c", command}, extraEnv, false, true, policy)
+	if err != nil {
+		return TerminalInfo{}, err
+	}
+	startUsed := int64(0)
+	if policy.DiskQuotaMB > 0 {
+		startUsed, _ = WorkspaceUsageBytes(root)
+	}
+	logPath := filepath.Join(terminalDir(root), id+".log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		run.Kill()
+		return TerminalInfo{}, err
+	}
+	cmd := run.cmd
+	cmd.Dir = root
+	ptmx, err := run.StartPTY(cols, rows)
 	if err != nil {
 		_ = logFile.Close()
 		_ = os.Remove(logPath)
+		run.Kill()
 		return TerminalInfo{}, fmt.Errorf("启动 PTY 终端失败：%w", err)
 	}
 	now := time.Now()
 	sess := &ptySession{
 		ptmx:         ptmx,
 		cmd:          cmd,
+		root:         root,
+		sbox:         run,
+		policy:       policy,
+		startUsed:    startUsed,
 		logPath:      logPath,
 		logFile:      logFile,
 		logMax:       envBytes("BS_TERMINAL_LOG_MAX_BYTES", ptyLogDefaultMax),
@@ -183,9 +216,10 @@ func TerminalStartPTY(root, command string, cols, rows int) (TerminalInfo, error
 		Cols:        cols,
 		Rows:        rows,
 		StartedAt:   now.Unix(),
+		Network:     policy.Network,
 		Log:         logPath,
 	}
-	tp := &terminalProc{info: info, logPath: logPath, pty: sess}
+	tp := &terminalProc{info: info, logPath: logPath, pty: sess, run: run}
 	tr.list[id] = tp
 	go sess.run(tp)
 	go sess.lifecycle()
@@ -258,7 +292,7 @@ func (s *ptySession) run(tp *terminalProc) {
 	waitErr := s.cmd.Wait()
 	exitCode := 1
 	if s.cmd.ProcessState != nil {
-		exitCode = s.cmd.ProcessState.ExitCode()
+		exitCode = NormalizedExitCode(s.cmd.ProcessState)
 	} else if waitErr == nil {
 		exitCode = 0
 	}
@@ -278,12 +312,43 @@ func (s *ptySession) run(tp *terminalProc) {
 	case <-s.readDone:
 	case <-time.After(500 * time.Millisecond):
 	}
+	report := ResourceReport{}
+	if s.sbox != nil {
+		report = s.sbox.Finish()
+	}
+	s.mu.Lock()
+	reasons := []string{}
+	if s.limitReason != "" {
+		reasons = append(reasons, s.limitReason)
+	}
+	s.mu.Unlock()
+	if report.Reason != "" {
+		reasons = append(reasons, report.Reason)
+	}
+	if s.policy.DiskQuotaMB > 0 {
+		limit := int64(s.policy.DiskQuotaMB) << 20
+		if used, err := WorkspaceUsageBytes(s.root); err == nil && used > limit && used > s.startUsed {
+			reasons = append(reasons, DiskQuotaExceededMessage(used, limit))
+		}
+	}
+	reason := strings.Join(dedupeStrings(reasons), "；")
+	if reason != "" {
+		msg := []byte("\r\n[限制原因] " + reason + "\r\n")
+		s.writeLog(msg)
+		s.record(msg)
+		if exitCode == 0 {
+			exitCode = 137
+		}
+	}
 	if s.logFile != nil {
 		_ = s.logFile.Close()
 	}
 	tp.mu.Lock()
 	tp.info.Running = false
 	tp.info.ExitCode = exitCode
+	if reason != "" {
+		tp.info.LimitReason = reason
+	}
 	tp.mu.Unlock()
 	s.mu.Lock()
 	s.closed = true
@@ -316,6 +381,19 @@ func (s *ptySession) lifecycle() {
 			s.mu.Unlock()
 			if closed {
 				return
+			}
+			if s.policy.DiskQuotaMB > 0 && now.Sub(s.started) >= time.Second && now.Sub(s.lastDiskScan) >= 2*time.Second {
+				s.lastDiskScan = now
+				limit := int64(s.policy.DiskQuotaMB) << 20
+				threshold := limit
+				if s.startUsed > threshold {
+					threshold = s.startUsed
+				}
+				if used, err := WorkspaceUsageBytes(s.root); err == nil && used > threshold {
+					s.setLimitReason(DiskQuotaExceededMessage(used, limit))
+					s.terminate()
+					return
+				}
 			}
 			idleExpired := s.idleTimeout > 0 && now.Sub(last) >= s.idleTimeout
 			lifeExpired := s.maxLifetime > 0 && now.Sub(s.started) >= s.maxLifetime
@@ -366,6 +444,17 @@ func (s *ptySession) resize(cols, rows int) error {
 }
 
 // terminate 终止整个终端会话（含作业控制产生的子进程组），并等待读取协程收尾。
+func (s *ptySession) setLimitReason(msg string) {
+	if msg == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.limitReason == "" {
+		s.limitReason = msg
+	}
+	s.mu.Unlock()
+}
+
 func (s *ptySession) terminate() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
@@ -382,6 +471,9 @@ func (s *ptySession) terminate() {
 		case <-time.After(600 * time.Millisecond):
 		}
 		killTerminalSession(s.pgid, syscall.SIGKILL)
+		if s.sbox != nil {
+			s.sbox.Kill()
+		}
 		select {
 		case <-s.done:
 		case <-time.After(500 * time.Millisecond):

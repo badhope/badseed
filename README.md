@@ -27,7 +27,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.4.6`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.4.7`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -45,7 +45,7 @@
 | 模块 | 你能做什么 |
 | --- | --- |
 | 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料库检索、助手、语音输入 / 语音对话、消息分支 / 回退 / 分享 / 导出、对话内润色 |
-| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
+| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；**按工作区配置沙箱网络（允许 / 白名单代理 / 断网）与 CPU、内存、PID、命令超时、磁盘配额**，cgroup v2 限制并返回中文限制原因；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、记忆搜索 / 编辑 / 合并、资料库 RAG、长上下文自动压缩 |
 | 🧩 助手 · 技能 · 插件 | 官方与自建助手；工作区 Skills、Python 插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化；Agent Plugins 专项市场（`plugin.json` + `SKILL.md` + 可选 `mcp.json`） |
 | 📚 我的文件与笔记 | 上传、OCR 抽取、目录整理、正文预览、重新解析、下载；回答存为笔记、编辑、导出 PDF、继续发给助手 |
@@ -164,7 +164,10 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 | `BS_BROWSER_MCP` | 自动 | 内置官方 Playwright MCP 浏览器开关；设为 `off` 关闭 |
 | `BS_BROWSER_MCP_COMMAND` | `playwright-mcp` | 浏览器 MCP 可执行文件路径（默认从 PATH 查找） |
 | `BS_PLAYWRIGHT_BROWSERS_PATH` | `/usr/local/share/ms-playwright` | Playwright Chromium 安装目录，需在 bwrap 沙箱可见的只读系统路径下 |
+| `BS_SANDBOX_STRICT` | `0` | 设为 `1` 时 bwrap 不可用直接拒绝执行命令；生产由 systemd drop-in 开启，断网/白名单模式也始终 fail-closed |
 
+> **沙箱依赖准备**（自托管服务器，一次性）：安装 `bubblewrap` 与 `socat`；资源限制需要 cgroup v2 且 systemd 服务开启 `Delegate=yes`（`deploy/deploy.sh` 会自动写入 drop-in 并安装依赖）。工作区网络策略在「助手与技能 → 沙箱与资源限制」或 `GET/PUT /api/sandbox` 配置。
+>
 > **浏览器依赖准备**（自托管服务器，一次性）：安装 Node.js 20+ 与 `@playwright/mcp`，再执行 `npx playwright install --with-deps chromium`（确保 `chromium-<build>/chrome-linux64/chrome` 完整存在；只有 `chromium_headless_shell-*` 时官方 MCP 会报 chrome-for-testing 未安装），并把 `playwright-mcp` 可执行文件加入 PATH。
 
 

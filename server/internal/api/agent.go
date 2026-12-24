@@ -484,6 +484,9 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 		}
 		return agentToolOutcome{Summary: "运行 " + truncRunes(strings.ReplaceAll(command, "\n", " "), 50), Output: strings.TrimSpace(out), IsError: res.ExitCode != 0 || res.TimedOut}
 	case "websearch":
+		if workspace.SandboxOfflineActive(ctx) {
+			return agentToolOutcome{Summary: "联网搜索已禁用", Output: "当前任务已开启断网严格模式，联网工具 websearch 已被禁用；请改用本地工作区资料，或关闭任务断网开关后重试。", IsError: true}
+		}
 		q := strings.TrimSpace(argStr(args, "query"))
 		if q == "" {
 			return agentToolOutcome{Summary: "联网搜索", Output: "缺少 query", IsError: true}
@@ -509,6 +512,9 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 		}
 		return agentToolOutcome{Summary: fmt.Sprintf("联网搜索 %s（%d 条）", truncRunes(q, 24), len(rs)), Output: truncRunes(strings.TrimRight(b.String(), "\n"), 12000)}
 	case "webfetch":
+		if workspace.SandboxOfflineActive(ctx) {
+			return agentToolOutcome{Summary: "抓取网页已禁用", Output: "当前任务已开启断网严格模式，联网工具 webfetch 已被禁用；请改用本地工作区资料，或关闭任务断网开关后重试。", IsError: true}
+		}
 		rawURL := strings.TrimSpace(argStr(args, "url"))
 		if rawURL == "" {
 			return agentToolOutcome{Summary: "抓取网页", Output: "缺少 url", IsError: true}
@@ -553,7 +559,7 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 	case "git_write":
 		return runGitWriteTool(ctx, root, strings.TrimSpace(argStr(args, "action")), args)
 	case "terminal":
-		return runTerminalTool(root, strings.TrimSpace(argStr(args, "action")), args)
+		return runTerminalTool(ctx, root, strings.TrimSpace(argStr(args, "action")), args)
 	case "skill":
 		name := strings.TrimSpace(argStr(args, "name"))
 		txt, err := workspace.ReadSkill(root, name)
@@ -695,14 +701,18 @@ func runGitWriteTool(ctx context.Context, root, action string, args map[string]a
 	}
 }
 
-func runTerminalTool(root, action string, args map[string]any) agentToolOutcome {
+func runTerminalTool(ctx context.Context, root, action string, args map[string]any) agentToolOutcome {
 	switch action {
 	case "start":
-		info, err := workspace.TerminalStart(root, argStr(args, "command"))
+		info, err := workspace.TerminalStartOptsCtx(ctx, root, argStr(args, "command"), false)
 		if err != nil {
 			return agentToolOutcome{Summary: "启动后台任务", Output: err.Error(), IsError: true}
 		}
-		return agentToolOutcome{Summary: "启动后台任务 " + info.ID, Output: fmt.Sprintf("已启动后台任务 %s（进程组 %d）。用 terminal action=output id=%s offset=-1 查看输出，用完记得 stop。", info.ID, info.PGID, info.ID)}
+		netNote := ""
+		if info.Network != "" && info.Network != workspace.SandboxNetworkAllow {
+			netNote = fmt.Sprintf("（网络模式：%s）", info.Network)
+		}
+		return agentToolOutcome{Summary: "启动后台任务 " + info.ID, Output: fmt.Sprintf("已启动后台任务 %s（进程组 %d）%s。用 terminal action=output id=%s offset=-1 查看输出，用完记得 stop。", info.ID, info.PGID, netNote, info.ID)}
 	case "output":
 		id := strings.TrimSpace(argStr(args, "id"))
 		offset := int64(-1)
@@ -1174,7 +1184,7 @@ func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
 	return mode == "confirm" && name == "task" && argStr(args, "mode") == "write"
 }
 
-func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal bool) []map[string]any {
+func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool) []map[string]any {
 	sys := agentSystemPrompt
 	if role, ok := agentRoleByID(roleID); ok && role.Prompt != "" {
 		sys += "\n\n当前角色：" + role.Name + "\n" + role.Prompt
@@ -1189,6 +1199,9 @@ func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reason
 	}
 	if goal {
 		sys += "\n\n目标模式：用户给的是一个需要持续完成到验收的目标，而不是一次问答。先用 todowrite 拆出可核验的步骤；每一步执行后验证结果，失败就定位并继续修正；未完成前不要用“建议你…”代替执行；全部完成或有无法自行解决的阻塞时，再汇报完成证据、遗留项和下一步。最多可用 40 轮，不要中途无故停下。"
+	}
+	if sandboxOffline {
+		sys += "\n\n当前任务已开启「断网严格模式」：命令与终端都在无外网网络命名空间内运行，websearch、webfetch 和工作区 MCP 浏览器等联网工具已被禁用；请不要尝试访问公网或调用这些工具，专注使用本地文件与离线命令完成任务。"
 	}
 	root := workspace.Root(a.cfg.DataDir, u.ID)
 	_ = workspace.SeedBuiltinSkills(root)
@@ -1428,6 +1441,9 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 
 	ctx, cancel := context.WithTimeout(context.Background(), agentTaskTimeout(a.cfg))
 	defer cancel()
+	if task.SandboxOffline {
+		ctx = workspace.WithSandboxOffline(ctx)
+	}
 	agentCancels.Store(task.ID, cancel)
 	defer agentCancels.Delete(task.ID)
 	// 心跳续租；租约失效说明任务已被接管/取消，立刻停止本地执行，避免双写。
@@ -1510,7 +1526,11 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	var mcpBindings map[string]*mcpBinding
 	var mcpClients []*mcpclient.Client
 	var mcpErrs []string
-	if !planOnly {
+	if !planOnly && task.SandboxOffline {
+		if evID, err := a.st.AddAgentEvent(task.ID, "mcp", "mcp", "断网模式已跳过工作区 MCP", "当前任务已开启断网严格模式，已跳过工作区 MCP / 浏览器等可能联网的服务。"); err == nil && evID > 0 {
+			_ = a.st.FinishAgentEvent(evID, "当前任务已开启断网严格模式，已跳过工作区 MCP / 浏览器等可能联网的服务。", "done")
+		}
+	} else if !planOnly {
 		mcpDefs, mcpBindings, mcpClients, mcpErrs = a.startWorkspaceMCP(root)
 		defer func() {
 			for _, c := range mcpClients {
@@ -1528,7 +1548,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	if resumed {
 		msgs = savedCP.Messages
 	} else {
-		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal)
+		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline)
 		if planOnly {
 			if sys, ok := msgs[0]["content"].(string); ok {
 				msgs[0]["content"] = sys + "\n\n当前运行在「先规划」只读模式：你只能使用只读工具调研（ls / read / grep / glob / webfetch / diagnose / lsp / task / skill / todowrite），不能写文件、执行命令或调用 MCP。请读完相关文件和项目约定后，给出清晰、可执行的实施计划（步骤、涉及文件、验证方式），不要假装已经修改；用户确认后会切到自动或确认模式再执行。"
@@ -2265,6 +2285,7 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		PermissionMode string `json:"permission_mode"`
 		Reasoning      string `json:"reasoning"`
 		Goal           bool   `json:"goal"`
+		SandboxOffline bool   `json:"sandbox_offline"`
 		Role           string `json:"role"`
 		CallbackURL    string `json:"callback_url"`
 		ProjectID      string `json:"project_id"`
@@ -2373,7 +2394,8 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 	}
 	task.Reasoning = reasoning
 	task.Goal = in.Goal
-	_ = a.st.SetAgentTaskOptions(task.ID, reasoning, in.Goal)
+	task.SandboxOffline = in.SandboxOffline
+	_ = a.st.SetAgentTaskOptions(task.ID, reasoning, in.Goal, in.SandboxOffline)
 	if in.Isolated {
 		rel := reuseWt
 		if rel == "" {

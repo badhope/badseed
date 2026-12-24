@@ -31,15 +31,20 @@ type TerminalInfo struct {
 	StartedAt   int64  `json:"started_at"`
 	LogSize     int64  `json:"log_size"`
 	PreviewPort int    `json:"preview_port,omitempty"`
+	Network     string `json:"network,omitempty"`
+	LimitReason string `json:"limit_reason,omitempty"`
 	Log         string `json:"-"`
 }
 
 type terminalProc struct {
-	info    TerminalInfo
-	logPath string
-	stdin   io.WriteCloser
-	pty     *ptySession
-	mu      sync.Mutex
+	info        TerminalInfo
+	logPath     string
+	stdin       io.WriteCloser
+	pty         *ptySession
+	run         *sandboxRun
+	stopDisk    func()
+	limitReason string
+	mu          sync.Mutex
 }
 
 var terminalStore = struct {
@@ -100,6 +105,14 @@ func TerminalStart(root, command string) (TerminalInfo, error) {
 
 // TerminalStartOpts 启动后台任务；interactive=true 时保留标准输入管道，可用 TerminalInput 逐行输入（适合 shell、REPL）。
 func TerminalStartOpts(root, command string, interactive bool) (TerminalInfo, error) {
+	return TerminalStartOptsCtx(context.Background(), root, command, interactive)
+}
+
+// TerminalStartOptsCtx 与 TerminalStartOpts 相同，额外继承任务上下文（例如任务级断网开关）。
+func TerminalStartOptsCtx(ctx context.Context, root, command string, interactive bool) (TerminalInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	command = strings.TrimSpace(command)
 	if command == "" && interactive {
 		command = "bash"
@@ -129,15 +142,29 @@ func TerminalStartOpts(root, command string, interactive bool) (TerminalInfo, er
 		tr.seq++
 		id = fmt.Sprintf("t%d", tr.seq)
 	}
-	logPath := filepath.Join(terminalDir(root), id+".log")
-	f, err := os.Create(logPath)
+	policy, err := EffectiveSandboxPolicy(ctx, root)
+	if err != nil {
+		return TerminalInfo{}, fmt.Errorf("读取工作区沙箱策略失败：%w", err)
+	}
+	extraEnv := []string{
+		"BADSEED_TERMINAL=" + id,
+		"BADSEED_SANDBOXED=" + sandboxedBool(SandboxAvailable() && !(strings.EqualFold(strings.TrimSpace(os.Getenv("BS_SANDBOX")), "off") && SandboxStrict())),
+	}
+	run, err := prepareSandboxRunWithPolicy(ctx, root, "/bin/bash", []string{"-c", command}, extraEnv, true, true, policy)
 	if err != nil {
 		return TerminalInfo{}, err
 	}
-	cmd, sandboxed := buildWorkspaceCmd(context.Background(), root, command, nil)
-	if cmd.Env != nil {
-		cmd.Env = append(cmd.Env, "BADSEED_TERMINAL="+id, "BADSEED_SANDBOXED="+sandboxedBool(sandboxed))
+	startUsed := int64(0)
+	if policy.DiskQuotaMB > 0 {
+		startUsed, _ = WorkspaceUsageBytes(root)
 	}
+	logPath := filepath.Join(terminalDir(root), id+".log")
+	f, err := os.Create(logPath)
+	if err != nil {
+		run.Kill()
+		return TerminalInfo{}, err
+	}
+	cmd := run.cmd
 	cmd.Dir = root
 	cmd.Stdout = f
 	cmd.Stderr = f
@@ -146,38 +173,113 @@ func TerminalStartOpts(root, command string, interactive bool) (TerminalInfo, er
 		stdin, err = cmd.StdinPipe()
 		if err != nil {
 			_ = f.Close()
+			_ = os.Remove(logPath)
+			run.Kill()
 			return TerminalInfo{}, errors.New("创建交互输入管道失败")
 		}
 	} else {
 		cmd.Stdin = nil
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	if err := run.Start(); err != nil {
 		_ = f.Close()
+		_ = os.Remove(logPath)
 		if stdin != nil {
 			_ = stdin.Close()
 		}
+		run.Kill()
 		return TerminalInfo{}, err
 	}
-	info := TerminalInfo{ID: id, Command: command, PGID: cmd.Process.Pid, Running: true, Interactive: interactive, StartedAt: time.Now().Unix(), Log: logPath}
-	tp := &terminalProc{info: info, logPath: logPath, stdin: stdin}
+	info := TerminalInfo{ID: id, Command: command, PGID: cmd.Process.Pid, Running: true, Interactive: interactive, StartedAt: time.Now().Unix(), Network: policy.Network, Log: logPath}
+	tp := &terminalProc{info: info, logPath: logPath, stdin: stdin, run: run}
+	if policy.DiskQuotaMB > 0 {
+		limit := int64(policy.DiskQuotaMB) << 20
+		threshold := limit
+		if startUsed > threshold {
+			threshold = startUsed
+		}
+		monitorCtx, monitorCancel := context.WithCancel(context.Background())
+		monitor := startDiskMonitor(monitorCtx, root, policy, threshold, func(used, lim int64) {
+			msg := DiskQuotaExceededMessage(used, lim)
+			tp.mu.Lock()
+			tp.limitReason = msg
+			tp.mu.Unlock()
+			if cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+			run.Kill()
+		})
+		var once sync.Once
+		tp.stopDisk = func() {
+			once.Do(func() {
+				monitor()
+				monitorCancel()
+			})
+		}
+	}
 	tr.list[id] = tp
 	go func() {
 		waitErr := cmd.Wait()
+		if tp.stopDisk != nil {
+			tp.stopDisk()
+		}
 		_ = f.Close()
+		report := run.Finish()
+		var reasons []string
+		tp.mu.Lock()
+		if tp.limitReason != "" {
+			reasons = append(reasons, tp.limitReason)
+		}
+		tp.mu.Unlock()
+		if report.Reason != "" {
+			reasons = append(reasons, report.Reason)
+		}
+		if policy.DiskQuotaMB > 0 {
+			limit := int64(policy.DiskQuotaMB) << 20
+			if used, err := WorkspaceUsageBytes(root); err == nil && used > limit && used > startUsed {
+				reasons = append(reasons, DiskQuotaExceededMessage(used, limit))
+			}
+		}
+		reason := strings.Join(dedupeStrings(reasons), "；")
 		tp.mu.Lock()
 		tp.info.Running = false
 		if tp.stdin != nil {
 			_ = tp.stdin.Close()
 		}
 		if cmd.ProcessState != nil {
-			tp.info.ExitCode = cmd.ProcessState.ExitCode()
+			tp.info.ExitCode = NormalizedExitCode(cmd.ProcessState)
 		} else if waitErr != nil {
 			tp.info.ExitCode = 1
 		}
+		if reason != "" {
+			tp.info.LimitReason = reason
+			if tp.info.ExitCode == 0 {
+				tp.info.ExitCode = 137
+			}
+		}
 		tp.mu.Unlock()
+		if reason != "" {
+			if lf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				_, _ = fmt.Fprintf(lf, "\n[限制原因] %s\n", reason)
+				_ = lf.Close()
+			}
+		}
 	}()
 	return tp.snapshot(), nil
+}
+
+func dedupeStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 func sandboxedBool(v bool) string {
@@ -194,7 +296,11 @@ func (tp *terminalProc) snapshot() TerminalInfo {
 	if st, err := os.Stat(tp.logPath); err == nil {
 		info.LogSize = st.Size()
 	}
-	info.PreviewPort = detectTerminalPreviewPort(info.Command, tp.logPath)
+	if info.Network == SandboxNetworkOffline || info.Network == SandboxNetworkProxy {
+		info.PreviewPort = 0
+	} else {
+		info.PreviewPort = detectTerminalPreviewPort(info.Command, tp.logPath)
+	}
 	return info
 }
 
@@ -379,7 +485,7 @@ func TerminalStop(root, id string) (TerminalInfo, error) {
 		return TerminalInfo{}, errors.New("后台任务不存在")
 	}
 	tp.mu.Lock()
-	pgid, running, sess := tp.info.PGID, tp.info.Running, tp.pty
+	pgid, running, sess, run := tp.info.PGID, tp.info.Running, tp.pty, tp.run
 	tp.mu.Unlock()
 	if sess != nil {
 		sess.terminate()
@@ -390,6 +496,9 @@ func TerminalStop(root, id string) (TerminalInfo, error) {
 		go func() {
 			time.Sleep(800 * time.Millisecond)
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			if run != nil {
+				run.Kill()
+			}
 		}()
 	}
 	time.Sleep(120 * time.Millisecond)

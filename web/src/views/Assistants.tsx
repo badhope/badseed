@@ -21,6 +21,13 @@ type Hook = { event: string; match: string; command: string; timeout_seconds: nu
 type Plugin = { name: string; code?: string; events: string[] }
 type PolicyConfig = { allow: string[]; ask: string[]; deny: string[] }
 type PolicyLines = { allow: string; ask: string; deny: string }
+type SandboxPolicy = { network: string; allow_hosts: string[]; cpu_cores: number; memory_mb: number; pids: number; command_timeout_sec: number; disk_quota_mb: number }
+type SandboxStatus = {
+  sandbox: boolean; strict: boolean; sandbox_mode: string
+  cgroup: { available: boolean; backend: string; reason?: string }
+  proxy: { available: boolean; socat: boolean; reason?: string }
+}
+type SandboxResp = { policy: SandboxPolicy; defaults?: SandboxPolicy; presets?: string[]; status: SandboxStatus }
 
 const HOOK_EVENTS: [string, string][] = [
   ["task.start", "任务开始"],
@@ -70,6 +77,13 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
   const [policyErr, setPolicyErr] = useState("")
   const [policySaved, setPolicySaved] = useState(false)
   const [policySaving, setPolicySaving] = useState(false)
+  const [sandboxPolicy, setSandboxPolicy] = useState<SandboxPolicy | null>(null)
+  const [sandboxHosts, setSandboxHosts] = useState("")
+  const [sandboxPresets, setSandboxPresets] = useState<string[]>([])
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null)
+  const [sandboxErr, setSandboxErr] = useState("")
+  const [sandboxSaved, setSandboxSaved] = useState(false)
+  const [sandboxSaving, setSandboxSaving] = useState(false)
   const [lspText, setLspText] = useState('{\n  "servers": {}\n}')
   const [lspDetected, setLspDetected] = useState<string[]>([])
   const [lspErr, setLspErr] = useState("")
@@ -105,6 +119,14 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       setBuiltinPolicy(d.builtin || { allow: [], ask: [], deny: [] })
       setPolicySaved(false)
     } catch { /* 策略加载失败不阻塞助手页 */ }
+    try {
+      const d = await api<SandboxResp>("/api/sandbox")
+      setSandboxPolicy(d.policy)
+      setSandboxHosts((d.policy?.allow_hosts || []).join("\n"))
+      setSandboxPresets(d.presets || [])
+      setSandboxStatus(d.status || null)
+      setSandboxSaved(false)
+    } catch { /* 沙箱策略加载失败不阻塞助手页 */ }
     try {
       const d = await api<{ config: unknown; detected: string[] }>("/api/lsp")
       setLspText(JSON.stringify(d.config || { servers: {} }, null, 2))
@@ -191,6 +213,28 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       setPolicySaved(true)
     } catch (e: any) { setPolicyErr(e.message || "保存执行策略失败") }
     finally { setPolicySaving(false) }
+  }
+
+  async function saveSandbox() {
+    if (!sandboxPolicy) return
+    setSandboxErr(""); setSandboxSaved(false); setSandboxSaving(true)
+    const payload: SandboxPolicy = {
+      ...sandboxPolicy,
+      allow_hosts: sandboxHosts.split("\n").map((x) => x.trim()).filter(Boolean),
+      cpu_cores: Number(sandboxPolicy.cpu_cores) || 0,
+      memory_mb: Math.round(Number(sandboxPolicy.memory_mb) || 0),
+      pids: Math.round(Number(sandboxPolicy.pids) || 0),
+      command_timeout_sec: Math.round(Number(sandboxPolicy.command_timeout_sec) || 0),
+      disk_quota_mb: Math.round(Number(sandboxPolicy.disk_quota_mb) || 0),
+    }
+    try {
+      const d = await api<SandboxResp>("/api/sandbox", { method: "PUT", body: JSON.stringify(payload) })
+      setSandboxPolicy(d.policy)
+      setSandboxHosts((d.policy.allow_hosts || []).join("\n"))
+      setSandboxStatus(d.status || sandboxStatus)
+      setSandboxSaved(true)
+    } catch (e: any) { setSandboxErr(e.message || "保存沙箱策略失败") }
+    finally { setSandboxSaving(false) }
   }
 
   async function saveLSP() {
@@ -431,6 +475,74 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
             ))}
           </div>
         </details>
+
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4 }}>
+          <h3 style={{ margin: 0 }}>沙箱与资源限制</h3>
+          <span className="small muted">工作区级策略，保存后对后续命令、终端与智能体工具生效</span>
+        </div>
+        <p className="small muted" style={{ margin: "0 0 10px" }}>
+          控制命令与终端的联网方式和资源上限：<strong>允许联网</strong>保持默认；<strong>断网严格模式</strong>在独立网络命名空间内运行（不能访问外网、本机服务或宿主机端口）；<strong>白名单代理</strong>只放行下面列出的开发源，HTTP/HTTPS 流量经内置白名单代理校验并拒绝内网地址。资源限制通过 systemd 委派的 cgroup v2 生效，超限会终止进程并给出原因；磁盘配额同时约束智能体写入、上传与命令产物。
+        </p>
+        {sandboxErr && <div className="error-bar">{sandboxErr}</div>}
+        {sandboxPolicy && (
+          <div style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>网络模式</strong></span>
+                <select className="input" value={sandboxPolicy.network} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, network: e.target.value }) }} aria-label="沙箱网络模式">
+                  <option value="allow">允许联网（默认）</option>
+                  <option value="offline">断网严格模式</option>
+                  <option value="proxy">白名单代理</option>
+                </select>
+              </label>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>CPU 上限（核，0=不限）</strong></span>
+                <input className="input" type="number" min={0} max={64} step={0.25} value={sandboxPolicy.cpu_cores} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, cpu_cores: Number(e.target.value) }) }} />
+              </label>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>内存上限（MB，0=不限，最小 64）</strong></span>
+                <input className="input" type="number" min={0} max={65536} step={64} value={sandboxPolicy.memory_mb} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, memory_mb: Number(e.target.value) }) }} />
+              </label>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>进程/线程上限（0=不限，最小 32）</strong></span>
+                <input className="input" type="number" min={0} max={8192} step={32} value={sandboxPolicy.pids} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, pids: Number(e.target.value) }) }} />
+              </label>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>单命令时长上限（秒，0=沿用默认）</strong></span>
+                <input className="input" type="number" min={0} max={3600} step={10} value={sandboxPolicy.command_timeout_sec} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, command_timeout_sec: Number(e.target.value) }) }} />
+              </label>
+              <label className="small" style={{ display: "grid", gap: 6 }}>
+                <span><strong>工作区磁盘配额（MB，0=不限，最小 16）</strong></span>
+                <input className="input" type="number" min={0} max={102400} step={16} value={sandboxPolicy.disk_quota_mb} onChange={(e) => { setSandboxSaved(false); setSandboxPolicy({ ...sandboxPolicy, disk_quota_mb: Number(e.target.value) }) }} />
+              </label>
+            </div>
+            {sandboxPolicy.network === "proxy" && (
+              <div style={{ display: "grid", gap: 6 }}>
+                <div className="small"><strong>白名单域名</strong> <span className="muted">· 每行一条，支持 <code>域名</code>、<code>*.域名</code>、<code>域名:端口</code>；不写端口只放行 80/443</span></div>
+                <textarea className="input" style={{ width: "100%", minHeight: 110, lineHeight: 1.6, resize: "vertical", fontFamily: "var(--mono)", fontSize: 12.5 }} spellCheck={false} value={sandboxHosts} onChange={(e) => { setSandboxSaved(false); setSandboxHosts(e.target.value) }} placeholder={"registry.npmjs.org\npypi.org"} />
+                {sandboxPresets.length > 0 && (
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    <button type="button" className="btn ghost small" onClick={() => { setSandboxSaved(false); setSandboxHosts(sandboxPresets.join("\n")) }}>填入常用开发源</button>
+                    <button type="button" className="btn ghost small" onClick={() => { setSandboxSaved(false); setSandboxHosts("") }}>清空白名单</button>
+                  </div>
+                )}
+                <div className="small muted">白名单模式需要宿主机安装 socat；沙箱内只能通过代理访问白名单域名，直接填写的 IP 或内网地址会被拒绝。</div>
+              </div>
+            )}
+            {sandboxStatus && (
+              <div className="small" style={{ display: "grid", gap: 4, padding: "10px 12px", borderRadius: 10, background: "var(--bg-soft)" }}>
+                <div>命令沙箱：<strong>{sandboxStatus.sandbox ? "bubblewrap 已启用" : "不可用（严格模式下拒绝执行）"}</strong>{sandboxStatus.strict ? " · 严格模式" : ""} <span className="muted">（{sandboxStatus.sandbox_mode}）</span></div>
+                <div>资源限制（cgroup v2）：<strong>{sandboxStatus.cgroup.available ? "可用" : "不可用"}</strong>{!sandboxStatus.cgroup.available && sandboxStatus.cgroup.reason ? <span className="muted"> · {sandboxStatus.cgroup.reason}</span> : null}</div>
+                <div>白名单代理：<strong>{sandboxStatus.proxy.available && sandboxStatus.proxy.socat ? "可用" : "不可用"}</strong>{(!sandboxStatus.proxy.available || !sandboxStatus.proxy.socat) && sandboxStatus.proxy.reason ? <span className="muted"> · {sandboxStatus.proxy.reason}</span> : null}</div>
+                <div className="muted">断网或白名单模式下，终端进程在独立网络命名空间内运行，宿主机无法访问其本地监听端口，因此「实时预览」会被禁用。</div>
+              </div>
+            )}
+            <div className="row" style={{ alignItems: "center" }}>
+              <button className="btn primary small" disabled={sandboxSaving} onClick={() => void saveSandbox()}>{sandboxSaving ? "保存中…" : "保存沙箱与资源策略"}</button>
+              {sandboxSaved && <span className="small" style={{ color: "var(--ok)" }}>已保存，下次命令/终端/任务生效</span>}
+            </div>
+          </div>
+        )}
 
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4 }}>
           <h3 style={{ margin: 0 }}>语言服务器（LSP）</h3>

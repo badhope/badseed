@@ -16,7 +16,6 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -303,6 +302,9 @@ func Write(root, rel, content string) (int, error) {
 	if len(content) > 4<<20 {
 		return 0, errors.New("写入内容超过 4MB")
 	}
+	if err := CheckWriteQuota(root, full, len(content)); err != nil {
+		return 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return 0, err
 	}
@@ -358,6 +360,9 @@ func Edit(root, rel, oldText, newText string, replaceAll bool) (int, error) {
 		out = strings.ReplaceAll(src, oldText, newText)
 	} else {
 		out = strings.Replace(src, oldText, newText, 1)
+	}
+	if err := CheckWriteQuota(root, full, len(out)); err != nil {
+		return 0, err
 	}
 	if err := os.WriteFile(full, []byte(out), 0o644); err != nil {
 		return 0, err
@@ -530,62 +535,13 @@ func Exec(ctx context.Context, root, command string, timeout time.Duration) Exec
 
 // ExecEnv 与 Exec 相同，额外把 extraEnv 追加进子进程环境（用于工作区钩子传递事件信息）。
 func ExecEnv(ctx context.Context, root, command string, timeout time.Duration, extraEnv []string) ExecResult {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if strings.TrimSpace(command) == "" {
 		return ExecResult{ExitCode: 2, Output: "命令为空"}
 	}
 	if BlockedCommand(command) {
 		return ExecResult{ExitCode: 126, Output: "已拦截明显破坏宿主机的危险命令"}
 	}
-	if timeout <= 0 {
-		timeout = 120 * time.Second
-	}
-	if timeout > 10*time.Minute {
-		timeout = 10 * time.Minute
-	}
-	if err := EnsureRoot(root); err != nil {
-		return ExecResult{ExitCode: 1, Output: err.Error()}
-	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd, _ := buildWorkspaceCmd(cctx, root, command, extraEnv)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
-	var buf limitedBuffer
-	buf.limit = 24 << 10
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Start(); err != nil {
-		return ExecResult{ExitCode: 1, Output: err.Error()}
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var waitErr error
-	timedOut := false
-	select {
-	case waitErr = <-done:
-	case <-cctx.Done():
-		timedOut = cctx.Err() == context.DeadlineExceeded
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		waitErr = <-done
-	}
-	res := ExecResult{Output: buf.String(), TimedOut: timedOut}
-	if cmd.ProcessState != nil {
-		res.ExitCode = cmd.ProcessState.ExitCode()
-	} else if waitErr != nil {
-		res.ExitCode = 1
-	}
-	if timedOut {
-		res.Output += fmt.Sprintf("\n[命令超时，已终止（%s）]", timeout)
-	}
-	if len(res.Output) > 16<<10 {
-		res.Output = ClipHeadTailUTF8(res.Output, 16<<10)
-	}
-	return res
+	return ExecArgs(ctx, root, "/bin/bash", []string{"-c", command}, timeout, extraEnv)
 }
 
 // ClipUTF8 按字节上限截断字符串且不切断 UTF-8 多字节字符（只保留开头）。

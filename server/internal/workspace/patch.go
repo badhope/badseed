@@ -184,6 +184,33 @@ func ApplyPatch(root, patch string) ([]PatchChange, error) {
 		}
 	}
 
+	// 写入前先按净增量做一次磁盘配额预检，避免写入一半才发现超限。
+	var quotaDelta int64
+	if policy, perr := LoadSandboxPolicy(root); perr == nil && policy.DiskQuotaMB > 0 {
+		for full, st := range state {
+			if st.deleted {
+				continue
+			}
+			if !st.exists {
+				continue
+			}
+			oldSize := int64(0)
+			if fi, e := os.Stat(full); e == nil && fi.Mode().IsRegular() {
+				oldSize = fi.Size()
+			}
+			if d := int64(len(st.content)) - oldSize; d > 0 {
+				quotaDelta += d
+			}
+		}
+		if quotaDelta > 0 {
+			if err := CheckDiskQuota(root, policy, quotaDelta); err != nil {
+				return nil, fmt.Errorf("磁盘配额不足：%w", err)
+			}
+		}
+	} else if perr != nil {
+		return nil, fmt.Errorf("读取沙箱策略失败：%w", perr)
+	}
+
 	// 写入阶段：按解析后的顺序落盘；删除空目录的父级不做激进清理。
 	for full, st := range state {
 		clean := cleanOf[full]

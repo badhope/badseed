@@ -63,13 +63,16 @@ func (a *API) handleWorkspaceRuntime(w http.ResponseWriter, r *http.Request, u s
 			worktrees = list
 		}
 	}
+	policy, _ := workspace.LoadSandboxPolicy(root)
 	writeJSON(w, 200, map[string]any{
-		"git":       workspace.GitStatus(root),
-		"worktrees": worktrees,
-		"terminals": workspace.TerminalList(root),
-		"sandbox":   workspace.SandboxAvailable(),
-		"browser":   mcpclient.BrowserStatus(),
-		"lsp":       lspToolStatus(),
+		"git":            workspace.GitStatus(root),
+		"worktrees":      worktrees,
+		"terminals":      workspace.TerminalList(root),
+		"sandbox":        workspace.SandboxAvailable(),
+		"sandbox_policy": policy,
+		"resources":      workspace.SandboxStatusSnapshot(),
+		"browser":        mcpclient.BrowserStatus(),
+		"lsp":            lspToolStatus(),
 	})
 }
 

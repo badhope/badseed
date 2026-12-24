@@ -55,6 +55,7 @@ type AgentTask = {
   permission_mode?: "auto" | "confirm" | "plan"
   reasoning?: string
   goal?: boolean
+  sandbox_offline?: boolean
   role?: string
   rolled_back?: boolean
   snapshot_ready?: boolean
@@ -197,10 +198,15 @@ type AgentVersion = { seq: number; label: string; created_at: number; baseline?:
 
 type GitFileStatus = { path: string; index: string; worktree: string; label: string }
 type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead: number; behind: number; files: GitFileStatus[]; clean: boolean; git_ok: boolean; sandbox: boolean }
-type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; pty?: boolean; cols?: number; rows?: number; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number }
+type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; pty?: boolean; cols?: number; rows?: number; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number; network?: string; limit_reason?: string }
 type LSPTool = { key: string; name: string; installed: boolean; path: string }
 type GitWorktree = { path: string; branch: string; head: string; main: boolean }
-type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; browser?: { enabled: boolean; available: boolean; command?: string; error?: string }; lsp: { tools: LSPTool[] } }
+type SandboxStatus = {
+  sandbox: boolean; strict: boolean; sandbox_mode: string
+  cgroup: { available: boolean; backend: string; reason?: string }
+  proxy: { available: boolean; socat: boolean; reason?: string }
+}
+type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; sandbox_policy?: { network?: string }; resources?: SandboxStatus; browser?: { enabled: boolean; available: boolean; command?: string; error?: string }; lsp: { tools: LSPTool[] } }
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中", running: "运行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已取消",
@@ -354,6 +360,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [permissionMode, setPermissionMode] = useState<"auto" | "confirm" | "plan">("auto")
   const [reasoning, setReasoning] = useState<"auto" | "low" | "medium" | "high">("auto")
   const [goal, setGoal] = useState(false)
+  const [offlineTask, setOfflineTask] = useState(false)
   const [roles, setRoles] = useState<AgentRole[]>([])
   const [role, setRole] = useState("general")
   const [deciding, setDeciding] = useState("")
@@ -801,7 +808,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       const projectId = projectFilter !== "all" && projectFilter !== "__none__" ? projectFilter : ""
       const d = await api<{ task: AgentTask; session_id: string }>("/api/agent/tasks", {
         method: "POST",
-        body: JSON.stringify({ message: text, model, permission_mode: useMode, reasoning, goal, role: useRole, ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}) }),
+        body: JSON.stringify({ message: text, model, permission_mode: useMode, reasoning, goal, sandbox_offline: offlineTask, role: useRole, ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}) }),
       })
       if (!textArg) {
         setInput("")
@@ -1407,6 +1414,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           <span className="term-id">{t.id}</span>
           <span className={`term-state ${t.running ? "on" : "off"}`}>{t.running ? "运行中" : `已结束(${t.exit_code})`}</span>
           {t.pty && <span className="badge accent" title="真实 PTY 终端：支持 vim/top、方向键、Ctrl-C、窗口自适应与断线重连">PTY 终端</span>}
+          {t.network && <span className={`badge${t.network !== "allow" ? " accent" : ""}`} title={t.network === "offline" ? "断网严格模式：独立网络命名空间，不能访问外网或宿主机本地端口" : t.network === "proxy" ? "白名单代理：只能通过内置代理访问白名单域名，无法访问内网与本机端口" : "允许联网：遵循工作区默认网络策略"}>{t.network === "offline" ? "断网" : t.network === "proxy" ? "白名单" : "联网"}</span>}
           {!t.pty && t.interactive && <span className="badge" title="旧版逐行交互任务">交互</span>}
           {!!t.preview_port && (
             <button type="button" className="btn small primary" onClick={() => openLivePreview(t.preview_port!)} title={`在右侧实时预览本地端口 ${t.preview_port}（代理到 /api/workspace/preview/${t.preview_port}/）`}>实时预览 :{t.preview_port}</button>
@@ -1415,6 +1423,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           {t.running && <button className="btn ghost small" onClick={() => void stopTerminal(t.id)}>停止</button>}
         </div>
         <div className="term-cmd small">{t.command}</div>
+        {t.limit_reason && <div className="small" style={{ margin: "6px 0", padding: "7px 9px", borderRadius: 8, background: "var(--warn-bg, rgba(217,119,6,.12))", color: "var(--warn, #b45309)" }} role="status">限制原因：{t.limit_reason}</div>}
         {t.pty ? <PtyTerminal id={t.id} running={t.running} /> : <pre className="term-out">{termOut[t.id] ?? "（点刷新读取输出）"}</pre>}
       </div>
     )
@@ -1595,6 +1604,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                       {t.worktree && !t.worktree_merged && !t.worktree_discarded && <span className="badge accent" title={`独立工作树：${t.worktree}，不影响主工作区`}>独立工作树</span>}
                       {t.worktree && t.worktree_merged && <span className="badge ok" title="已合并回主工作区">已合并</span>}
                       {t.goal && <span className="badge accent" title="目标模式：持续执行到验收完成">目标</span>}
+                      {t.sandbox_offline && <span className="badge accent" title="断网严格模式：命令与终端不能访问外网、本机服务，联网工具已禁用">断网</span>}
                       {t.reasoning && t.reasoning !== "auto" && <span className="badge" title={`推理强度：${t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}`}>推理{t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}</span>}
                       <span className="small muted">{t.model_name || t.model}{t.rounds ? ` · ${t.rounds} 轮` : ""} · {fmtDateTime(t.created_at)}</span>
                       {t.can_merge_worktree && (
@@ -1846,7 +1856,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <div className="composer-bar agent-composer-bar">
                 <button type="button" className={`agent-exec-toggle ${mobileExecOpen ? "on" : ""}`} onClick={() => setMobileExecOpen((v) => !v)} aria-expanded={mobileExecOpen} aria-controls="agent-exec-controls" title="展开执行设置：确认方式、模型、角色、推理、目标与并行">
                   <span>{mobileExecOpen ? "收起设置" : "执行设置"}</span>
-                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
+                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : offlineTask ? "断网" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
                 </button>
                 <div id="agent-exec-controls" className={`agent-ctl-row ${mobileExecOpen ? "open" : ""}`}>
                   <select className="agent-ctl" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as "auto" | "confirm" | "plan")} title="执行前确认方式" aria-label="执行前确认方式">
@@ -1873,6 +1883,9 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   <button type="button" className={`agent-ctl-toggle ${isolated ? "on" : ""}`} aria-pressed={isolated} aria-label="并行工作树执行" title="并行：在独立 Git 工作树中运行，不影响主工作区；同一线程续写会沿用未合并的工作树并保留之前改动，新线程会新建工作树；完成后可合并回主工作区" onClick={() => setIsolated((v) => !v)}>
                     {isolated ? "并行 ✓" : "并行"}
                   </button>
+                  <button type="button" className={`agent-ctl-toggle ${offlineTask ? "on" : ""}`} aria-pressed={offlineTask} aria-label="断网严格模式" title="断网严格模式：本次任务的命令与终端在独立网络命名空间中运行，禁止外网与本地端口访问，websearch/webfetch/浏览器 MCP 等联网工具不可用；只收紧不放宽工作区策略" onClick={() => setOfflineTask((v) => !v)}>
+                    {offlineTask ? "断网 ✓" : "断网"}
+                  </button>
                 </div>
                 {runningTask && !isolated ? (
                   <button className="chip send" onClick={() => void cancelTask(runningTask.id)} title="停止任务"><IconStop /></button>
@@ -1880,7 +1893,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   <button className="chip send" onClick={() => void send()} disabled={!input.trim() || sending} title={isolated ? "在独立工作树中发送并行任务" : "发送任务"}><IconSend /></button>
                 )}
               </div>
-              <div className="small muted agent-underbar">Enter 发送 · @ 引用文件 · $ 调用技能 · / 快捷指令 · 目标 = 持续到验收 · 并行 = 独立工作树</div>
+              <div className="small muted agent-underbar">Enter 发送 · @ 引用文件 · $ 调用技能 · / 快捷指令 · 目标 = 持续到验收 · 并行 = 独立工作树 · 断网 = 禁用联网工具与网络</div>
             </div>
             {notice && <div className="agent-notice">{notice}</div>}
             {err && <div className="error-bar" role="alert">{err}</div>}
@@ -2062,6 +2075,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     <span className="badge accent">{rt.git.branch || "main"}</span>
                     <span className={`repo-state ${rt.git.clean ? "clean" : "dirty"}`}>{rt.git.clean ? "工作区干净" : `${rt.git.files.length} 项改动`}</span>
                     <span className="badge" title="沙箱隔离：命令只看到工作区和系统只读目录">沙箱 {rt.sandbox ? "已启用" : "降级"}</span>
+                    {rt.sandbox_policy?.network && <span className={`badge${rt.sandbox_policy.network !== "allow" ? " accent" : ""}`} title={rt.sandbox_policy.network === "offline" ? "工作区网络策略：断网严格模式（本地端口预览不可用）" : rt.sandbox_policy.network === "proxy" ? "工作区网络策略：白名单代理（本地端口预览不可用）；可在「助手 → 沙箱与资源限制」调整" : "工作区网络策略：允许联网（可在助手 → 沙箱与资源限制中改为断网或白名单）"}>网络 {rt.sandbox_policy.network === "offline" ? "断网" : rt.sandbox_policy.network === "proxy" ? "白名单" : "允许"}</span>}
+                    {rt.sandbox_policy?.network === "proxy" && rt.resources && (!rt.resources.proxy.available || !rt.resources.proxy.socat) && <span className="badge" style={{ color: "var(--danger)" }} title={rt.resources.proxy.reason || "白名单代理暂不可用，proxy 模式下命令会被拒绝"}>代理不可用</span>}
                     {rt.browser && <span className={`badge${rt.browser.available ? " accent" : ""}`} title={rt.browser.error || "内置 Playwright MCP：智能体可真实打开网页、点击并截图验收"}>浏览器 {rt.browser.available ? "可用" : "未安装"}</span>}
                   </div>
                   {(rt.worktrees || []).filter((w) => !w.main).length > 0 && (

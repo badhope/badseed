@@ -1,10 +1,10 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -250,34 +250,28 @@ func clipPluginValue(v any) any {
 }
 
 func runPythonPlugin(ctx context.Context, root, pluginPath string, payload map[string]any) pluginResult {
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
 	body, _ := json.Marshal(clipPluginValue(payload))
 	extra := []string{"BADSEED_PLUGIN_PAYLOAD=" + base64.StdEncoding.EncodeToString(body)}
-	// 插件与工作区 bash 一样在 bwrap 沙箱里执行，且不继承服务端环境变量，不能读宿主机密钥或其他用户数据。
-	cmd, _ := workspace.SandboxedCommand(cctx, root, "python3", []string{"-c", pluginRunner, pluginPath}, extra)
-	var combined bytes.Buffer
-	cmd.Stdout = &combined
-	cmd.Stderr = &combined
-	runErr := cmd.Run()
-	if cctx.Err() != nil {
+	// 插件与工作区 bash 一样走完整沙箱与资源治理管线，且不继承服务端环境变量，不能读宿主机密钥或其他用户数据。
+	res := workspace.ExecArgs(ctx, root, "python3", []string{"-c", pluginRunner, pluginPath}, 15*time.Second, extra)
+	if res.TimedOut {
 		return pluginResult{OK: false, Error: "插件执行超时（15 秒）"}
 	}
-	lines := strings.Split(strings.TrimSpace(combined.String()), "\n")
+	lines := strings.Split(strings.TrimSpace(res.Output), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}
-		var res pluginResult
-		if json.Unmarshal([]byte(line), &res) == nil {
-			return res
+		var out pluginResult
+		if json.Unmarshal([]byte(line), &out) == nil {
+			return out
 		}
 	}
-	if runErr != nil {
-		msg := strings.TrimSpace(combined.String())
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Output)
 		if msg == "" {
-			msg = runErr.Error()
+			msg = fmt.Sprintf("退出码 %d", res.ExitCode)
 		}
 		return pluginResult{OK: false, Error: "插件执行失败：" + truncRunes(msg, 1200)}
 	}

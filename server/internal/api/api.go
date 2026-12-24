@@ -226,6 +226,7 @@ func (a *API) routes() {
 		writeJSON(w, 200, map[string]any{
 			"ok": true, "name": "badseed", "version": version.Version, "time": time.Now().Unix(),
 			"sandbox": workspace.SandboxMode(), "sandbox_strict": workspace.SandboxStrict(),
+			"resources": workspace.CgroupStatus(), "proxy": workspace.SandboxStatusSnapshot().Proxy,
 		})
 	})
 	a.mux.HandleFunc("POST /api/auth/send-code", a.handleSendCode)
@@ -421,6 +422,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/workspace/preview-doc", a.loginOnly(a.handleWorkspacePreviewDocPut))
 	a.mux.HandleFunc("GET /api/workspace/preview-doc/{id}", a.handleWorkspacePreviewDocGet)
 	a.mux.HandleFunc("GET /api/workspace/runtime", a.loginOnly(a.handleWorkspaceRuntime))
+	a.mux.HandleFunc("GET /api/sandbox", a.loginOnly(a.handleSandboxPolicy))
+	a.mux.HandleFunc("PUT /api/sandbox", a.loginOnly(a.handleSandboxPolicy))
 	a.mux.HandleFunc("POST /api/workspace/lsp/install", a.loginOnly(a.handleWorkspaceLSPInstall))
 	a.mux.HandleFunc("GET /api/sessions", a.auth(a.handleListSessions))
 	a.mux.HandleFunc("POST /api/sessions", a.auth(a.handleCreateSession))

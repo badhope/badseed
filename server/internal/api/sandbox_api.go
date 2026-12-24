@@ -1,0 +1,68 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"badseed.local/internal/store"
+	"badseed.local/internal/workspace"
+)
+
+// handleSandboxPolicy 读取/保存当前用户工作区沙箱策略（网络模式、白名单、CPU/内存/PID/时长/磁盘配额）。
+func (a *API) handleSandboxPolicy(w http.ResponseWriter, r *http.Request, u store.User) {
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	switch r.Method {
+	case http.MethodGet:
+		policy, err := workspace.LoadSandboxPolicy(root)
+		if err != nil {
+			writeErr(w, 400, "读取沙箱策略失败："+err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"policy":   policy,
+			"defaults": workspace.DefaultSandboxPolicy(),
+			"presets":  workspace.SandboxAllowHostsPresets(),
+			"status":   workspace.SandboxStatusSnapshot(),
+		})
+	case http.MethodPut:
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 128<<10))
+		if err != nil {
+			writeErr(w, 400, "读取请求失败")
+			return
+		}
+		if len(raw) > 128<<10 {
+			writeErr(w, 413, "请求内容过大")
+			return
+		}
+		var in struct {
+			Policy *workspace.SandboxPolicy `json:"policy"`
+		}
+		var policy workspace.SandboxPolicy
+		if err := json.Unmarshal(raw, &in); err == nil && in.Policy != nil {
+			policy = *in.Policy
+		} else if err2 := json.Unmarshal(raw, &policy); err2 != nil {
+			writeErr(w, 400, "参数格式不正确：请传沙箱策略 JSON")
+			return
+		}
+		saved, err := workspace.SaveSandboxPolicy(root, policy)
+		if err != nil {
+			if errors.Is(err, workspace.ErrSandboxPolicyInvalid) {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":       true,
+			"policy":   saved,
+			"defaults": workspace.DefaultSandboxPolicy(),
+			"presets":  workspace.SandboxAllowHostsPresets(),
+			"status":   workspace.SandboxStatusSnapshot(),
+		})
+	default:
+		writeErr(w, 405, "不支持的请求方法")
+	}
+}

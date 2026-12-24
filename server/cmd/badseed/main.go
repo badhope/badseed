@@ -15,6 +15,7 @@ import (
 	"badseed.local/internal/config"
 	"badseed.local/internal/store"
 	"badseed.local/internal/version"
+	"badseed.local/internal/workspace"
 )
 
 func main() {
@@ -95,6 +96,9 @@ func main() {
 	}
 	if cfg.Dev && cfg.DevEcho {
 		log.Printf("警告：BS_DEV_ECHO 已开启，登录验证码会回显到浏览器，仅限本地开发")
+	}
+	if err := workspace.StartSandboxProxy(cfg.DataDir); err != nil {
+		log.Printf("警告：白名单代理启动失败（proxy 模式将不可用）：%v", err)
 	}
 	a := api.New(cfg, st)
 	a.StartScheduler()
