@@ -9,6 +9,8 @@ import { disablePush, enablePush, getPushStatus, pushSupported, type PushStatus 
 import { promptPwaInstall, usePwaInstall } from "../pwaInstall"
 
 type Cmd = { id: number; title: string; content: string }
+type ModelPreset = { id: string; name: string; base_url: string; key_hint: string; note: string; models: string[] }
+
 type MineModel = { id: string; name: string; base_url: string; key_hint: string; model: string; vision: boolean; context: number }
 type PayOrder = { id: string; amount_micro: number; title: string; channel: string; status: string; created_at: number; paid_at: number }
 type PayPkg = { id: string; yuan: number }
@@ -88,6 +90,8 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [mSelected, setMSelected] = useState<Set<string>>(new Set())
   const [mAddBusy, setMAddBusy] = useState(false)
   const [mAddOpen, setMAddOpen] = useState(false)
+  const [mPresets, setMPresets] = useState<ModelPreset[]>([])
+  const [mPresetId, setMPresetId] = useState("")
   const [mTestRes, setMTestRes] = useState<Record<string, { ok: boolean; text: string }>>({})
   const [pay, setPay] = useState<PayInfo | null>(null)
   const [payPkg, setPayPkg] = useState("p10")
@@ -229,6 +233,25 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       return []
     }
   }
+  async function loadPresets() {
+    try {
+      const d = await api<{ presets: ModelPreset[] }>("/api/model-presets")
+      setMPresets(d.presets || [])
+    } catch { /* 预设只是填写辅助，失败不影响手动配置 */ }
+  }
+  function applyModelPreset(id: string) {
+    setMPresetId(id); setMErr(""); setMMsg(""); setMDiscovered([]); setMSelected(new Set()); setMDiscoverFilter("")
+    const p = mPresets.find((x) => x.id === id)
+    if (!p) return
+    setMUrl(p.base_url)
+    if (p.models?.length) {
+      setMModel(p.models[0]); setMVision(looksVisionModel(p.models[0]))
+      setMMsg(`已选「${p.name}」，接口地址和常用模型已填好；填上 API Key 后可直接添加，或点「识别可用模型」读取账号可用列表。`)
+    } else {
+      setMModel(""); setMVision(false)
+      setMMsg(`已选「${p.name}」，接口地址已填好；填上 API Key 后点「识别可用模型」或手动填写模型 ID。`)
+    }
+  }
   async function loadPay() {
     if (isGuest) return
     try {
@@ -274,7 +297,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   useEffect(() => {
     void loadCmds()
     // 等模型与能力配置都返回后再允许逐项自检，避免加载间隙点「模型」被误判为未配置。
-    void Promise.allSettled([loadMyModels(), loadCaps()]).finally(() => setCapReady(true))
+    void Promise.allSettled([loadMyModels(), loadCaps(), loadPresets()]).finally(() => setCapReady(true))
     void loadPay()
     // 从支付网关跳回来时会带 out_trade_no，自动确认一次到账
     const oid = new URLSearchParams(window.location.search).get("out_trade_no")
@@ -322,7 +345,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
         await api("/api/user-models", { method: "POST", body: JSON.stringify({ name, base_url: mUrl, api_key: mKey, model: mModel, vision: mVision }) })
         setMMsg("已添加，可在对话页的模型菜单里选它（不扣平台额度）")
       }
-      setMEditId(null); setMName(""); setMUrl(""); setMKey(""); setMModel(""); setMVision(false); setMSelected(new Set()); setMDiscovered([]); setMDiscoverFilter("")
+      setMEditId(null); setMName(""); setMUrl(""); setMKey(""); setMModel(""); setMVision(false); setMSelected(new Set()); setMDiscovered([]); setMDiscoverFilter(""); setMPresetId("")
       await loadMyModels()
       onModelsChanged()
     } catch (e: any) {
@@ -336,7 +359,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   }
 
   function cancelEditModel() {
-    setMEditId(null); setMName(""); setMUrl(""); setMKey(""); setMModel(""); setMVision(false); setMErr(""); setMMsg(""); setMDiscovered([]); setMDiscoverFilter(""); setMSelected(new Set())
+    setMEditId(null); setMName(""); setMUrl(""); setMKey(""); setMModel(""); setMVision(false); setMErr(""); setMMsg(""); setMDiscovered([]); setMDiscoverFilter(""); setMSelected(new Set()); setMPresetId("")
   }
 
   // 填好接口地址与 Key 后，识别这个中转站实际可用的模型列表，点选即可切换，避免手打/写死模型 ID。
@@ -1015,6 +1038,27 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                     <p className="small muted" style={{ marginTop: groups.length > 0 ? 6 : 0 }}>
                       填 OpenAI 兼容接口地址与 Key（结尾到 /v1），点「识别可用模型」后勾选想用的（可一次多选添加）；同一接口地址和 Key 的模型会自动归到同一个连接里。
                     </p>
+                    {!mEditId && mPresets.length > 0 && (() => {
+                      const preset = mPresets.find((p) => p.id === mPresetId)
+                      return (
+                        <div className="model-preset-box" style={{ marginBottom: 10 }}>
+                          <div className="row" style={{ alignItems: "center", marginBottom: 6 }}>
+                            <select className="input" style={{ maxWidth: 260 }} value={mPresetId} onChange={(e) => applyModelPreset(e.target.value)} aria-label="国内厂商预设">
+                              <option value="">选择国内厂商预设（自动填接口地址）</option>
+                              {mPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                            {preset?.models?.length ? (
+                              <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+                                {preset.models.map((id) => (
+                                  <button key={id} type="button" className={`chip ${mModel === id ? "on" : ""}`} onClick={() => { setMModel(id); setMVision(looksVisionModel(id)) }} title={`使用 ${id}`}>{id}</button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                          {preset && <div className="small muted">{preset.note} {preset.key_hint ? `（Key 形如 ${preset.key_hint}）` : ""}</div>}
+                        </div>
+                      )
+                    })()}
                 {mEditId ? (
                   <div className="model-edit-card">
                     <div className="small muted" style={{ marginBottom: 6 }}>正在编辑已有模型（API Key 留空沿用原来的 Key）</div>
@@ -1047,6 +1091,12 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                         {mDiscovering ? "识别中…" : "识别可用模型"}
                       </button>
                     </div>
+                    {mPresetId && mModel.trim() && (
+                      <div className="row" style={{ marginBottom: 8, alignItems: "center" }}>
+                        <span className="small muted">已选预设模型 <span className="mono">{mModel}</span>，填上 Key 后可直接添加</span>
+                        <button type="button" className="btn primary small" onClick={addMyModel} disabled={!mKey.trim()}>直接添加这个模型</button>
+                      </div>
+                    )}
                     <details className="model-manual">
                       <summary className="small muted">手动填写模型 ID / 单独添加一个（识别列表里没有时用）</summary>
                       <div className="row" style={{ marginTop: 8 }}>

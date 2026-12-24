@@ -56,6 +56,10 @@ type AgentTask = {
   reasoning?: string
   goal?: boolean
   sandbox_offline?: boolean
+  budget_tokens?: number
+  budget_cost_micro?: number
+  budget_rounds?: number
+  budget_seconds?: number
   role?: string
   rolled_back?: boolean
   snapshot_ready?: boolean
@@ -217,7 +221,7 @@ const TOOL_LABEL: Record<string, string> = {
   grep: "搜索", glob: "查找文件", bash: "运行命令", webfetch: "抓取网页", diagnose: "项目诊断", lsp: "LSP 查询", format: "自动格式化", task: "子智能体",
   skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP", recover: "断点恢复",
   websearch: "联网搜索", repomap: "代码地图", git_read: "Git 查询", git_write: "Git 操作", terminal: "后台终端",
-  goal_check: "目标验收检查", prompt_guard: "提示注入防护", security: "安全防护",
+  goal_check: "目标验收检查", prompt_guard: "提示注入防护", security: "安全防护", budget: "任务预算", model_compat: "模型兼容",
 }
 
 const CHANGE_LABEL: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除" }
@@ -361,6 +365,12 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [reasoning, setReasoning] = useState<"auto" | "low" | "medium" | "high">("auto")
   const [goal, setGoal] = useState(false)
   const [offlineTask, setOfflineTask] = useState(false)
+  const [budgetOpen, setBudgetOpen] = useState(false)
+  const [budgetTokens, setBudgetTokens] = useState("")
+  const [budgetCostYuan, setBudgetCostYuan] = useState("")
+  const [budgetRounds, setBudgetRounds] = useState("")
+  const [budgetSeconds, setBudgetSeconds] = useState("")
+  const budgetActive = !!(parseInt(budgetTokens) > 0 || Number(budgetCostYuan) > 0 || parseInt(budgetRounds) > 0 || parseInt(budgetSeconds) > 0)
   const [roles, setRoles] = useState<AgentRole[]>([])
   const [role, setRole] = useState("general")
   const [deciding, setDeciding] = useState("")
@@ -808,7 +818,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       const projectId = projectFilter !== "all" && projectFilter !== "__none__" ? projectFilter : ""
       const d = await api<{ task: AgentTask; session_id: string }>("/api/agent/tasks", {
         method: "POST",
-        body: JSON.stringify({ message: text, model, permission_mode: useMode, reasoning, goal, sandbox_offline: offlineTask, role: useRole, ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}) }),
+        body: JSON.stringify({
+          message: text, model, permission_mode: useMode, reasoning, goal, sandbox_offline: offlineTask, role: useRole,
+          budget_tokens: Math.max(0, parseInt(budgetTokens) || 0),
+          budget_cost_yuan: Math.max(0, Number(budgetCostYuan) || 0),
+          budget_rounds: Math.max(0, parseInt(budgetRounds) || 0),
+          budget_seconds: Math.max(0, parseInt(budgetSeconds) || 0),
+          ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}),
+        }),
       })
       if (!textArg) {
         setInput("")
@@ -1605,6 +1622,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                       {t.worktree && t.worktree_merged && <span className="badge ok" title="已合并回主工作区">已合并</span>}
                       {t.goal && <span className="badge accent" title="目标模式：持续执行到验收完成">目标</span>}
                       {t.sandbox_offline && <span className="badge accent" title="断网严格模式：命令与终端不能访问外网、本机服务，联网工具已禁用">断网</span>}
+                      {(!!t.budget_tokens || !!t.budget_cost_micro || !!t.budget_rounds || !!t.budget_seconds) && (
+                        <span className="badge" title={`任务预算：${[
+                          t.budget_tokens ? `Token ≤ ${t.budget_tokens}` : "",
+                          t.budget_cost_micro ? `金额 ≤ ¥${(t.budget_cost_micro / 1e6).toFixed(2)}` : "",
+                          t.budget_rounds ? `轮数 ≤ ${t.budget_rounds}` : "",
+                          t.budget_seconds ? `时长 ≤ ${t.budget_seconds} 秒` : "",
+                        ].filter(Boolean).join(" · ")}`}>预算</span>
+                      )}
                       {t.reasoning && t.reasoning !== "auto" && <span className="badge" title={`推理强度：${t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}`}>推理{t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}</span>}
                       <span className="small muted">{t.model_name || t.model}{t.rounds ? ` · ${t.rounds} 轮` : ""} · {fmtDateTime(t.created_at)}</span>
                       {t.can_merge_worktree && (
@@ -1856,7 +1881,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <div className="composer-bar agent-composer-bar">
                 <button type="button" className={`agent-exec-toggle ${mobileExecOpen ? "on" : ""}`} onClick={() => setMobileExecOpen((v) => !v)} aria-expanded={mobileExecOpen} aria-controls="agent-exec-controls" title="展开执行设置：确认方式、模型、角色、推理、目标与并行">
                   <span>{mobileExecOpen ? "收起设置" : "执行设置"}</span>
-                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : offlineTask ? "断网" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
+                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : offlineTask ? "断网" : budgetActive ? "预算" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
                 </button>
                 <div id="agent-exec-controls" className={`agent-ctl-row ${mobileExecOpen ? "open" : ""}`}>
                   <select className="agent-ctl" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as "auto" | "confirm" | "plan")} title="执行前确认方式" aria-label="执行前确认方式">
@@ -1886,7 +1911,19 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   <button type="button" className={`agent-ctl-toggle ${offlineTask ? "on" : ""}`} aria-pressed={offlineTask} aria-label="断网严格模式" title="断网严格模式：本次任务的命令与终端在独立网络命名空间中运行，禁止外网与本地端口访问，websearch/webfetch/浏览器 MCP 等联网工具不可用；只收紧不放宽工作区策略" onClick={() => setOfflineTask((v) => !v)}>
                     {offlineTask ? "断网 ✓" : "断网"}
                   </button>
+                  <button type="button" className={`agent-ctl-toggle ${budgetOpen || budgetActive ? "on" : ""}`} aria-pressed={budgetOpen} aria-label="任务预算设置" title="任务预算：为本次任务设置 Token、金额（平台计费模型）、轮数与运行时长上限，用完后自动停止并说明原因；0 或留空表示不限" onClick={() => setBudgetOpen((v) => !v)}>
+                    {budgetActive ? "预算 ✓" : "预算"}
+                  </button>
                 </div>
+                {budgetOpen && (
+                  <div className="agent-budget-row" id="agent-budget-controls" aria-label="任务预算">
+                    <label>Token 上限<input className="input" inputMode="numeric" placeholder="不限" value={budgetTokens} onChange={(e) => setBudgetTokens(e.target.value.replace(/[^0-9]/g, ""))} aria-label="Token 预算" /></label>
+                    <label>金额上限（元）<input className="input" inputMode="decimal" placeholder="不限" value={budgetCostYuan} onChange={(e) => setBudgetCostYuan(e.target.value.replace(/[^0-9.]/g, ""))} aria-label="金额预算（元）" /></label>
+                    <label>轮数上限<input className="input" inputMode="numeric" placeholder="不限" value={budgetRounds} onChange={(e) => setBudgetRounds(e.target.value.replace(/[^0-9]/g, ""))} aria-label="轮数预算" /></label>
+                    <label>时长上限（秒）<input className="input" inputMode="numeric" placeholder="不限" value={budgetSeconds} onChange={(e) => setBudgetSeconds(e.target.value.replace(/[^0-9]/g, ""))} aria-label="时长预算（秒）" /></label>
+                    <span className="small muted">0 或留空 = 不限。Token 含主任务与子智能体；金额仅对平台计费模型生效，自带 Key 按你自己的账单结算。</span>
+                  </div>
+                )}
                 {runningTask && !isolated ? (
                   <button className="chip send" onClick={() => void cancelTask(runningTask.id)} title="停止任务"><IconStop /></button>
                 ) : (

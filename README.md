@@ -27,7 +27,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.4.8`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.4.9`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -45,7 +45,7 @@
 | 模块 | 你能做什么 |
 | --- | --- |
 | 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料库检索、助手、语音输入 / 语音对话、消息分支 / 回退 / 分享 / 导出、对话内润色 |
-| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；**按工作区配置沙箱网络（允许 / 白名单代理 / 断网）与 CPU、内存、PID、命令超时、磁盘配额**，cgroup v2 限制并返回中文限制原因；**工具输出统一标记为不可信数据并隔离提示注入**，疑似注入后高风险操作强制人工确认；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
+| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；**按工作区配置沙箱网络（允许 / 白名单代理 / 断网）与 CPU、内存、PID、命令超时、磁盘配额**，cgroup v2 限制并返回中文限制原因；**工具输出统一标记为不可信数据并隔离提示注入**，疑似注入后高风险操作强制人工确认；**单任务可设 Token / 金额 / 轮数 / 时长预算**，超预算自动停止并说明原因；模型返回非法工具调用或空响应自动纠正重试，仍失败给出中文报错；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、记忆搜索 / 编辑 / 合并、资料库 RAG、长上下文自动压缩 |
 | 🧩 助手 · 技能 · 插件 | 官方与自建助手；工作区 Skills、Python 插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化；Agent Plugins 专项市场（`plugin.json` + `SKILL.md` + 可选 `mcp.json`） |
 | 📚 我的文件与笔记 | 上传、OCR 抽取、目录整理、正文预览、重新解析、下载；回答存为笔记、编辑、导出 PDF、继续发给助手 |

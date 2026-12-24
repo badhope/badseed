@@ -218,6 +218,12 @@ func friendlyAgentError(err error) string {
 	if strings.Contains(low, "http 401") || strings.Contains(low, "http 403") {
 		return "模型通道鉴权失败或没有权限，请检查通道配置，或换用其他模型重试。"
 	}
+	if isContextLengthErr(err) {
+		return "上下文超过模型窗口，自动压缩后仍未能完成；请减少任务范围，或换用上下文更大的模型后继续。"
+	}
+	if strings.Contains(low, "invalid tool") || strings.Contains(low, "tool_calls") {
+		return "模型返回了不合法的工具调用（tool_calls），请确认该模型支持 function calling，或换用其他模型。"
+	}
 	return s
 }
 
@@ -1444,7 +1450,19 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		_ = a.st.MarkAgentEventsInterrupted(task.ID, "服务重启时该步骤未完成；任务从断点继续，已完成的调用结果会直接复用。")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), agentTaskTimeout(a.cfg))
+	defaultTaskTimeout := agentTaskTimeout(a.cfg)
+	taskTimeout := defaultTaskTimeout
+	budgetTimeout := task.BudgetSeconds > 0 && time.Duration(task.BudgetSeconds)*time.Second < defaultTaskTimeout
+	if budgetTimeout {
+		taskTimeout = time.Duration(task.BudgetSeconds) * time.Second
+	}
+	timeoutMessage := func() string {
+		if budgetTimeout {
+			return fmt.Sprintf("任务超过时间预算（%d 秒），已停止；可把任务拆小或调高时间预算后继续。", task.BudgetSeconds)
+		}
+		return fmt.Sprintf("任务运行超过 %d 分钟，已停止；可把任务拆小后继续。", int(defaultTaskTimeout/time.Minute))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
 	defer cancel()
 	if task.SandboxOffline {
 		ctx = workspace.WithSandboxOffline(ctx)
@@ -1564,6 +1582,17 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	if !planOnly {
 		defs = append(defs, mcpDefs...)
 	}
+	validToolNames := map[string]bool{}
+	for _, d := range a.agentToolDefsFor(false, true) {
+		if name, _ := d.Function["name"].(string); name != "" {
+			validToolNames[name] = true
+		}
+	}
+	for _, d := range mcpDefs {
+		if name, _ := d.Function["name"].(string); name != "" {
+			validToolNames[name] = true
+		}
+	}
 
 	hooks, hookErr := loadWorkspaceHooks(root)
 	if hookErr != nil {
@@ -1625,9 +1654,19 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	var provID string
 	gotModelResponse := false
 	contextRetried := false
+	compatRetries := 0
 	maxRounds := 24
 	if task.Goal {
 		maxRounds = 40
+	}
+	if task.BudgetRounds > 0 {
+		maxRounds = task.BudgetRounds
+	}
+	roundLimitMessage := func() string {
+		if task.BudgetRounds > 0 {
+			return fmt.Sprintf("已达到任务轮数预算（%d 轮），已停止；可把目标拆小或调高轮数预算后继续。", maxRounds)
+		}
+		return fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds)
 	}
 	allowedTools := map[string]bool{}
 	policyRemembered := map[string]bool{}
@@ -1706,6 +1745,30 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 		return a.st.SaveAgentTaskCheckpoint(task.ID, owner, rounds, raw)
 	}
+	budgetExceeded := func() string {
+		used := totalPrompt + totalCompletion + int(bgPrompt.Load()) + int(bgCompletion.Load())
+		if used == 0 {
+			used = estPrompt + estCompletion
+		}
+		if task.BudgetTokens > 0 && used >= task.BudgetTokens {
+			return fmt.Sprintf("任务已用完 Token 预算（已用 %d / 上限 %d），已自动停止；可提高预算或把任务拆小后继续。", used, task.BudgetTokens)
+		}
+		if task.BudgetCostMicro > 0 && !am.Own {
+			if price := a.st.GetPrice(am.ID); price > 0 {
+				costMicro := int64(used) * price / 1000
+				if costMicro >= task.BudgetCostMicro {
+					return fmt.Sprintf("任务已用完金额预算（约 ¥%.2f / 上限 ¥%.2f），已自动停止；可提高预算或换用更省钱的模型。", float64(costMicro)/1e6, float64(task.BudgetCostMicro)/1e6)
+				}
+			}
+		}
+		return ""
+	}
+	budgetStop := func(msg string) {
+		if evID, err := a.st.AddAgentEvent(task.ID, "budget", "budget", "任务预算已用尽", msg); err == nil && evID > 0 {
+			_ = a.st.FinishAgentEvent(evID, msg, "error")
+		}
+		finish("error", "", msg, rounds)
+	}
 	// 任务结束时把实际/估算 token 与摘要计入事件，便于复盘计费与上下文膨胀。
 	defer func() {
 		stats := map[string]any{
@@ -1718,6 +1781,10 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			"rounds":            rounds,
 			"token_source":      usageTokenSource(totalPrompt, totalCompletion),
 			"est_tokenizer":     string(tokenizer.EncodingForModel(am.ID)),
+			"budget_tokens":     task.BudgetTokens,
+			"budget_cost_micro": task.BudgetCostMicro,
+			"budget_rounds":     task.BudgetRounds,
+			"budget_seconds":    task.BudgetSeconds,
 		}
 		raw, _ := json.Marshal(stats)
 		if evID, err := a.st.AddAgentEvent(task.ID, "usage", "usage", "Token 统计", string(raw)); err == nil && evID > 0 {
@@ -1890,7 +1957,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 				if stopped {
 					if cur, err := a.st.GetAgentTask(u.ID, task.ID); err != nil || cur.Status != "cancelled" {
 						if ctx.Err() != nil {
-							finish("error", "", "任务超时或已中断", round)
+							finish("error", "", timeoutMessage(), round)
 						}
 					}
 					return "", true
@@ -2028,7 +2095,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			pendingCalls = nil
 			pendingIndex = 0
 			if rounds >= maxRounds {
-				finish("error", "", fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds), rounds)
+				finish("error", "", roundLimitMessage(), rounds)
 				return
 			}
 			rounds++
@@ -2040,14 +2107,18 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			continue
 		}
 		if rounds > maxRounds {
-			finish("error", "", fmt.Sprintf("已达到最大工具调用轮次（%d 轮），任务停止；可以把问题拆小或让我继续。", maxRounds), rounds)
+			finish("error", "", roundLimitMessage(), rounds)
 			return
 		}
 		if ctx.Err() != nil {
 			if cur, err := a.st.GetAgentTask(u.ID, task.ID); err == nil && cur.Status == "cancelled" {
 				return
 			}
-			finish("error", "", "任务超时或已中断", rounds)
+			finish("error", "", timeoutMessage(), rounds)
+			return
+		}
+		if msg := budgetExceeded(); msg != "" {
+			budgetStop(msg)
 			return
 		}
 		ctxWindow := am.Context
@@ -2070,6 +2141,10 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			if evID, err := a.st.AddAgentEvent(task.ID, "context", "context", "压缩长任务上下文", detail); err == nil && evID > 0 {
 				_ = a.st.FinishAgentEvent(evID, detail, "done")
 			}
+		}
+		if msg := budgetExceeded(); msg != "" {
+			budgetStop(msg)
+			return
 		}
 		live.reset()
 		estPrompt += estTokensFor(am.ID, messagesText(msgs))
@@ -2097,7 +2172,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			}
 			msg := friendlyAgentError(err)
 			if ctx.Err() == context.DeadlineExceeded {
-				msg = "任务运行超过 15 分钟，已停止"
+				msg = timeoutMessage()
 			}
 			finish("error", "", msg, rounds)
 			return
@@ -2110,6 +2185,69 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		totalPrompt += usage.PromptTokens
 		totalCompletion += usage.CompletionTokens
 		estCompletion += estTokensFor(am.ID, content)
+		if msg := budgetExceeded(); msg != "" {
+			budgetStop(msg)
+			return
+		}
+		// 模型兼容层：非法 tool_calls / 空响应统一重试，仍失败则用清晰中文报错，避免把脏调用直接执行或把空响应当完成。
+		if reason := validateAgentToolCalls(calls, validToolNames); reason != "" {
+			compatRetries++
+			detail := fmt.Sprintf("%s（第 %d 次）", reason, compatRetries)
+			summary := "模型返回非法工具调用，自动重试"
+			if compatRetries > maxAgentCompatRetries {
+				summary = "模型返回非法工具调用，重试后仍失败"
+			}
+			if evID, err := a.st.AddAgentEvent(task.ID, "compat", "model_compat", summary, detail); err == nil && evID > 0 {
+				_ = a.st.FinishAgentEvent(evID, detail, "error")
+			}
+			if compatRetries <= maxAgentCompatRetries {
+				msgs = append(msgs, map[string]any{"role": "assistant", "content": content})
+				msgs = append(msgs, map[string]any{"role": "user", "content": agentModelCompatHint(reason)})
+				if err := saveCheckpoint("ready"); err != nil {
+					log.Printf("[agent] 任务 %s 保存兼容重试探点失败: %v", task.ID, err)
+					cancel()
+					return
+				}
+				select {
+				case <-ctx.Done():
+					finish("error", "", timeoutMessage(), rounds)
+					return
+				case <-time.After(time.Duration(compatRetries) * 200 * time.Millisecond):
+				}
+				continue
+			}
+			finish("error", "", fmt.Sprintf("模型连续返回非法工具调用（%s），已自动重试 %d 次仍无效；请更换模型或把任务拆小。", reason, maxAgentCompatRetries), rounds)
+			return
+		}
+		if len(calls) == 0 && strings.TrimSpace(content) == "" {
+			compatRetries++
+			summary := "模型返回空响应，自动重试"
+			if compatRetries > maxAgentCompatRetries {
+				summary = "模型返回空响应，重试后仍失败"
+			}
+			detail := fmt.Sprintf("第 %d 次收到空响应（无文字、无工具调用）", compatRetries)
+			if evID, err := a.st.AddAgentEvent(task.ID, "compat", "model_compat", summary, detail); err == nil && evID > 0 {
+				_ = a.st.FinishAgentEvent(evID, detail, "error")
+			}
+			if compatRetries <= maxAgentCompatRetries {
+				select {
+				case <-ctx.Done():
+					finish("error", "", timeoutMessage(), rounds)
+					return
+				case <-time.After(time.Duration(compatRetries) * 200 * time.Millisecond):
+				}
+				msgs = append(msgs, map[string]any{"role": "user", "content": agentEmptyResponseHint()})
+				if err := saveCheckpoint("ready"); err != nil {
+					log.Printf("[agent] 任务 %s 保存空响应重试探点失败: %v", task.ID, err)
+					cancel()
+					return
+				}
+				continue
+			}
+			finish("error", "", fmt.Sprintf("模型返回空响应，已自动重试 %d 次仍失败；请检查该模型是否支持工具调用，或换用其他模型。", maxAgentCompatRetries), rounds)
+			return
+		}
+		compatRetries = 0
 
 		if len(calls) == 0 {
 			result := strings.TrimSpace(content)
@@ -2121,6 +2259,10 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 				met, gaps, evalUsage := a.evaluateAgentGoal(ctx, am, msgs, task.Prompt, result)
 				totalPrompt += evalUsage.PromptTokens
 				totalCompletion += evalUsage.CompletionTokens
+				if msg := budgetExceeded(); msg != "" {
+					budgetStop(msg)
+					return
+				}
 				status := "done"
 				detail := "独立验收通过：目标要求都有执行记录和结果支撑。"
 				summary := "目标验收：通过"
@@ -2321,17 +2463,21 @@ func (a *API) handleAgentSubtaskCancel(w http.ResponseWriter, r *http.Request, u
 
 func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u store.User) {
 	var in struct {
-		SessionID      string `json:"session_id"`
-		Message        string `json:"message"`
-		Model          string `json:"model"`
-		PermissionMode string `json:"permission_mode"`
-		Reasoning      string `json:"reasoning"`
-		Goal           bool   `json:"goal"`
-		SandboxOffline bool   `json:"sandbox_offline"`
-		Role           string `json:"role"`
-		CallbackURL    string `json:"callback_url"`
-		ProjectID      string `json:"project_id"`
-		Isolated       bool   `json:"isolated"`
+		SessionID      string  `json:"session_id"`
+		Message        string  `json:"message"`
+		Model          string  `json:"model"`
+		PermissionMode string  `json:"permission_mode"`
+		Reasoning      string  `json:"reasoning"`
+		Goal           bool    `json:"goal"`
+		SandboxOffline bool    `json:"sandbox_offline"`
+		BudgetTokens   int     `json:"budget_tokens"`
+		BudgetCostYuan float64 `json:"budget_cost_yuan"`
+		BudgetRounds   int     `json:"budget_rounds"`
+		BudgetSeconds  int     `json:"budget_seconds"`
+		Role           string  `json:"role"`
+		CallbackURL    string  `json:"callback_url"`
+		ProjectID      string  `json:"project_id"`
+		Isolated       bool    `json:"isolated"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -2348,6 +2494,11 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 	}
 	if a.moderationBlocked(r.Context(), msg) {
 		writeErr(w, 403, "内容包含不适合发布的信息，请修改后再试")
+		return
+	}
+	budgetCostMicro := yuanToMicro(in.BudgetCostYuan)
+	if msg := budgetValidationError(in.BudgetTokens, budgetCostMicro, in.BudgetRounds, in.BudgetSeconds); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	cbURL := strings.TrimSpace(in.CallbackURL)
@@ -2438,6 +2589,13 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 	task.Goal = in.Goal
 	task.SandboxOffline = in.SandboxOffline
 	_ = a.st.SetAgentTaskOptions(task.ID, reasoning, in.Goal, in.SandboxOffline)
+	if in.BudgetTokens > 0 || budgetCostMicro > 0 || in.BudgetRounds > 0 || in.BudgetSeconds > 0 {
+		_ = a.st.SetAgentTaskBudget(task.ID, in.BudgetTokens, budgetCostMicro, in.BudgetRounds, in.BudgetSeconds)
+		task.BudgetTokens = in.BudgetTokens
+		task.BudgetCostMicro = budgetCostMicro
+		task.BudgetRounds = in.BudgetRounds
+		task.BudgetSeconds = in.BudgetSeconds
+	}
 	if in.Isolated {
 		rel := reuseWt
 		if rel == "" {

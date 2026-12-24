@@ -825,6 +825,17 @@ button.kb-link:hover { background: var(--bg-soft); }
 .agent-composer-bar { align-items: center; gap: 6px; }
 .agent-composer-bar .chip.send { margin-left: auto; flex: none; }
 .agent-underbar { padding: 5px 4px 0; font-size: 11px; line-height: 1.4; }
+.agent-budget-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.agent-budget-row label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.agent-budget-row .input { height: 32px; width: 104px; min-width: 0; padding: 4px 8px; font-size: 12px; }
+.agent-budget-row .small { flex: 1 1 100%; line-height: 1.5; }
+@media (max-width: 900px) {
+  .agent-budget-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .agent-budget-row label { justify-content: space-between; }
+  .agent-budget-row .input { width: 88px; flex: none; }
+  .agent-budget-row .small { grid-column: 1 / -1; }
+}
+
 @media (max-width: 1200px) {
   .agent-sel { max-width: 150px; }
   .agent-head-title .small { display: none; }

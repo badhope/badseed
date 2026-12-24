@@ -264,6 +264,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/models", a.auth(a.handleModels))
 	a.mux.HandleFunc("GET /api/prefs/chat-model", a.auth(a.handleGetChatModelPref))
 	a.mux.HandleFunc("POST /api/prefs/chat-model", a.auth(a.handleSetChatModelPref))
+	a.mux.HandleFunc("GET /api/model-presets", a.loginOnly(a.handleModelPresets))
 	a.mux.HandleFunc("GET /api/user-models", a.auth(a.handleListUserModels))
 	a.mux.HandleFunc("POST /api/user-models", a.auth(a.handleAddUserModel))
 	a.mux.HandleFunc("POST /api/user-models/batch", a.auth(a.handleAddUserModelsBatch))

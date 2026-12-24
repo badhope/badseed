@@ -138,6 +138,13 @@ func (a *API) runSubagentWithOptions(parent context.Context, u store.User, root 
 			defs = append(defs, d)
 		}
 	}
+	subValidNames := map[string]bool{}
+	for _, d := range defs {
+		if name, _ := d.Function["name"].(string); name != "" {
+			subValidNames[name] = true
+		}
+	}
+	subCompatRetries := 0
 	var final string
 	hitLimit := true
 	for round := 1; round <= opts.MaxRounds; round++ {
@@ -161,6 +168,29 @@ func (a *API) runSubagentWithOptions(parent context.Context, u store.User, root 
 			result.Usage = total
 			return result
 		}
+		if len(calls) == 0 && strings.TrimSpace(content) == "" {
+			subCompatRetries++
+			if subCompatRetries <= maxAgentCompatRetries {
+				msgs = append(msgs, map[string]any{"role": "user", "content": agentEmptyResponseHint()})
+				continue
+			}
+			result.Outcome.Output = fmt.Sprintf("子智能体模型返回空响应，已自动重试 %d 次仍失败。", maxAgentCompatRetries)
+			result.Outcome.IsError = true
+			result.Usage = total
+			return result
+		}
+		if reason := validateAgentToolCalls(calls, subValidNames); reason != "" {
+			subCompatRetries++
+			if subCompatRetries <= maxAgentCompatRetries {
+				msgs = append(msgs, map[string]any{"role": "assistant", "content": content}, map[string]any{"role": "user", "content": agentModelCompatHint(reason)})
+				continue
+			}
+			result.Outcome.Output = fmt.Sprintf("子智能体模型连续返回非法工具调用（%s），重试后仍失败。", reason)
+			result.Outcome.IsError = true
+			result.Usage = total
+			return result
+		}
+		subCompatRetries = 0
 		if len(calls) == 0 {
 			final = strings.TrimSpace(content)
 			hitLimit = false
