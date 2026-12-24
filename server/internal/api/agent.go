@@ -1720,7 +1720,11 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 				policyDecision = policy.Evaluate(policyCmd)
 			}
 			if policyDecision.Action == "deny" {
-				denyMsg := "命令被工作区执行策略拒绝（deny 规则：" + policyDecision.Rule + "），没有执行。请换一种不触碰该规则的做法，或由用户调整策略配置。"
+				denyMsg := "命令被工作区执行策略拒绝（deny 规则：" + policyDecision.Rule + "）"
+				if policyDecision.Detail != "" {
+					denyMsg += "；" + policyDecision.Detail
+				}
+				denyMsg += "，没有执行。请换一种不触碰该规则的做法，或由用户调整策略配置。"
 				if deID, derr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（策略拒绝）", truncRunes(argRaw, 2000)); derr == nil && deID > 0 {
 					_ = a.st.FinishAgentEvent(deID, denyMsg, "error")
 				}
@@ -1763,7 +1767,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			if needApproval {
 				waitSummary := summary
 				if policyAsk {
-					waitSummary = summary + "（策略需确认）"
+					waitSummary = summary + "（策略需确认：" + truncRunes(policyDecision.Rule, 80) + "）"
 				}
 				evID, _ = a.st.AddAgentEventWaiting(task.ID, "tool", name, waitSummary, truncRunes(argRaw, 2000))
 				if evID > 0 {

@@ -172,3 +172,20 @@ func TestShellASTAnalysis(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptExtensionDoesNotTriggerShellInvocationAsk(t *testing.T) {
+	p := Default()
+	// 路径中的 .sh 不是命令名；之前正则会在 "danger.sh &&" 里误匹配 "sh &&"，
+	// 导致普通的复合只读命令也被要求确认。
+	for _, cmd := range []string{
+		"cat scripts/danger.sh && echo ok",
+		"ls -l scripts/danger.sh; echo done",
+	} {
+		if d := p.Evaluate(cmd); d.Action == "ask" {
+			t.Errorf("Evaluate(%q) 被误判为 shell 脚本执行：%+v", cmd, d)
+		}
+	}
+	if d := p.Evaluate("bash scripts/danger.sh"); d.Action != "ask" {
+		t.Fatalf("真正调用 bash 脚本仍应确认：%+v", d)
+	}
+}

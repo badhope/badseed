@@ -5,6 +5,11 @@
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
+## 进展记录
+
+- 2026-12-24：M1-1 内置官方 Playwright MCP 浏览器已完成并上线（v1.4.1），真实沙箱任务验证通过。
+- 2026-12-24：M1-6 命令策略脚本正文静态预检已完成（v1.4.2），复用既有 shell AST 与策略优先级，审计事件同步记录命中明细。 同时修复路径 `.sh` 后缀误触发 shell 确认的旧正则（v1.4.3）。
+
 ## 0. 结论先行
 
 Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对话与工作区智能体、bwrap 严格沙箱、bash AST 策略、MCP 官方 Go SDK、Skills / hooks / Python 插件、工作流、改试卷、记忆、资料库、PWA 离线、Go SDK、badseed-cli、备份恢复与线上运维都有真实实现，不是空壳。

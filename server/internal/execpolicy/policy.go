@@ -30,6 +30,7 @@ type Decision struct {
 	Action string `json:"action"` // allow / ask / deny
 	Rule   string `json:"rule,omitempty"`
 	Source string `json:"source,omitempty"` // builtin / workspace
+	Detail string `json:"detail,omitempty"`
 }
 
 type Policy struct {
@@ -38,6 +39,8 @@ type Policy struct {
 	Deny  []Rule `json:"-"`
 	// Custom 仅保存用户文件中的规则，供接口回显；内置规则始终生效。
 	Custom Config `json:"custom"`
+	// root 是策略绑定的工作区目录，用于在执行 bash/sh/source 等脚本前静态检查脚本正文。
+	root string
 }
 
 var builtinDeny = []string{
@@ -70,7 +73,7 @@ var builtinAsk = []string{
 	`(?i)\beval\b`,
 	`(?i)(^|[;&|]\s*)(alias|source)\s+\S`,
 	`(?i)(^|[;&|]\s*)\.\s+\S`,
-	`(?i)\b(ba|z|da|k)?sh\s+([^-n\s]\S*|-[^n\s-]\S*\s+\S)`,
+	`(?i)(^|[;&|(]\s*|\s)(?:ba|z|da|k|a)?sh\s+([^-n\s]\S*|-[^n\s-]\S*\s+\S)`,
 	`(?i)(^|[|;&]\s*)(sh|bash|zsh|dash)\s*$`,
 }
 
@@ -164,6 +167,11 @@ func Normalize(cfg Config) (Config, error) {
 // 即使自定义规则有误，也会返回内置策略用于兜底。
 func Load(root string) (*Policy, error) {
 	p := Default()
+	if abs, err := filepath.Abs(root); err == nil {
+		p.root = abs
+	} else {
+		p.root = filepath.Clean(root)
+	}
 	probe := filepath.Join(root, ".badseed", "policy.json")
 	lst, lerr := os.Lstat(probe)
 	if lerr != nil {
@@ -241,6 +249,15 @@ func (p *Policy) Evaluate(command string) Decision {
 	for _, cand := range candidates {
 		if r, ok := firstMatch(p.Deny, cand); ok {
 			return Decision{Action: "deny", Rule: r.Pattern}
+		}
+	}
+	// 1.5) 脚本预检：bash/sh/source 调用的工作区脚本先解析正文，脚本内的 deny 直接拒绝，
+	//      脚本内的 ask 或无法静态解析的脚本升为需确认；不能只检查外层命令字符串。
+	if p.root != "" {
+		if sd := p.inspectScripts(command, p.root, 0, map[string]bool{}); sd != nil {
+			if sd.Action == "deny" || sd.Action == "ask" {
+				return *sd
+			}
 		}
 	}
 	// 2) ask：任意一段或嵌套命令命中就要求确认，即使外层是自动模式。

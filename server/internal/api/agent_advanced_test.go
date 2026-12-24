@@ -250,3 +250,57 @@ func TestAgentToolDefsPlanOnlyRead(t *testing.T) {
 	}
 	_ = json.Valid
 }
+
+func TestScriptPolicyDeniesDangerousScriptWithAuditEvent(t *testing.T) {
+	a, u, _ := newAgentTestAPI(t)
+	sess, _ := a.st.CreateSession(u.ID, "mock")
+	task, _ := a.st.CreateAgentTask(u.ID, sess.ID, "运行脚本", "mock", "Mock", "auto")
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	_ = workspace.EnsureRoot(root)
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "danger.sh"), []byte("#!/bin/bash\nrm -rf /\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	call := 0
+	srv := mockModelServer(t, func(_ int, msgs []map[string]any) map[string]any {
+		call++
+		if call == 1 {
+			return map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+				"content": "",
+				"tool_calls": []any{map[string]any{
+					"id": "call_bash", "type": "function",
+					"function": map[string]any{"name": "bash", "arguments": `{"command":"bash scripts/danger.sh"}`},
+				}},
+			}}}}
+		}
+		sawDeny := false
+		for _, m := range msgs {
+			if m["role"] == "tool" && strings.Contains(toString(m["content"]), "策略拒绝") && strings.Contains(toString(m["content"]), "scripts/danger.sh") {
+				sawDeny = true
+			}
+		}
+		if !sawDeny {
+			t.Errorf("模型未收到脚本 deny 明细：%+v", msgs)
+		}
+		return map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+			"content": "脚本被拒绝，已停止",
+		}}}}
+	})
+	am := agentModel{ID: "mock", Name: "Mock", Upstream: "mock", Context: 64000, Own: true, BaseURL: srv.URL, Key: "test"}
+	a.runAgentTask(u, task, am, false)
+	got, _ := a.st.GetAgentTask(u.ID, task.ID)
+	if got.Status != "done" {
+		t.Fatalf("task should finish after deny: %+v", got)
+	}
+	found := false
+	for _, ev := range got.Events {
+		if ev.Name == "bash" && ev.Status == "error" && strings.Contains(ev.Output, "策略拒绝") && strings.Contains(ev.Output, "scripts/danger.sh") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("脚本策略拒绝应写入审计事件：%+v", got.Events)
+	}
+}

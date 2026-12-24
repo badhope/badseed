@@ -4,6 +4,8 @@
 
 ## 版本记录
 
+- **v1.4.3**：修复脚本执行确认规则的旧误判——内置 ask 正则把路径里的 `.sh` 后缀（如 `cat scripts/danger.sh && echo ok` 中的 `sh &&`）当成执行 `sh`，现已要求解释器位于命令开头或分隔符之后，并补回归测试；真正调用 `bash/sh/source` 仍保持确认，脚本正文 deny/ask 预检不受影响。
+- **v1.4.2**：命令策略脚本正文预检——`bash/sh/zsh/dash/ksh` 与 `source` / `.` 调用的工作区脚本会在执行前用现有 `mvdan.cc/sh/v3` AST 解析正文，脚本内命中 deny 直接拒绝、命中 ask 或语法无法解析升为需确认；支持最多 4 层嵌套脚本与相对路径解析，拒绝符号链接/越界读取/超大脚本；策略命中原因与脚本路径写入审批摘要、拒绝提示和任务工具审计事件，不引入第二套 shell 解析器，也不改变原有内置/自定义规则的优先级。
 - **v1.4.1**：真实线上验收修复——内置 Playwright MCP 的 `HOME` 指到沙箱临时 `/tmp`，避免 Chrome 崩溃报告与 NSS 证书库在用户工作区留下 `.config/`、`.local/` 残留；部署环境须安装完整 Playwright Chromium（仅 headless shell 不足以运行官方 MCP）。线上真实浏览器任务已完成导航、截图落盘（`browser-output/example.png`）并通过独立目标验收。
 - **v1.4.0**：智能体内置官方 Playwright MCP 浏览器（`mcp__browser__*`）——工作区任务自动挂载 `playwright-mcp`，支持导航、快照、点击、输入、控制台与截图；MCP 返回的图片内容自动解码保存到工作区 `browser-output/` 并回传相对路径，不把 base64 塞进模型上下文；工作区 Runtime 接口与前端状态徽标显示浏览器可用性，支持 `BS_BROWSER_MCP=off` 关闭与 `BS_BROWSER_MCP_COMMAND` / `BS_PLAYWRIGHT_BROWSERS_PATH` 覆盖；系统提示引导用浏览器做真实页面验收。补官方 Playwright MCP 真实导航/快照/截图集成测试与图片落盘单元测试；`mcp__` 工具数量上限提升到 8。
 - **v1.2.1**：继续补移动端细节：聊天内表格与代码块横滑改为不截纵向手势；iOS Safari 输入框聚焦不再自动放大页面；页面和历史抽屉补底部/顶部安全区；关闭手机号自动识别。
