@@ -6,6 +6,7 @@ require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/arran4/golang-ical v0.4.0
 	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/creack/pty v1.1.24
 	github.com/disintegration/imaging v1.6.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pquerna/otp v1.5.0

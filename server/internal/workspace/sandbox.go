@@ -95,8 +95,32 @@ func minimalExecEnv(root string, extraEnv []string) []string {
 		"LOGNAME=badseed",
 		"BADSEED_WORKSPACE=" + root,
 	}
-	env = append(env, extraEnv...)
-	return env
+	return mergeExecEnv(env, extraEnv)
+}
+
+// mergeExecEnv 用同名变量覆盖默认值而不是简单追加：Linux 的 getenv 取第一个匹配项，
+// 直接 append 会让 TERM=dumb 之类的默认值覆盖调用方传入的覆盖值（PTY 需要 TERM=xterm-256color）。
+func mergeExecEnv(base, extra []string) []string {
+	out := append([]string{}, base...)
+	index := make(map[string]int, len(out))
+	for i, kv := range out {
+		if j := strings.IndexByte(kv, '='); j > 0 {
+			index[kv[:j]] = i
+		}
+	}
+	for _, kv := range extra {
+		j := strings.IndexByte(kv, '=')
+		if j <= 0 {
+			continue
+		}
+		if i, ok := index[kv[:j]]; ok {
+			out[i] = kv
+		} else {
+			index[kv[:j]] = len(out)
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // SandboxMode 返回当前命令执行沙箱状态，用于健康检查与运维诊断。
@@ -116,11 +140,14 @@ func SandboxMode() string {
 	return "degraded-no-bwrap"
 }
 
-func sandboxBwrapArgs(root string, env []string) []string {
-	args := []string{
-		"--die-with-parent", "--unshare-ipc", "--unshare-uts", "--new-session", "--clearenv",
-		"--tmpfs", "/",
+func sandboxBwrapArgs(root string, env []string, newSession bool) []string {
+	args := []string{"--die-with-parent", "--unshare-ipc", "--unshare-uts"}
+	if newSession {
+		// 普通命令开新会话，避免子进程通过 TIOCSTI 等方式影响外层终端。
+		// PTY 终端需要保留 pty.StartWithSize 设置的 controlling terminal，否则 bash 无法启用作业控制。
+		args = append(args, "--new-session")
 	}
+	args = append(args, "--clearenv", "--tmpfs", "/")
 	if SandboxNetworkIsolated() {
 		args = append(args, "--unshare-net")
 	}
@@ -144,6 +171,15 @@ func sandboxBwrapArgs(root string, env []string) []string {
 // SandboxedCommand 以给定 argv 构造受沙箱约束的命令（工作区 bash、LSP 子进程等共用）。
 // 有 bwrap 时只读系统目录 + 可写工作区 + 空环境；无 bwrap 时仍清空服务端环境变量，仅保留最小变量。
 func SandboxedCommand(ctx context.Context, root, name string, argv []string, extraEnv []string) (*exec.Cmd, bool) {
+	return sandboxedCommand(ctx, root, name, argv, extraEnv, true)
+}
+
+// SandboxedPTYCommand 构造交互式 PTY 命令：仍走 bwrap 与最小环境，但保留调用方终端会话。
+func SandboxedPTYCommand(ctx context.Context, root, name string, argv []string, extraEnv []string) (*exec.Cmd, bool) {
+	return sandboxedCommand(ctx, root, name, argv, extraEnv, false)
+}
+
+func sandboxedCommand(ctx context.Context, root, name string, argv []string, extraEnv []string, newSession bool) (*exec.Cmd, bool) {
 	rootAbs, err := filepath.Abs(root)
 	if err == nil {
 		root = rootAbs
@@ -156,7 +192,7 @@ func SandboxedCommand(ctx context.Context, root, name string, argv []string, ext
 	}
 	env := minimalExecEnv(root, extraEnv)
 	if SandboxAvailable() {
-		args := sandboxBwrapArgs(root, env)
+		args := sandboxBwrapArgs(root, env, newSession)
 		args = append(args, name)
 		args = append(args, argv...)
 		cmd := exec.CommandContext(ctx, "bwrap", args...)

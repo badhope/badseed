@@ -6,6 +6,7 @@ import { copyText, fmtDateTime, fmtSize } from "../utils"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
+import PtyTerminal from "../components/PtyTerminal"
 
 type AgentEvent = {
   id: number
@@ -196,7 +197,7 @@ type AgentVersion = { seq: number; label: string; created_at: number; baseline?:
 
 type GitFileStatus = { path: string; index: string; worktree: string; label: string }
 type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead: number; behind: number; files: GitFileStatus[]; clean: boolean; git_ok: boolean; sandbox: boolean }
-type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number }
+type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; pty?: boolean; cols?: number; rows?: number; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number }
 type LSPTool = { key: string; name: string; installed: boolean; path: string }
 type GitWorktree = { path: string; branch: string; head: string; main: boolean }
 type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; browser?: { enabled: boolean; available: boolean; command?: string; error?: string }; lsp: { tools: LSPTool[] } }
@@ -391,8 +392,6 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [taskDiffErr, setTaskDiffErr] = useState("")
   const [logText, setLogText] = useState("")
   const [termCmd, setTermCmd] = useState("")
-  const [termInteractive, setTermInteractive] = useState(false)
-  const [termInputs, setTermInputs] = useState<Record<string, string>>({})
   const [termOut, setTermOut] = useState<Record<string, string>>({})
   const [livePort, setLivePort] = useState<number | null>(null)
   const [liveTick, setLiveTick] = useState(0)
@@ -1258,7 +1257,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setRtBusy(true)
     setRtMsg("")
     try {
-      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: termCmd.trim(), interactive: termInteractive }) })
+      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: termCmd.trim() }) })
       setTermCmd("")
       await loadRuntime()
     } catch (e: any) {
@@ -1300,22 +1299,12 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   }
 
   async function startInteractiveShell() {
+    if (rtBusy) return
     setRtBusy(true); setRtMsg("")
     try {
-      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: "bash", interactive: true }) })
+      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: "bash", pty: true, cols: 100, rows: 28 }) })
       await loadRuntime()
-    } catch (e: any) { setRtMsg(e?.message || "启动交互 Shell 失败") } finally { setRtBusy(false) }
-  }
-
-  async function sendTerminalInput(id: string) {
-    const text = termInputs[id] || ""
-    if (!text.trim()) return
-    setTermInputs((prev) => ({ ...prev, [id]: "" }))
-    try {
-      await api("/api/workspace/terminals/input", { method: "POST", body: JSON.stringify({ id, input: text }) })
-      await new Promise((r) => setTimeout(r, 260))
-      await readTerminal(id)
-    } catch (e: any) { setRtMsg(e?.message || "写入终端失败") }
+    } catch (e: any) { setRtMsg(e?.message || "打开终端失败") } finally { setRtBusy(false) }
   }
 
   function openLivePreview(port: number) {
@@ -1357,6 +1346,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
         if (!alive) return
         setRt(d)
         for (const t of d.terminals || []) {
+          if (t.pty) continue // PTY 走 SSE 实时流，不再轮询日志
           try {
             const o = await api<{ output: string; next: number }>(`/api/workspace/terminals/output?id=${encodeURIComponent(t.id)}&offset=-1`)
             if (alive) setTermOut((prev) => ({ ...prev, [t.id]: o.output || "" }))
@@ -1412,32 +1402,20 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
 
   function terminalCard(t: TerminalInfo) {
     return (
-      <div className="term-card" key={t.id}>
+      <div className={`term-card${t.pty ? " pty" : ""}`} key={t.id}>
         <div className="term-head">
           <span className="term-id">{t.id}</span>
           <span className={`term-state ${t.running ? "on" : "off"}`}>{t.running ? "运行中" : `已结束(${t.exit_code})`}</span>
-          {t.interactive && <span className="badge" title="保留标准输入，可在下方逐行输入">交互</span>}
+          {t.pty && <span className="badge accent" title="真实 PTY 终端：支持 vim/top、方向键、Ctrl-C、窗口自适应与断线重连">PTY 终端</span>}
+          {!t.pty && t.interactive && <span className="badge" title="旧版逐行交互任务">交互</span>}
           {!!t.preview_port && (
             <button type="button" className="btn small primary" onClick={() => openLivePreview(t.preview_port!)} title={`在右侧实时预览本地端口 ${t.preview_port}（代理到 /api/workspace/preview/${t.preview_port}/）`}>实时预览 :{t.preview_port}</button>
           )}
-          <button className="btn ghost small" onClick={() => void readTerminal(t.id)}>刷新</button>
+          {!t.pty && <button className="btn ghost small" onClick={() => void readTerminal(t.id)}>刷新</button>}
           {t.running && <button className="btn ghost small" onClick={() => void stopTerminal(t.id)}>停止</button>}
         </div>
         <div className="term-cmd small">{t.command}</div>
-        <pre className="term-out">{termOut[t.id] ?? "（点刷新读取输出）"}</pre>
-        {t.interactive && t.running && (
-          <div className="term-input-row">
-            <input
-              className="input"
-              aria-label={`向终端 ${t.id} 输入`}
-              value={termInputs[t.id] || ""}
-              onChange={(e) => setTermInputs((prev) => ({ ...prev, [t.id]: e.target.value }))}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void sendTerminalInput(t.id) } }}
-              placeholder="输入一行发送到终端，例如 ls 或 echo ok"
-            />
-            <button type="button" className="btn small" disabled={!(termInputs[t.id] || "").trim()} onClick={() => void sendTerminalInput(t.id)}>发送</button>
-          </div>
-        )}
+        {t.pty ? <PtyTerminal id={t.id} running={t.running} /> : <pre className="term-out">{termOut[t.id] ?? "（点刷新读取输出）"}</pre>}
       </div>
     )
   }
@@ -2054,12 +2032,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 <div className="agent-term-dock" aria-label="分屏终端">
                   <div className="agent-side-head"><b>终端</b><button className="btn ghost small" onClick={() => void loadRuntime()} title="刷新终端"><IconRefresh size={13} /></button></div>
                   <div className="repo-form term-dock-form">
-                    <input className="input" value={termCmd} onChange={(e) => setTermCmd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void startTerminal() }} placeholder="运行命令，例如 npm run dev" />
+                    <input className="input" value={termCmd} onChange={(e) => setTermCmd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void startTerminal() }} placeholder="后台运行命令，例如 npm run dev" />
                     <button className="btn small primary" disabled={rtBusy || !termCmd.trim()} onClick={() => void startTerminal()}>启动</button>
+                    <button className="btn small" disabled={rtBusy} onClick={() => void startInteractiveShell()} title="打开一个支持 vim/top 的交互式 PTY 终端">打开终端</button>
                   </div>
                   {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
                   <div className="term-dock-list">
-                    {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty small">还没有后台任务。<br />启动一个命令边看预览边调试。</div>}
+                    {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty small">还没有后台任务或终端。<br />打开交互终端，或启动命令边看预览边调试。</div>}
                     {(rt?.terminals || []).map((t) => terminalCard(t))}
                   </div>
                 </div>
@@ -2174,16 +2153,11 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <div className="repo-form">
                 <input className="input" value={termCmd} onChange={(e) => setTermCmd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void startTerminal() }} placeholder="后台运行命令，例如 npm run dev" />
                 <button className="btn small primary" disabled={rtBusy || !termCmd.trim()} onClick={() => void startTerminal()}>启动</button>
+                <button type="button" className="btn small" aria-label="打开交互终端" disabled={rtBusy} onClick={() => void startInteractiveShell()} title="打开一个支持 vim/top、方向键、Ctrl-C、断线重连的交互式 bash 终端">打开终端</button>
               </div>
-              <div className="term-options">
-                <label className="small muted term-check" title="勾选后保留标准输入，可在任务卡片下方逐行输入（适合 bash、python -i 等 REPL）">
-                  <input type="checkbox" checked={termInteractive} onChange={(e) => setTermInteractive(e.target.checked)} /> 交互输入
-                </label>
-                <button type="button" className="btn small ghost" aria-label="启动交互 Shell" disabled={rtBusy} onClick={() => void startInteractiveShell()} title="启动一个可逐行输入命令的 bash 会话">交互 Shell</button>
-              </div>
-              <p className="small muted term-tip">适合 dev server、watch、长构建；检测到本地端口会显示「实时预览」按钮，可直接在右侧看运行中的页面。</p>
+              <p className="small muted term-tip">「打开终端」是真实 PTY，可在里面跑 shell、vim、top；后台命令适合 dev server、watch 与长构建，检测到本地端口会显示「实时预览」。</p>
               {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
-              {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty">还没有后台任务。<br />启动一个长命令试试。</div>}
+              {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty">还没有后台任务或终端。<br />点「打开终端」开始，或启动一个长命令。</div>}
               {(rt?.terminals || []).map((t) => terminalCard(t))}
             </div>
           )}

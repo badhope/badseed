@@ -24,6 +24,9 @@ type TerminalInfo struct {
 	PGID        int    `json:"pgid"`
 	Running     bool   `json:"running"`
 	Interactive bool   `json:"interactive"`
+	PTY         bool   `json:"pty,omitempty"`
+	Cols        int    `json:"cols,omitempty"`
+	Rows        int    `json:"rows,omitempty"`
 	ExitCode    int    `json:"exit_code"`
 	StartedAt   int64  `json:"started_at"`
 	LogSize     int64  `json:"log_size"`
@@ -35,6 +38,7 @@ type terminalProc struct {
 	info    TerminalInfo
 	logPath string
 	stdin   io.WriteCloser
+	pty     *ptySession
 	mu      sync.Mutex
 }
 
@@ -50,6 +54,33 @@ type terminalRoot struct {
 }
 
 func terminalDir(root string) string { return filepath.Join(root, ".badseed", "terminals") }
+
+// ensureTerminalCapacityLocked 在达到上限时先回收最旧的已结束任务（并删除其日志），
+// 只有 8 个都在运行时才拒绝新任务；调用方需持有 tr.mu。
+func ensureTerminalCapacityLocked(tr *terminalRoot) error {
+	for len(tr.list) >= 8 {
+		var oldestID string
+		var oldest *terminalProc
+		var oldestAt int64
+		for id, tp := range tr.list {
+			tp.mu.Lock()
+			running, started := tp.info.Running, tp.info.StartedAt
+			tp.mu.Unlock()
+			if running {
+				continue
+			}
+			if oldest == nil || started < oldestAt || (started == oldestAt && id < oldestID) {
+				oldest, oldestID, oldestAt = tp, id, started
+			}
+		}
+		if oldest == nil {
+			return errors.New("后台任务与终端最多同时运行 8 个，请先停止不再使用的任务")
+		}
+		delete(tr.list, oldestID)
+		_ = os.Remove(oldest.logPath)
+	}
+	return nil
+}
 
 func terminalFor(root string) *terminalRoot {
 	terminalStore.Lock()
@@ -82,8 +113,8 @@ func TerminalStartOpts(root, command string, interactive bool) (TerminalInfo, er
 	tr := terminalFor(root)
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if len(tr.list) >= 8 {
-		return TerminalInfo{}, errors.New("后台任务最多同时保留 8 个，请先停止不再使用的任务")
+	if err := ensureTerminalCapacityLocked(tr); err != nil {
+		return TerminalInfo{}, err
 	}
 	if err := os.MkdirAll(terminalDir(root), 0o755); err != nil {
 		return TerminalInfo{}, err
@@ -246,21 +277,31 @@ func TerminalInput(root, id, text string) (TerminalInfo, error) {
 	}
 	tp.mu.Lock()
 	stdin := tp.stdin
+	sess := tp.pty
 	running := tp.info.Running
 	interactive := tp.info.Interactive
 	info := tp.info
 	tp.mu.Unlock()
-	if !interactive || stdin == nil {
-		return TerminalInfo{}, errors.New("这个后台任务不是交互模式；请用「交互 Shell」或带 interactive 启动")
-	}
-	if !running {
-		return TerminalInfo{}, errors.New("任务已经结束，不能再输入")
-	}
 	if len([]rune(text)) > 2000 {
 		text = string([]rune(text)[:2000])
 	}
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
+	}
+	if sess != nil {
+		if !running {
+			return info, errors.New("任务已经结束，不能再输入")
+		}
+		if err := sess.write([]byte(text)); err != nil {
+			return info, errors.New("写入终端失败：" + err.Error())
+		}
+		return tp.snapshot(), nil
+	}
+	if !interactive || stdin == nil {
+		return TerminalInfo{}, errors.New("这个后台任务不是交互模式；请用「打开终端」启动交互式 PTY，或带 interactive 启动")
+	}
+	if !running {
+		return TerminalInfo{}, errors.New("任务已经结束，不能再输入")
 	}
 	if _, err := io.WriteString(stdin, text); err != nil {
 		return info, errors.New("写入交互输入失败：" + err.Error())
@@ -338,8 +379,12 @@ func TerminalStop(root, id string) (TerminalInfo, error) {
 		return TerminalInfo{}, errors.New("后台任务不存在")
 	}
 	tp.mu.Lock()
-	pgid, running := tp.info.PGID, tp.info.Running
+	pgid, running, sess := tp.info.PGID, tp.info.Running, tp.pty
 	tp.mu.Unlock()
+	if sess != nil {
+		sess.terminate()
+		return tp.snapshot(), nil
+	}
 	if running && pgid > 0 {
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		go func() {

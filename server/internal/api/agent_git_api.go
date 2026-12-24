@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -190,18 +192,159 @@ func (a *API) handleWorkspaceTerminalStart(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		Command     string `json:"command"`
 		Interactive bool   `json:"interactive"`
+		PTY         bool   `json:"pty"`
+		Cols        int    `json:"cols"`
+		Rows        int    `json:"rows"`
 	}
 	if err := decodeBodyJSON(r, &body); err != nil {
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
 	root := workspace.Root(a.cfg.DataDir, u.ID)
-	info, err := workspace.TerminalStartOpts(root, strings.TrimSpace(body.Command), body.Interactive)
+	var (
+		info workspace.TerminalInfo
+		err  error
+	)
+	if body.PTY {
+		info, err = workspace.TerminalStartPTY(root, strings.TrimSpace(body.Command), body.Cols, body.Rows)
+	} else {
+		info, err = workspace.TerminalStartOpts(root, strings.TrimSpace(body.Command), body.Interactive)
+	}
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "terminal": info})
+}
+
+// handleWorkspaceTerminalWrite 向 PTY 写入原始按键/粘贴内容（不自动补换行，支持 Ctrl-C、方向键等）。
+func (a *API) handleWorkspaceTerminalWrite(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		ID   string `json:"id"`
+		Data string `json:"data"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	if strings.TrimSpace(body.ID) == "" {
+		writeErr(w, 400, "缺少终端任务 id")
+		return
+	}
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	info, err := workspace.TerminalWrite(root, strings.TrimSpace(body.ID), body.Data)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "terminal": info})
+}
+
+// handleWorkspaceTerminalResize 调整 PTY 窗口尺寸。
+func (a *API) handleWorkspaceTerminalResize(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		ID   string `json:"id"`
+		Cols int    `json:"cols"`
+		Rows int    `json:"rows"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	if strings.TrimSpace(body.ID) == "" {
+		writeErr(w, 400, "缺少终端任务 id")
+		return
+	}
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	info, err := workspace.TerminalResize(root, strings.TrimSpace(body.ID), body.Cols, body.Rows)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "terminal": info})
+}
+
+// handleWorkspaceTerminalStream 用 SSE 实时推送 PTY 输出；支持 Last-Event 式 since 续传与断线重连。
+func (a *API) handleWorkspaceTerminalStream(w http.ResponseWriter, r *http.Request, u store.User) {
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	since := int64(-1)
+	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeErr(w, 400, "since 参数格式不正确")
+			return
+		}
+		since = v
+	}
+	st, err := workspace.TerminalPTYSubscribe(root, id, since)
+	if err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, 500, "当前服务不支持流式响应")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	writeStatus := func(exitCode int) {
+		payload, _ := json.Marshal(map[string]any{"running": false, "exit_code": exitCode})
+		_, _ = fmt.Fprintf(w, "event: status\ndata: %s\n\n", payload)
+		flusher.Flush()
+	}
+	writeChunk := func(ch workspace.TerminalPTYChunk) bool {
+		if ch.Closed {
+			writeStatus(ch.ExitCode)
+			return false
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"seq":  ch.Seq,
+			"data": base64.StdEncoding.EncodeToString(ch.Data),
+		})
+		_, _ = fmt.Fprintf(w, "event: output\ndata: %s\n\n", payload)
+		flusher.Flush()
+		return true
+	}
+	if st.Reset {
+		_, _ = io.WriteString(w, "event: reset\ndata: {}\n\n")
+		flusher.Flush()
+	}
+	for _, ch := range st.Replay {
+		if !writeChunk(ch) {
+			return
+		}
+	}
+	if st.Closed {
+		writeStatus(st.ExitCode)
+		return
+	}
+	if st.C == nil {
+		return
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-st.Done:
+			return
+		case ch := <-st.C:
+			if !writeChunk(ch) {
+				return
+			}
+		case <-ticker.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
 }
 
 func (a *API) handleWorkspaceTerminalOutput(w http.ResponseWriter, r *http.Request, u store.User) {
