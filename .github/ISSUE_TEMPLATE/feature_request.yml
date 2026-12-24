@@ -1,0 +1,20 @@
+name: 功能建议
+description: 提出新功能、体验优化或生态集成建议
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述当前的使用场景与阻碍
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+      description: 可以描述交互、数据结构或参考实现
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案

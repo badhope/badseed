@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Badseed 一键构建、发布、健康检查与自动回滚。
+# 用法：DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 deploy/deploy.sh
+# 说明：脚本通过 SSH 发布，需提前配置免密登录；不会保存任何服务器地址或密钥。
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+HOST="${DEPLOY_HOST:?请设置 DEPLOY_HOST，例如 root@your-server}"
+REMOTE="${DEPLOY_DIR:-/opt/badseed-v2}"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=12 -o ControlPath=/tmp/bs2ssh.sock -o ControlMaster=auto -o ControlPersist=15m)
+
+ssh_run() {
+  local cmd="$1" i
+  for i in 1 2 3 4 5 6; do
+    ssh "${SSH_OPTS[@]}" "$HOST" "$cmd" && return 0
+    echo "[deploy] ssh 失败，重试 $i/6…" >&2
+    sleep 8
+  done
+  return 1
+}
+scp_run() {
+  local src="$1" dst="$2" i
+  for i in 1 2 3 4 5 6; do
+    scp -o BatchMode=yes -o ConnectTimeout=12 -o ControlPath=/tmp/bs2ssh.sock "$src" "$HOST:$dst" && return 0
+    echo "[deploy] scp 失败，重试 $i/6…" >&2
+    sleep 8
+  done
+  return 1
+}
+
+VERSION="$(grep -o 'const Version = "[^"]*"' "$ROOT/server/internal/version/version.go" | head -1 | cut -d'"' -f2)"
+[ -n "$VERSION" ] || { echo "无法读取版本号" >&2; exit 1; }
+echo "[deploy] 版本 v$VERSION"
+
+echo "[deploy] 构建前端…"
+(cd "$ROOT/web" && npm run build >/dev/null)
+echo "[deploy] 构建 Linux 二进制…"
+mkdir -p "$ROOT/.local/release"
+rm -rf "$ROOT/.local/release"/*
+(cd "$ROOT/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
+mkdir -p "$ROOT/.local/release/web"
+cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
+tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web
+scp_run "$ROOT/.local/release.tgz" "/tmp/bsv2pkg.tgz"
+
+ssh_run "REMOTE='$REMOTE' EXPECT='$VERSION' bash -s" <<'REMOTE'
+set -euo pipefail
+export EXPECT REMOTE
+# 工作区命令/插件/LSP 依赖 bubblewrap 做文件系统与密钥隔离；缺失时尽力补装一次。
+if ! command -v bwrap >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap >/dev/null 2>&1 || echo "[deploy] bubblewrap 安装失败，将沿用降级沙箱" >&2
+fi
+TS="$(date +%Y%m%d-%H%M%S)"
+REL="$REMOTE/releases/$TS"
+mkdir -p "$REL"
+# 保存当前线上版本用于自动回滚
+if [ -f "$REMOTE/badseed" ]; then
+  tar -C "$REMOTE" -czf "$REL/prev.tgz" badseed web
+fi
+rm -rf /tmp/bsv2x && mkdir -p /tmp/bsv2x && tar -C /tmp/bsv2x -xzf /tmp/bsv2pkg.tgz
+systemctl stop badseed-v2
+install -m755 /tmp/bsv2x/badseed "$REMOTE/badseed"
+# 保留历史带哈希的静态资源：手机上打开的旧页面/添加到主屏幕的 PWA 可能跨越多次发布，
+# 切到专项、工作区、工具或某个对话时才按需加载旧分块。只留上一版会让跨 2 次发布的旧页直接 404。
+# 保留 45 天内（最多 1200 个文件，约 50 个构建）的历史资源，按最后修改时间淘汰最旧的；资源带哈希，不会被新版本覆盖污染。
+rm -rf /tmp/bsv2assets && mkdir -p /tmp/bsv2assets
+if [ -d "$REMOTE/web/assets" ]; then
+  cp -a "$REMOTE/web/assets/." /tmp/bsv2assets/ 2>/dev/null || true
+fi
+(cd /tmp/bsv2x/web/assets && ls -1) > /tmp/bsv2newassets.txt
+rm -rf "$REMOTE/web"/* && cp -r /tmp/bsv2x/web/* "$REMOTE/web/"
+mkdir -p "$REMOTE/web/assets"
+if [ -d /tmp/bsv2assets ]; then cp -an /tmp/bsv2assets/. "$REMOTE/web/assets/" 2>/dev/null || true; fi
+# 清理超过 45 天的旧资源，并在文件过多时按时间从旧到新回收，避免体积无限增长。
+find "$REMOTE/web/assets" -maxdepth 1 -type f -mtime +45 -delete 2>/dev/null || true
+if [ "$(find "$REMOTE/web/assets" -maxdepth 1 -type f | wc -l)" -gt 1200 ]; then
+  find "$REMOTE/web/assets" -maxdepth 1 -type f -printf '%T@ %p\n' | sort -n | head -n "$(( $(find "$REMOTE/web/assets" -maxdepth 1 -type f | wc -l) - 1200 ))" | cut -d' ' -f2- | xargs -r rm -f
+fi
+cp /tmp/bsv2newassets.txt "$REMOTE/web/build-assets.txt"
+install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
+install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
+ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
+ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
+chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web"
+# 生产开启严格沙箱：bubblewrap 不可用时拒绝子进程命令，而不是静默降级为无隔离执行。
+mkdir -p /etc/systemd/system/badseed-v2.service.d
+cat > /etc/systemd/system/badseed-v2.service.d/sandbox-strict.conf <<'UNIT'
+[Service]
+Environment=BS_SANDBOX_STRICT=1
+UNIT
+systemctl daemon-reload
+systemctl start badseed-v2
+OK=0
+for i in $(seq 1 15); do
+  sleep 1
+  H="$(curl -fsS http://127.0.0.1:4400/api/health 2>/dev/null || true)"
+  if echo "$H" | grep -q "\"version\":\"$EXPECT\"" && echo "$H" | grep -q '"sandbox":"bwrap'; then OK=1; break; fi
+done
+if [ "$OK" != "1" ]; then
+  echo "[deploy] 健康检查失败，自动回滚…" >&2
+  if [ -f "$REL/prev.tgz" ]; then
+    systemctl stop badseed-v2 || true
+    tar -xzf "$REL/prev.tgz" -C "$REMOTE"
+    install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
+    install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
+    ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
+    ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
+    chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web"
+    systemctl start badseed-v2 || true
+  fi
+  exit 1
+fi
+ln -sfn "$REL" "$REMOTE/releases/latest"
+# 上线成功后清理旧回滚包；只保留当前最新发布目录。
+rm -f "$REL/prev.tgz"
+ls -1dt "$REMOTE"/releases/2* 2>/dev/null | tail -n +2 | xargs -r rm -rf
+rm -rf /tmp/bsv2x /tmp/bsv2pkg.tgz /tmp/bsv2assets /tmp/bsv2newassets.txt
+echo "[deploy] 已上线 v$EXPECT，发布包：$REL"
+curl -fsS http://127.0.0.1:4400/api/health
+REMOTE
+rm -rf "$ROOT/.local/release" "$ROOT/.local/release.tgz"
+echo "[deploy] 完成"

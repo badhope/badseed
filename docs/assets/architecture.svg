@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',ui-sans-serif,system-ui,sans-serif">
+  <rect width="1200" height="640" fill="#faf7f0"/>
+  <text x="56" y="64" font-size="30" font-weight="700" fill="#1c3a2e">Badseed 架构总览</text>
+  <text x="56" y="94" font-size="15" fill="#6b655b">一个 Go 单二进制 + React SPA + SQLite，把对话、智能体、工作区与教学内容放进同一套可自托管的工作台</text>
+  <g stroke="#d8d0c2" stroke-width="2" fill="none">
+    <path d="M320 250 H390" marker-end="url(#arrow)"/>
+    <path d="M690 250 H760" marker-end="url(#arrow)"/>
+    <path d="M880 330 V380" marker-end="url(#arrow)"/>
+  </g>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#a89e8c"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#1c3a2e" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <!-- Client -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="138" width="272" height="278" rx="18" fill="#ffffff" stroke="#e4dccd"/>
+  </g>
+  <rect x="48" y="138" width="272" height="8" rx="4" fill="#c7502e"/>
+  <text x="70" y="178" font-size="18" font-weight="700" fill="#1c3a2e">浏览器 / PWA</text>
+  <text x="70" y="202" font-size="13" fill="#6b655b">React 18 · TypeScript · Vite</text>
+  <g font-size="13.5" fill="#2e3a32">
+    <text x="70" y="238">• 对话 / 工作区 / 自动化</text>
+    <text x="70" y="264">• 专项市场 / 改试卷助手</text>
+    <text x="70" y="290">• 资料库 / 笔记 / 记忆</text>
+    <text x="70" y="316">• 移动端抽屉与 44px 触控</text>
+    <text x="70" y="342">• Service Worker 离线阅读</text>
+    <text x="70" y="368">• SSE 流式输出与断流重试</text>
+  </g>
+  <rect x="70" y="384" width="104" height="24" rx="12" fill="#f3e7da"/>
+  <text x="122" y="400" font-size="11.5" text-anchor="middle" fill="#8a4a2d">桌面 / 手机共用</text>
+
+  <!-- Server -->
+  <g filter="url(#shadow)">
+    <rect x="390" y="138" width="300" height="382" rx="18" fill="#1c3a2e"/>
+  </g>
+  <text x="414" y="178" font-size="18" font-weight="700" fill="#f6efe0">Go 服务端</text>
+  <text x="414" y="202" font-size="13" fill="#b9c8bd">单二进制 · REST + SSE · 内嵌前端静态资源</text>
+  <g font-size="13.5" fill="#f6efe0">
+    <text x="414" y="236">HTTP API / 鉴权 / 限流 / 计费</text>
+    <text x="414" y="262">Agent Runtime（Plan / 工具 / 审批）</text>
+    <text x="414" y="288">Workspace（bwrap 沙箱 / 快照 / 版本）</text>
+    <text x="414" y="314">MCP Client（官方 Go SDK）</text>
+    <text x="414" y="340">Exam Grader（题框 / 标准 / 复核 / 导出）</text>
+    <text x="414" y="366">Search · STT · TTS · Web Push</text>
+    <text x="414" y="392">Automation（提醒 / 工作流 / 监控）</text>
+    <text x="414" y="418">安全层：safehttp / CSP / CSRF / 权限</text>
+  </g>
+  <rect x="414" y="440" width="252" height="56" rx="10" fill="#2a4b3e"/>
+  <text x="430" y="462" font-size="12" fill="#dce7df">BYOK：用户模型 / 搜索 / 语音配置按账号隔离</text>
+  <text x="430" y="482" font-size="12" fill="#dce7df">API Token + Go SDK + badseed-cli</text>
+
+  <!-- Data -->
+  <g filter="url(#shadow)">
+    <rect x="760" y="138" width="240" height="192" rx="18" fill="#ffffff" stroke="#e4dccd"/>
+  </g>
+  <text x="782" y="178" font-size="18" font-weight="700" fill="#1c3a2e">数据与存储</text>
+  <g font-size="13.5" fill="#2e3a32">
+    <text x="782" y="212">• SQLite（WAL，单文件）</text>
+    <text x="782" y="238">• 用户工作区目录</text>
+    <text x="782" y="264">• 附件 / 产物 / 备份</text>
+    <text x="782" y="290">• 每日备份与加密归档</text>
+  </g>
+
+  <!-- External -->
+  <g filter="url(#shadow)">
+    <rect x="760" y="380" width="392" height="190" rx="18" fill="#ffffff" stroke="#e4dccd"/>
+  </g>
+  <text x="782" y="418" font-size="18" font-weight="700" fill="#1c3a2e">外部服务（用户自选 / 可替换）</text>
+  <g font-size="13.5" fill="#2e3a32">
+    <text x="782" y="448">• OpenAI 兼容模型通道（文本 / 视觉）</text>
+    <text x="782" y="474">• 联网搜索：必应 / SearXNG / 博查</text>
+    <text x="782" y="500">• 语音：Whisper 兼容 STT / TTS</text>
+    <text x="782" y="526">• SMTP 邮件 / Web Push（VAPID）</text>
+    <text x="782" y="552">• 远程 MCP：streamable-http / SSE</text>
+  </g>
+  <text x="56" y="604" font-size="12.5" fill="#8b8273">部署形态：Docker Compose 或 systemd；前端为静态构建，后端只需一个可写数据目录。详细说明见 docs/ARCHITECTURE.zh-CN.md</text>
+</svg>

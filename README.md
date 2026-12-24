@@ -1,0 +1,239 @@
+<p align="center">
+  <img src="web/public/icon.svg" width="88" alt="Badseed logo" />
+</p>
+
+<h1 align="center">Badseed</h1>
+<p align="center"><strong>把想法种下的个人 AI 工作台</strong><br/>一个 Go 单二进制 + React SPA 的自托管 AI 助手，把对话、智能体、工作区、自动化与教学内容装进同一套轻量界面。</p>
+
+<p align="center">
+  <a href="https://bs.badhope.top"><img alt="Online" src="https://img.shields.io/badge/online-bs.badhope.top-1c3a2e?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-c7502e?style=flat-square" /></a>
+  <img alt="Go" src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" />
+  <img alt="React" src="https://img.shields.io/badge/React-18-149ECA?style=flat-square&logo=react&logoColor=white" />
+  <a href="../../issues"><img alt="Issues" src="https://img.shields.io/badge/PRs-welcome-1c3a2e?style=flat-square" /></a>
+</p>
+
+<p align="center">
+  <a href="https://bs.badhope.top"><strong>在线体验</strong></a> ·
+  <a href="docs/ARCHITECTURE.zh-CN.md">架构说明</a> ·
+  <a href="docs/DEV_PLAN_zh-CN.md">开发计划</a> ·
+  <a href="docs/CHANGELOG.zh-CN.md">变更记录</a> ·
+  <a href="docs/badseed-v2-opencode-mindmap.html">能力地图</a>
+</p>
+
+> **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
+> **当前版本**：`v1.3.0`，可在 `GET /api/health` 查看
+
+## 为什么是 Badseed
+
+大多数“AI 助手”停留在聊天框：回答完就结束，文件、任务、资料和提醒散落在不同页面。Badseed 把「一次对话」继续推进成「可执行的工作」：
+
+- **对话不是终点**：回答可以存进笔记、带进工作区继续执行、分享成只读页、导出，或作为上下文继续追问。
+- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；支持 Plan 只读模式、审批、快照与逐文件回滚。
+- **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
+- **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
+- **手机和电脑都当主力**：响应式布局、抽屉导航、44px 触控目标、PWA 离线阅读最近对话、断网补发队列。
+- **开源自托管**：Go + SQLite 单二进制，前端静态构建，一个数据目录就能跑；适合放到自己的服务器或 NAS。
+
+## 功能总览
+
+| 模块 | 你能做什么 |
+| --- | --- |
+| 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料库检索、助手、语音输入 / 语音对话、消息分支 / 回退 / 分享 / 导出、对话内润色 |
+| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
+| 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、记忆搜索 / 编辑 / 合并、资料库 RAG、长上下文自动压缩 |
+| 🧩 助手 · 技能 · 插件 | 官方与自建助手；工作区 Skills、Python 插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化；Agent Plugins 专项市场（`plugin.json` + `SKILL.md` + 可选 `mcp.json`） |
+| 📚 我的文件与笔记 | 上传、OCR 抽取、目录整理、正文预览、重新解析、下载；回答存为笔记、编辑、导出 PDF、继续发给助手 |
+| ⏰ 自动化 | 定时提醒 / 重复规则 / `.ics` 导出、AI 定时简报、网页变化监控、RSS 订阅、顺序工作流（变量 / 人工确认 / 定时）、站内通知、Web Push、Webhook |
+| 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉、批量班级批改、XLSX 导出、家长分享 |
+| ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加 |
+| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 搜索配置、**逐项真实能力自检**、PWA 安装 |
+| 🛡️ 管理后台 `/admin` | 概览、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
+
+## 界面预览
+
+> 截图取自线上真实界面，桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
+
+| 桌面首页 | 能力自检（逐项真实测试） |
+| --- | --- |
+| ![桌面首页](docs/assets/screenshots/home-desktop.png) | ![能力自检](docs/assets/screenshots/settings-selfcheck.png) |
+
+| 工作区智能体 | 改试卷助手 |
+| --- | --- |
+| ![工作区](docs/assets/screenshots/workspace-desktop.png) | ![改试卷助手](docs/assets/screenshots/exam-grader.png) |
+
+| 手机端首页 | 手机端侧栏 |
+| --- | --- |
+| ![手机首页](docs/assets/screenshots/home-mobile.png) | ![手机侧栏](docs/assets/screenshots/mobile-drawer.png) |
+
+## 架构
+
+![Badseed 架构总览](docs/assets/architecture.svg)
+
+```mermaid
+flowchart LR
+    B[浏览器 / PWA<br/>React + Vite] -->|REST + SSE| API[Go HTTP API<br/>鉴权 / 限流 / 计费]
+    API --> R[Agent Runtime<br/>Plan / 工具 / 审批]
+    R --> W[Workspace<br/>bwrap 沙箱 / 快照 / 版本]
+    R --> M[MCP Client<br/>官方 Go SDK]
+    R --> P[模型通道<br/>自带 Key / 平台渠道]
+    API --> DB[(SQLite)]
+    API --> SVC[搜索 / 语音 / SMTP / Web Push]
+    API --> EX[改试卷 / 自动化 / 文件 / 笔记]
+```
+
+- **前端**：React 18 + TypeScript + Vite，SPA；`web/src/views/` 按功能分视图，`web/src/api.ts` 统一请求、超时与错误分类。
+- **后端**：Go 单二进制；`server/internal/api` 提供 REST + SSE；`workspace` 管理工作区与沙箱；`mcpclient` 使用官方 MCP Go SDK；`safehttp` 负责外网访问的 SSRF 防护。
+- **数据**：SQLite（WAL）+ 用户工作区目录；备份位于数据目录下 `backups/`。
+- 详见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md) 与 [docs/FRONTEND_STRATEGY_zh-CN.md](docs/FRONTEND_STRATEGY_zh-CN.md)。
+
+## 快速开始
+
+### 方式一：本地运行
+
+前置：Go 1.26+、Node.js 22+；Linux 上建议安装 `bubblewrap` 以启用严格工作区隔离（没有也能运行，会降级）。
+
+```bash
+git clone https://github.com/badhope/badseed.git
+cd badseed
+
+# 1. 构建前端
+cd web && npm ci && npm run build && cd ..
+
+# 2. 启动服务（开发模式，数据写到 server/data）
+cd server
+export BS_SECRET="$(openssl rand -hex 32)"
+export BS_DEV=1
+go run ./cmd/badseed
+# 打开 http://127.0.0.1:4400
+```
+
+生产构建：
+
+```bash
+cd server
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../badseed ./cmd/badseed
+cd ..
+BS_SECRET="$(openssl rand -hex 32)" BS_DEV=0 BS_ADDR=127.0.0.1:4400 BS_WEB_DIR=./web/dist BS_DATA_DIR=./data ./badseed
+```
+
+### 方式二：Docker Compose
+
+```bash
+cp deploy/.env.example deploy/.env
+# 编辑 deploy/.env，至少设置 BS_SECRET（随机长字符串）
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# 默认只监听 127.0.0.1:4400，由外层 Nginx / Caddy 负责 HTTPS
+```
+
+`deploy/nginx.badseed.conf` 提供反向代理与安全响应头模板，部署前请将其中的 `badseed.example.com` 换成你的域名。
+
+### 首次使用
+
+1. 打开站点，注册账号或使用免登录访客模式（访客数据只保留在当前浏览器会话）。
+2. 进入 **设置 → 模型与能力**，添加你的模型服务（OpenAI 兼容 `/v1` 地址、API Key、模型名）。
+3. 在「能力自检」点 **模型 / 联网搜索 / 语音** 等任意一项，确认接口真的可用；未配置的项会直接带你去对应配置。
+4. 回到首页开始对话，或把回答带进 **工作区** 交给智能体继续执行。
+
+## 配置
+
+后端从环境变量读取配置；完整示例见 [`deploy/.env.example`](deploy/.env.example)。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BS_SECRET` | 开发默认值（生产会拒绝启动） | 会话与密钥加密主密钥，必须使用高强度随机串 |
+| `BS_ADDR` | `127.0.0.1:4400` | 监听地址；容器内为 `0.0.0.0:4400` |
+| `BS_DATA_DIR` | `./data` | SQLite、附件、工作区与备份目录 |
+| `BS_WEB_DIR` | `../web/dist` | 前端构建产物目录 |
+| `BS_DEV` | `1` | 生产必须设为 `0` |
+| `BS_DEV_ECHO` | `0` | 仅本地开发：登录验证码回显到浏览器 |
+| `BS_INVITE_ONLY` | `0` | 设为 `1` 时仅允许受邀邮箱登录 |
+| `BS_PUBLIC_URL` | 空 | 对外访问地址，用于生成邮件链接与 VAPID |
+| `BS_MAX_UPLOAD_MB` | `20` | 单文件上传上限 |
+| `BS_FREE_DAILY` | `20` | 每日免费对话次数（访客 / 免费额度） |
+| `BS_STT_BASE` / `BS_STT_KEY` / `BS_STT_MODEL` | 空 / 空 / `whisper-1` | 平台语音识别（OpenAI 兼容） |
+| `BS_TTS_BASE` / `BS_TTS_KEY` / `BS_TTS_MODEL` / `BS_TTS_VOICE` | 空 / 空 / `tts-1` / `alloy` | 平台语音合成（OpenAI 兼容） |
+| `BS_SEARCH_PROVIDER` | 空 | `bing` / `searx` / `bocha` |
+| `BS_SMTP_HOST` / `BS_SMTP_PORT` / `BS_SMTP_USER` / `BS_SMTP_PASS` / `BS_SMTP_FROM` | 空 | 登录验证码与通知邮件 |
+| `BS_VAPID_SUBJECT` | 空 | Web Push 联系邮箱（`mailto:`） |
+
+> 模型、搜索、语音优先支持用户在页面中按账号自带 Key；平台环境变量只是可选的兜底渠道。**不要把真实 `.env`、数据库、备份、SMTP 授权码或服务器地址提交到公开仓库。**
+
+## 开发与测试
+
+```bash
+# 后端
+cd server
+go vet ./...
+go test ./... -count=1
+
+# 前端
+cd ../web
+npm ci
+npm run build
+
+# 端到端（需先启动服务；真实账号 E2E 会读取 BS_E2E_* 环境变量）
+python3 web/e2e/smoke.py
+```
+
+仓库内还包含：
+
+- `server/sdk/badseed/`：官方 Go SDK（令牌鉴权、任务、事件、版本、工作区）
+- `server/cmd/badseed-cli/`：命令行客户端
+- `web/e2e/visual.py`：桌面与移动端视觉回归基线
+- `docs_service/`：docx / pptx / xlsx / pdf 文档生成微服务
+
+### CLI 示例
+
+```bash
+cd server
+go build -o badseed-cli ./cmd/badseed-cli
+export BADSEED_TOKEN=bsk_xxx   # 网页「设置 → API 令牌」创建
+./badseed-cli run "检查项目结构" --mode plan
+./badseed-cli versions <task-id>
+```
+
+## 项目结构
+
+```text
+badseed/
+├─ web/                  React 18 + TypeScript + Vite SPA
+│  ├─ src/views/         对话 / 工作区 / 自动化 / 文件 / 笔记 / 记忆 / 对比 / 助手 / 设置 / 帮助 / 改试卷
+│  ├─ src/components/     Icons / Markdown / DialogHost / ErrorBoundary / Brand
+│  ├─ src/styles.css      设计令牌与响应式样式
+│  └─ e2e/                端到端与视觉回归脚本
+├─ server/               Go 单二进制
+│  ├─ cmd/                badseed / badseed-cli / badseed-ops
+│  ├─ sdk/badseed/        官方 Go SDK
+│  └─ internal/           api / store / workspace / mcpclient / safehttp / search / router / exam / ...
+├─ docs_service/         Python 文档生成服务
+├─ deploy/               Docker、Nginx、systemd 部署模板
+├─ docs/                 架构、PRD、设计、前端策略、开发计划与截图
+└─ .github/              CI、Issue 模板与 PR 模板
+```
+
+## 安全与隐私
+
+- 账号之间隔离模型 Key、工作区、文件与对话；Key 仅在服务端保存，接口只返回尾号。
+- 工作区命令与插件默认通过 `bubblewrap` 做文件系统与密钥隔离；远程 MCP / 网页抓取统一走 SSRF 防护。
+- 登录 Cookie 写请求做同源校验；主站启用严格 CSP；`/api/*` 响应默认 `no-store`。
+- 生产数据、服务器地址、运维记录与真实备份放在独立的私有仓库，不进入公开仓库。
+- 发现安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要在公开 Issue 中贴出密钥或用户数据。
+
+## 路线图
+
+- [ ] 更多开箱即用的专项模板与教学场景工作流
+- [ ] 移动端离线队列与多端同步增强
+- [ ] 更细粒度的团队 / 协作空间权限
+- [ ] 官方插件市场与 MCP 目录浏览
+- [ ] 文档站与部署方案（Docker / systemd / 反向代理一键脚本）
+
+完整开发计划见 [docs/DEV_PLAN_zh-CN.md](docs/DEV_PLAN_zh-CN.md)。
+
+## 参与贡献
+
+欢迎提交 Issue、文档修订与 PR。开始之前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。如果是较大的功能或架构调整，建议先开 Issue 对齐边界与验收方式，避免重复实现。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

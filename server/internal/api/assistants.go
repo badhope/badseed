@@ -1,0 +1,205 @@
+package api
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+
+	"badseed.local/internal/store"
+	"badseed.local/internal/workspace"
+)
+
+// ---------- 助手 / 技能商店 ----------
+
+type assistantIn struct {
+	Name         string   `json:"name"`
+	Emoji        string   `json:"emoji"`
+	Description  string   `json:"description"`
+	SystemPrompt string   `json:"system_prompt"`
+	Category     string   `json:"category"`
+	Tools        []string `json:"tools"`
+}
+
+var allowedTools = map[string]bool{"web_search": true, "kb_search": true, "list_files": true, "read_file": true, "add_reminder": true}
+
+func (in *assistantIn) cleanTools() {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range in.Tools {
+		if allowedTools[t] && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	in.Tools = out
+}
+
+func (in *assistantIn) clean() string {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Emoji = strings.TrimSpace(in.Emoji)
+	in.Description = strings.TrimSpace(in.Description)
+	in.SystemPrompt = strings.TrimSpace(in.SystemPrompt)
+	in.Category = strings.TrimSpace(in.Category)
+	if in.Name == "" || in.SystemPrompt == "" {
+		return "名称和系统提示词都要填"
+	}
+	if len([]rune(in.Name)) > 20 {
+		return "名称最多 20 个字"
+	}
+	if len([]rune(in.Description)) > 80 {
+		return "简介最多 80 个字"
+	}
+	if len([]rune(in.SystemPrompt)) > 4000 {
+		return "系统提示词最多 4000 个字"
+	}
+	if len([]rune(in.Emoji)) > 4 {
+		in.Emoji = ""
+	}
+	if len([]rune(in.Category)) > 10 {
+		return "分类最多 10 个字"
+	}
+	return ""
+}
+
+func (a *API) handleListAssistants(w http.ResponseWriter, r *http.Request, u store.User) {
+	list, _ := a.st.ListAssistants(u.ID)
+	writeJSON(w, 200, map[string]any{"assistants": list})
+}
+
+func (a *API) handleAddAssistant(w http.ResponseWriter, r *http.Request, u store.User) {
+	var in assistantIn
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	if msg := in.clean(); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	in.cleanTools()
+	cur, _ := a.st.ListAssistants(u.ID)
+	own := 0
+	for _, x := range cur {
+		if !x.Official {
+			own++
+		}
+	}
+	if own >= 20 {
+		writeErr(w, 400, "最多自建 20 个助手")
+		return
+	}
+	as, err := a.st.AddAssistant(u.ID, store.Assistant{Name: in.Name, Emoji: in.Emoji, Description: in.Description, SystemPrompt: in.SystemPrompt, Category: in.Category, Tools: in.Tools})
+	if err != nil {
+		writeErr(w, 500, "保存失败")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"assistant": as})
+}
+
+func (a *API) handleUpdateAssistant(w http.ResponseWriter, r *http.Request, u store.User) {
+	var in assistantIn
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	if msg := in.clean(); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	in.cleanTools()
+	if err := a.st.UpdateAssistant(u.ID, r.PathValue("id"), store.Assistant{Name: in.Name, Emoji: in.Emoji, Description: in.Description, SystemPrompt: in.SystemPrompt, Category: in.Category, Tools: in.Tools}); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *API) handleDeleteAssistant(w http.ResponseWriter, r *http.Request, u store.User) {
+	_ = a.st.DeleteAssistant(u.ID, r.PathValue("id"))
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// ---------- 工作区技能管理 ----------
+
+var skillNameRe = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,32}$`)
+
+type skillOut struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Path        string `json:"path"`
+	Content     string `json:"content,omitempty"`
+}
+
+func (a *API) handleListSkills(w http.ResponseWriter, r *http.Request, u store.User) {
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	_ = workspace.EnsureRoot(root)
+	_ = workspace.SeedBuiltinSkills(root)
+	list := workspace.DiscoverSkills(root)
+	out := make([]skillOut, 0, len(list))
+	for _, s := range list {
+		item := skillOut{Name: s.Name, Description: s.Description, Path: s.Path}
+		if raw, err := workspace.ReadSkill(root, s.Name); err == nil {
+			item.Content = raw
+		}
+		out = append(out, item)
+	}
+	writeJSON(w, 200, map[string]any{"skills": out})
+}
+
+func (a *API) handleSaveSkill(w http.ResponseWriter, r *http.Request, u store.User) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if !skillNameRe.MatchString(name) {
+		writeErr(w, 400, "技能名称只能用中英文、数字、下划线或短横线，最多 32 个字")
+		return
+	}
+	var in struct {
+		Content string `json:"content"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	content := strings.TrimSpace(in.Content)
+	if content == "" {
+		writeErr(w, 400, "技能说明不能为空")
+		return
+	}
+	if len([]rune(content)) > 20000 {
+		writeErr(w, 400, "技能说明最多 20000 个字")
+		return
+	}
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	_ = workspace.EnsureRoot(root)
+	if cur := workspace.DiscoverSkills(root); len(cur) >= 30 {
+		exists := false
+		for _, s := range cur {
+			if s.Name == name {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			writeErr(w, 400, "最多保存 30 个工作区技能")
+			return
+		}
+	}
+	if _, err := workspace.Write(root, "skills/"+name+"/SKILL.md", content+"\n"); err != nil {
+		writeErr(w, 400, "保存技能失败："+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "name": name})
+}
+
+func (a *API) handleDeleteSkill(w http.ResponseWriter, r *http.Request, u store.User) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if !skillNameRe.MatchString(name) {
+		writeErr(w, 400, "技能名称不合法")
+		return
+	}
+	root := workspace.Root(a.cfg.DataDir, u.ID)
+	if err := workspace.DeleteSkill(root, name); err != nil {
+		writeErr(w, 400, "删除技能失败："+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}

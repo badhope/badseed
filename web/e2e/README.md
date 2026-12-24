@@ -1,0 +1,42 @@
+# 前端冒烟回归（仓库内）
+
+```bash
+# 只跑公开页面（任意环境可运行）
+python3 e2e/smoke.py
+
+# 跑登录后的桌面 + 移动端主链路（不要把密码写进仓库）
+BS_BASE_URL=https://bs.badhope.top \
+BS_E2E_EMAIL=你的测试账号 \
+BS_E2E_PASSWORD=测试账号密码 \
+python3 e2e/smoke.py
+```
+
+或通过 npm：
+
+```bash
+npm run test:e2e
+```
+
+环境变量：
+
+- `BS_BASE_URL`：默认 `http://127.0.0.1:4400`
+- `BS_E2E_EMAIL` / `BS_E2E_PASSWORD`：留空时只跑公开页面
+- `BS_E2E_SCREENSHOT_DIR`：设置后保存关键截图
+- `CHROMIUM_PATH`：默认 `/usr/local/bin/chromium`（存在则使用）
+
+覆盖：公开页标题与运行时错误；登录表单；`/` 聚焦输入框；`Ctrl+K` 历史抽屉与 Esc；资料库 / 笔记 / 工具导航与标题；设置、自动化、工作区、任务中心、改试卷页可达；任务中心概览/筛选 URL 同步；390px 十个主页面标题、横向溢出与 ≥44px 触控目标；移动端侧栏焦点圈闭与 Esc 收起。
+
+# 视觉回归基线
+
+```bash
+# 对比 e2e/visual-baseline/ 中的 8 张基线（桌面 4 + 移动 4）
+BS_BASE_URL=https://dev.badhope.top BS_E2E_EMAIL=... BS_E2E_PASSWORD=... npm run test:visual
+
+# 确认是预期 UI 改动后更新基线
+BS_BASE_URL=https://dev.badhope.top BS_E2E_EMAIL=... BS_E2E_PASSWORD=... npm run visual:update
+```
+
+- 基线：`e2e/visual-baseline/`（`manifest.json` 记录视口、选择器与图片 sha256）
+- 像素容差 `BS_VISUAL_PIXEL_TOLERANCE` 默认 18；差异占比阈值 `BS_VISUAL_MAX_DIFF_RATIO` 默认 0.0015（0.15%）
+- 对比失败时差异图写入 `BS_VISUAL_DIFF_DIR`（默认 `/tmp/badseed-visual-diff/`），红色区域即回归位置
+- 截图前会等待骨架屏退场、关闭动画、隐藏 toast/离线条，并把版本号文本替换为 `vX.Y.Z`，避免发版号导致误报

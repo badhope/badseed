@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Badseed 文档生成小服务：POST /generate {kind, title, content} -> 文件字节
+支持 docx / pptx / xlsx / pdf；content 用轻量 Markdown（# 标题、## 小标题、- 列表、| 表格 |）。
+只监听本机，由 Go 引擎调用。"""
+import io
+import json
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import os
+PORT = int(os.environ.get("PORT", "4501"))
+HOST = os.environ.get("HOST", "127.0.0.1")
+
+
+def parse_blocks(content):
+    """把轻量 markdown 拆成块：('h1'|'h2'|'bullet'|'para'|'table', 内容)"""
+    blocks = []
+    rows = []
+
+    def flush_table():
+        if rows:
+            blocks.append(("table", [r[:] for r in rows]))
+            rows.clear()
+
+    for raw in content.splitlines():
+        line = raw.rstrip()
+        s = line.strip()
+        if s.startswith("|") and s.endswith("|") and len(s) > 2:
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue  # 表格分隔行
+            rows.append(cells)
+            continue
+        flush_table()
+        if not s:
+            continue
+        if s.startswith("### "):
+            blocks.append(("h3", s[4:].strip()))
+        elif s.startswith("## "):
+            blocks.append(("h2", s[3:].strip()))
+        elif s.startswith("# "):
+            blocks.append(("h1", s[2:].strip()))
+        elif s.startswith(("- ", "* ", "• ")):
+            blocks.append(("bullet", s[2:].strip()))
+        else:
+            blocks.append(("para", s))
+    flush_table()
+    return blocks
+
+
+def gen_docx(title, content):
+    from docx import Document
+    from docx.shared import Pt
+    doc = Document()
+    st = doc.styles["Normal"]
+    st.font.size = Pt(11)
+    if title:
+        doc.add_heading(title, level=0)
+    for kind, val in parse_blocks(content):
+        if kind == "h1":
+            doc.add_heading(val, level=1)
+        elif kind == "h2":
+            doc.add_heading(val, level=2)
+        elif kind == "h3":
+            doc.add_heading(val, level=3)
+        elif kind == "bullet":
+            doc.add_paragraph(val, style="List Bullet")
+        elif kind == "table":
+            cols = max(len(r) for r in val)
+            t = doc.add_table(rows=len(val), cols=cols)
+            t.style = "Light Grid Accent 1"
+            for i, r in enumerate(val):
+                for j in range(cols):
+                    t.cell(i, j).text = r[j] if j < len(r) else ""
+        else:
+            doc.add_paragraph(val)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def gen_pptx(title, content):
+    from pptx import Presentation
+    from pptx.util import Pt
+    prs = Presentation()
+    slides = []
+    cur = None
+    for kind, val in parse_blocks(content):
+        if kind in ("h1", "h2"):
+            cur = {"title": val, "bullets": []}
+            slides.append(cur)
+        else:
+            if cur is None:
+                cur = {"title": title or "Badseed", "bullets": []}
+                slides.append(cur)
+            if kind == "table":
+                for r in val:
+                    cur["bullets"].append(" · ".join(r))
+            else:
+                cur["bullets"].append(val)
+    if not slides:
+        slides = [{"title": title or "Badseed", "bullets": [content[:200]]}]
+    for s in slides:
+        lay = prs.slide_layouts[1]  # 标题 + 内容
+        slide = prs.slides.add_slide(lay)
+        slide.shapes.title.text = s["title"]
+        body = slide.placeholders[1].text_frame
+        body.clear()
+        for i, b in enumerate(s["bullets"][:9]):
+            p = body.paragraphs[0] if i == 0 else body.add_paragraph()
+            p.text = b[:120]
+            p.font.size = Pt(18)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def gen_xlsx(title, content):
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = (title or "Sheet1")[:28] or "Sheet1"
+    for kind, val in parse_blocks(content):
+        if kind == "table":
+            for r in val:
+                ws.append(r)
+        else:
+            ws.append([val])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def gen_pdf(title, content):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.lib import colors
+
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    styles = {
+        "title": ParagraphStyle("t", fontName="STSong-Light", fontSize=20, leading=28, spaceAfter=10),
+        "h1": ParagraphStyle("h1", fontName="STSong-Light", fontSize=15, leading=22, spaceBefore=8, spaceAfter=4),
+        "h2": ParagraphStyle("h2", fontName="STSong-Light", fontSize=13, leading=20, spaceBefore=6, spaceAfter=3),
+        "h3": ParagraphStyle("h3", fontName="STSong-Light", fontSize=12, leading=18, spaceBefore=4, spaceAfter=2),
+        "para": ParagraphStyle("p", fontName="STSong-Light", fontSize=10.5, leading=17, spaceAfter=3),
+        "bullet": ParagraphStyle("b", fontName="STSong-Light", fontSize=10.5, leading=17, leftIndent=12, bulletIndent=2, spaceAfter=2),
+    }
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm, bottomMargin=18 * mm, title=title or "Badseed")
+    story = []
+    if title:
+        story.append(Paragraph(esc(title), styles["title"]))
+    for kind, val in parse_blocks(content):
+        if kind == "table":
+            data = [[Paragraph(esc(c), styles["para"]) for c in r] for r in val]
+            cols = max(len(r) for r in val)
+            data = [r + [Paragraph("", styles["para"])] * (cols - len(r)) for r in data]
+            t = Table(data, repeatRows=1)
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c8ccd4")), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+            story.append(t)
+            story.append(Spacer(1, 4))
+        elif kind == "bullet":
+            story.append(Paragraph(esc(val), styles["bullet"], bulletText="•"))
+        else:
+            story.append(Paragraph(esc(val), styles.get(kind, styles["para"])))
+    doc.build(story)
+    return buf.getvalue()
+
+
+def extract_text(name, data):
+    """从上传文件里抽取纯文本，供对话当上下文用。"""
+    ext = os.path.splitext(name or "")[1].lower()
+    if not data:
+        return ""
+    if ext == ".pdf":
+        import fitz  # pymupdf
+        doc = fitz.open(stream=data, filetype="pdf")
+        parts = []
+        for page in doc:
+            parts.append(page.get_text("text"))
+        doc.close()
+        return "\n\n".join(p.strip() for p in parts if p.strip())
+    if ext == ".docx":
+        from docx import Document
+        doc = Document(io.BytesIO(data))
+        parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                cells = [c.text.strip() for c in row.cells]
+                if any(cells):
+                    parts.append(" | ".join(cells))
+        return "\n".join(parts)
+    if ext == ".doc":
+        raise ValueError("旧版 .doc 暂不支持，请另存为 .docx 后再上传")
+    if ext == ".pptx":
+        from pptx import Presentation
+        prs = Presentation(io.BytesIO(data))
+        parts = []
+        for i, slide in enumerate(prs.slides, 1):
+            texts = []
+            for shp in slide.shapes:
+                if getattr(shp, "has_text_frame", False) and shp.text_frame.text.strip():
+                    texts.append(shp.text_frame.text.strip())
+            if texts:
+                parts.append(f"## 第 {i} 页\n" + "\n".join(texts))
+        return "\n\n".join(parts)
+    if ext in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        parts = []
+        for ws in wb.worksheets:
+            lines = []
+            for row in ws.iter_rows(values_only=True):
+                cells = ["" if c is None else str(c) for c in row]
+                if any(c.strip() for c in cells):
+                    lines.append(" | ".join(cells).rstrip(" |"))
+                if len(lines) >= 500:
+                    break
+            if lines:
+                parts.append(f"## 工作表：{ws.title}\n" + "\n".join(lines))
+        wb.close()
+        return "\n\n".join(parts)
+    if ext in (".txt", ".md", ".csv", ".json", ".log"):
+        return data.decode("utf-8", errors="ignore").strip()
+    raise ValueError("不支持抽取该类型：" + ext)
+
+
+def esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+GEN = {
+    "docx": (gen_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    "pptx": (gen_pptx, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    "xlsx": (gen_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "pdf": (gen_pdf, "application/pdf"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok":true,"service":"badseed-docs"}')
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        if self.path.startswith("/extract"):
+            from urllib.parse import urlparse, parse_qs
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                raw = self.rfile.read(n) if n else b""
+                name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+                text = extract_text(name, raw)
+                out = json.dumps({"text": text[:300000]}, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+            except Exception as e:  # noqa
+                msg = json.dumps({"error": str(e)}, ensure_ascii=False).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+            return
+        if self.path != "/generate":
+            self.send_response(404)
+            self.end_headers()
+            return
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(n) or b"{}")
+            kind = (body.get("kind") or "docx").lower()
+            if kind not in GEN:
+                raise ValueError("unsupported kind")
+            fn, ctype = GEN[kind]
+            data = fn(body.get("title") or "", body.get("content") or "")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except Exception as e:  # noqa
+            msg = json.dumps({"error": str(e)}, ensure_ascii=False).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(msg)))
+            self.end_headers()
+            self.wfile.write(msg)
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    print(f"badseed docs service on {HOST}:{PORT}", flush=True)
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

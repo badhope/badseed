@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Badseed 管理后台</title>
+<style>
+:root{--bg:#ffffff;--bg-soft:#f4f4f5;--panel:#ffffff;--panel-2:#fafafa;--ink:#111113;--ink-2:#3f4148;--sub:#8b8d95;--line:#e7e7e9;--line-soft:#efeff1;--accent:#2563eb;--accent-soft:#edf3ff;--danger:#e5484d;--danger-soft:#fdeeee;--ok:#12946a;--ok-soft:#e8f7f1;--warn:#c77700;--warn-soft:#fff4df;--radius:16px;--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04);
+--serif:var(--sans);--sans:"Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration:none}
+.wrap{max-width:1120px;margin:0 auto;padding:26px 18px 64px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+header .brand{display:flex;align-items:center;gap:10px}
+header .spark{width:34px;height:34px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center;flex:none}
+header h1{font-family:var(--sans);font-size:20px;margin:0;font-weight:650;letter-spacing:-.02em}
+header .who{margin-left:auto;color:var(--sub);font-size:12.5px;background:var(--panel);border:1px solid var(--line-soft);padding:5px 12px;border-radius:999px;white-space:nowrap}
+.tabs{display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap;background:var(--bg-soft);padding:4px;border-radius:14px;width:fit-content;max-width:100%}
+.tabs button{border:0;background:transparent;padding:7px 13px;border-radius:10px;cursor:pointer;color:var(--ink-2);font:inherit;font-size:13px;transition:background .15s,color .15s;white-space:nowrap}
+.tabs button:hover{color:var(--ink)}
+.tabs button.on{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card{background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);padding:18px 20px;box-shadow:0 1px 2px rgba(0,0,0,.02);overflow-x:auto}
+.card+.card{margin-top:12px}
+.card>b{font-size:15px;font-weight:650;letter-spacing:-.01em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input,select,textarea{padding:9px 12px;border:1px solid var(--line);border-radius:11px;font:inherit;background:var(--panel);min-width:0;outline:none;transition:border-color .15s,box-shadow .15s;color:var(--ink)}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+button.btn{padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font:inherit;font-size:13.5px;color:var(--ink);transition:background .15s,border-color .15s,opacity .15s}
+button.btn:hover{background:var(--bg-soft)}
+button.btn.primary{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:560}
+button.btn.primary:hover{opacity:.86;background:var(--ink)}
+button.btn.ghost{color:var(--ink-2);border-color:transparent;background:transparent}
+button.btn.ghost:hover{background:var(--bg-soft);color:var(--ink)}
+button.btn.ghost.danger{color:var(--danger)}
+button.btn.ghost.danger:hover{background:var(--danger-soft)}
+button.btn:disabled{opacity:.45;cursor:default}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:560px}
+th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
+.mono{font-family:var(--mono);font-size:12px}
+.small{font-size:12.5px}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--bg-soft);color:var(--sub);font-size:11.5px;white-space:nowrap;font-weight:500}
+.badge.off{background:var(--danger-soft);color:var(--danger)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.admin{background:var(--accent-soft);color:var(--accent)}
+.muted{color:var(--sub)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--panel);border:1px solid var(--line-soft);border-radius:14px;padding:14px 16px;box-shadow:0 1px 2px rgba(0,0,0,.02)}
+.stat span{font-size:12.5px}
+.stat b{display:block;font-family:var(--sans);font-size:24px;margin-top:2px;font-weight:650;letter-spacing:-.03em}
+.hint{color:var(--sub);font-size:12.5px;margin-top:8px;line-height:1.65}
+.login{max-width:400px;margin:56px auto;padding:34px 30px 28px;border-radius:22px;background:var(--panel);border:1px solid var(--line-soft);box-shadow:var(--shadow);overflow:visible}
+.login .brand{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.login .brand .spark{width:36px;height:36px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+.login .brand h2{margin:0;font-family:var(--sans);font-size:21px;font-weight:650;letter-spacing:-.02em}
+.login .sub{color:var(--sub);font-size:13px;margin:6px 0 20px}
+.login input{width:100%;margin-bottom:10px}
+.login .row input{width:auto;margin-bottom:0;flex:1}
+.login .btn{width:100%;padding:11px}
+.login .row{margin-bottom:10px}
+.login .row .btn{width:auto;flex:none;padding:9px 14px}
+.err{color:var(--danger);font-size:13px;min-height:18px;margin-top:6px}
+.hidden{display:none}
+.bars{display:flex;align-items:flex-end;gap:8px;height:150px;padding:8px 4px 0;margin-top:8px}
+.bar-col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;min-width:0}
+.bar-num{font-size:11px;color:var(--sub);height:16px}
+.bar-track{flex:1;width:100%;max-width:34px;display:flex;align-items:flex-end}
+.bar-fill{width:100%;background:var(--ink);border-radius:5px 5px 0 0;min-height:0}
+.ok-text{color:var(--ok)}.err-text{color:var(--danger)}
+.bar-label{font-size:11px;color:var(--sub);margin-top:4px;white-space:nowrap}
+
+@media (max-width:720px){
+  .wrap{padding:14px 12px 50px}
+  header{gap:8px;margin-bottom:14px;flex-wrap:nowrap}
+  header .spark{width:30px;height:30px;border-radius:9px}
+  header h1{font-size:16.5px;white-space:nowrap}
+  header .who{margin-left:auto;font-size:11px;padding:4px 9px}
+  .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:100%;padding:4px;margin-bottom:12px}
+  .tabs button{padding:8px 2px;font-size:12px;border-radius:9px;overflow:hidden;text-overflow:ellipsis}
+  .card{padding:14px 12px;border-radius:14px}
+  .card+.card{margin-top:10px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .stat{padding:10px 12px;border-radius:12px}
+  .stat span{font-size:11.5px}
+  .stat b{font-size:20px}
+  .bars{height:118px;gap:4px}
+  .bar-label{font-size:10px}
+  input,select,textarea{font-size:15px}
+  input:not([type="checkbox"]):not([type="radio"]),select,textarea{width:100%!important;max-width:100%;min-width:0!important}
+  .row > input:not([type="checkbox"]):not([type="radio"]),.row > select,.row > textarea{flex:1 1 100%!important}
+  input[type="checkbox"]{width:16px;height:16px;flex:none;margin:0}
+  .row > button.btn,.row > .btn{flex:1 1 auto}
+  .row > label.row{flex:none}
+  .login{margin:24px auto;padding:26px 20px 22px}
+  .login .row input{width:auto!important;flex:1 1 auto!important}
+  .login .row .btn{width:auto!important;flex:none}
+  .mono{word-break:break-all}
+  .rtable{min-width:0;width:100%}
+  .rtable thead{display:none}
+  .rtable,.rtable tbody,.rtable tr,.rtable td{display:block;width:100%}
+  .rtable tr{border:1px solid var(--line-soft);border-radius:14px;padding:9px 12px;margin-bottom:10px;background:var(--panel-2)}
+  .rtable tr:last-child{margin-bottom:0}
+  .rtable td{border:0;padding:5px 0;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;text-align:right;word-break:break-word}
+  .rtable td::before{content:attr(data-label);color:var(--sub);font-size:12px;flex:none;text-align:left;padding-top:2px}
+  .rtable td:not([data-label]):not(.empty-cell)::before{display:none}
+  .rtable td.empty-cell{justify-content:center;text-align:center;color:var(--sub);padding:8px 0}
+  .rtable td.empty-cell::before{display:none}
+  .rtable td .row{justify-content:flex-end;gap:6px;width:100%}
+  .rtable td input:not([type="checkbox"]){width:auto!important;flex:1 1 70px}
+  .rtable td[data-label="操作"],.rtable td:not([data-label]):not(.empty-cell){display:block;text-align:left;padding-top:8px}
+  .rtable td[data-label="操作"]::before{display:block;margin-bottom:6px;padding-top:0}
+  .rtable td[data-label="操作"] .row,.rtable td:not([data-label]):not(.empty-cell) .row{justify-content:flex-start}
+  .rtable td:not([data-label]):not(.empty-cell) .btn{margin-top:4px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="loginView" class="login hidden">
+    <div class="brand">
+      <span class="spark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
+      <h2>Badseed 管理后台</h2>
+    </div>
+    <div class="sub">用管理员邮箱收验证码登录</div>
+    <input id="email" type="email" placeholder="管理员邮箱">
+    <div class="row">
+      <input id="code" placeholder="6 位验证码">
+      <button class="btn" onclick="sendCode()">获取验证码</button>
+    </div>
+    <button class="btn primary" onclick="verify()">登录</button>
+    <div id="loginErr" class="err"></div>
+    <div class="hint">还没管理员？在服务器上执行 <span class="mono">badseed promote 你的邮箱</span></div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header>
+      <div class="brand">
+        <span class="spark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
+        <h1>Badseed 管理后台</h1>
+      </div>
+      <div class="who"><span id="who"></span> · <a href="#" onclick="logout();return false">退出</a></div>
+    </header>
+    <div class="tabs" id="tabs"></div>
+    <div id="pane"></div>
+  </div>
+</div>
+
+<script>
+function esc(v){return String(v==null?"":v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));}
+
+const $ = (s) => document.querySelector(s);
+let me = null, tab = 'overview';
+const TABS = [['overview','概览'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
+
+async function api(path, opts={}) {
+  const r = await fetch(path, {headers:{'Content-Type':'application/json'}, credentials:'same-origin', ...opts});
+  const d = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+function markTables(){
+  document.querySelectorAll('#pane table').forEach(t => {
+    t.classList.add('rtable');
+    const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.children].forEach((td,i) => {
+        if (td.tagName !== 'TD') return;
+        if (td.colSpan > 1) { td.classList.add('empty-cell'); return; }
+        if (heads[i]) td.setAttribute('data-label', heads[i]);
+      });
+    });
+  });
+}
+let _mtTimer = 0;
+new MutationObserver(() => { clearTimeout(_mtTimer); _mtTimer = setTimeout(markTables, 0); }).observe(document.getElementById('pane'), {childList:true, subtree:true});
+const yuan = (micro) => (micro/1000000).toFixed(4).replace(/0+$/,'').replace(/\.$/,'') || '0';
+const ts = (s) => s ? new Date(s*1000).toLocaleString('zh-CN',{hour12:false}) : '-';
+
+async function boot(){
+  try { const s = await api('/api/session'); if (!s.is_admin) throw new Error('not admin'); me = s; showApp(); }
+  catch(e){ $('#loginView').classList.remove('hidden'); }
+}
+function showApp(){
+  $('#loginView').classList.add('hidden');
+  $('#appView').classList.remove('hidden');
+  $('#who').textContent = me.user.email;
+  renderTabs();
+  renderPane();
+}
+function renderTabs(){
+  $('#tabs').innerHTML = TABS.map(([k,label])=>`<button class="${k===tab?'on':''}" onclick="go('${k}')">${label}</button>`).join('');
+}
+function go(k){ tab = k; renderTabs(); renderPane(); }
+
+async function sendCode(){
+  const email = $('#email').value.trim();
+  try { const d = await api('/api/auth/send-code',{method:'POST',body:JSON.stringify({email})});
+    $('#loginErr').textContent = d.dev_code ? ('开发模式验证码：' + d.dev_code) : '验证码已发送'; }
+  catch(e){ $('#loginErr').textContent = e.message; }
+}
+async function verify(){
+  try { await api('/api/auth/verify',{method:'POST',body:JSON.stringify({email:$('#email').value.trim(), code:$('#code').value.trim()})});
+    me = await api('/api/me'); showApp(); }
+  catch(e){ $('#loginErr').textContent = e.message; }
+}
+async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.reload(); }
+
+async function renderPane(){
+  const p = $('#pane'); p.innerHTML = '<div class="card muted">加载中…</div>';
+  try {
+    if (tab==='overview') return renderOverview(p, await api('/api/admin/overview'));
+    if (tab==='invite')   return renderInvite(p);
+    if (tab==='users')    return renderUsers(p, await api('/api/admin/users?q=' + encodeURIComponent(window._uq||'')));
+    if (tab==='providers')return renderProviders(p, await api('/api/admin/providers'));
+    if (tab==='services') return renderServices(p, await api('/api/admin/services'));
+    if (tab==='site') return renderSite(p, await api('/api/admin/site'));
+    if (tab==='prices')   return renderPrices(p, await api('/api/admin/prices'));
+    if (tab==='codes')    return renderCodes(p, await api('/api/admin/codes'));
+    if (tab==='pay')      return renderPay(p, await api('/api/admin/pay-orders'));
+    if (tab==='logs')     return renderLogs(p, await api('/api/admin/logs'));
+    if (tab==='audit')    return renderAudit(p, await api('/api/admin/audit'));
+  } catch(e){ p.innerHTML = `<div class="card err">${e.message}</div>`; }
+}
+
+function renderInvite(p){
+  p.innerHTML = `<div class="card">
+    <b>邀请与登录验证码</b>
+    <div class="muted" style="margin:6px 0 10px">受邀制打开时，只有名单里的邮箱能登录。没接邮件服务时，在这里替对方生成 6 位验证码，10 分钟内有效。对方在登录页只填邮箱+验证码、直接点「登录 / 注册」（不要点「获取验证码」）。</div>
+    <div class="row">
+      <input id="iv_email" placeholder="对方邮箱，如 friend@example.com" style="flex:1;min-width:240px">
+      <button class="btn primary" onclick="inviteUser()">邀请（加入名单）</button>
+      <button class="btn" onclick="issueOtp()">生成登录码</button>
+    </div>
+    <div id="iv_out" class="mono" style="margin-top:12px"></div>
+  </div>
+  <div class="card">
+    <b>邮件发信测试</b>
+    <div class="muted" style="margin:6px 0 10px">配好 SMTP 后点一下试试；成功说明登录验证码、提醒/监控的邮件通知都能走邮件了。</div>
+    <div class="row">
+      <input id="mt_to" placeholder="收件邮箱" style="flex:1;min-width:240px" value="${(me&&me.email)||''}">
+      <button class="btn" onclick="testMail()">发送测试邮件</button>
+    </div>
+    <div id="mt_out" class="mono" style="margin-top:10px"></div>
+  </div>`;
+}
+async function testMail(){
+  const to = $('#mt_to').value.trim();
+  $('#mt_out').textContent = '发送中…';
+  try { await api('/api/admin/mail-test',{method:'POST',body:JSON.stringify({to})});
+    $('#mt_out').textContent = '已发送，请到收件箱查看（没收到也看看垃圾箱）。'; }
+  catch(e){ $('#mt_out').textContent = '失败：' + e.message; }
+}
+async function inviteUser(){
+  const email = $('#iv_email').value.trim();
+  try { const d = await api('/api/admin/invite',{method:'POST',body:JSON.stringify({email})});
+    $('#iv_out').textContent = '已加入受邀名单：' + d.user.email + '（id=' + d.user.id + '）'; }
+  catch(e){ $('#iv_out').textContent = '失败：' + e.message; }
+}
+async function issueOtp(){
+  const email = $('#iv_email').value.trim();
+  try { const d = await api('/api/admin/otp',{method:'POST',body:JSON.stringify({email})});
+    $('#iv_out').innerHTML = '给 <b>' + d.email + '</b> 的登录验证码：<span style="font-size:22px;letter-spacing:2px">' + d.code + '</span>（' + d.expires_minutes + ' 分钟内有效。对方在登录页填邮箱和此码后直接点「登录 / 注册」，不要点「获取验证码」，否则会覆盖）'; }
+  catch(e){ $('#iv_out').textContent = '失败：' + e.message; }
+}
+
+function renderPay(p, d){
+  const rows = (d.orders||[]).map(o => `<tr>
+    <td class="mono">${o.id}</td><td>${o.email||''}</td><td>¥${(o.amount_micro/1000000).toFixed(2)}</td>
+    <td>${o.channel||''}</td><td>${o.status==='paid'?'<span class="badge ok">已到账</span>':'<span class="badge">待支付</span>'}</td>
+    <td class="mono">${o.trade_no||''}</td><td>${o.created_at?new Date(o.created_at*1000).toLocaleString('zh-CN',{hour12:false}):''}</td>
+  </tr>`).join('');
+  p.innerHTML = `<div class="card">
+    <b>在线充值订单</b>
+    <div class="hint">支付网关：${d.enabled ? ('<span class="badge ok">已启用</span> <span class="mono">'+d.gateway+'</span>') : '未配置（在服务器 env 填 BS_PAY_GATEWAY / BS_PAY_PID / BS_PAY_KEY 后重启即生效）'}</div>
+    <div style="height:12px"></div>
+    <table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>渠道</th><th>状态</th><th>网关流水</th><th>下单时间</th></tr></thead><tbody>${rows||'<tr><td colspan="7" class="muted">还没有充值订单</td></tr>'}</tbody></table>
+  </div>`;
+}
+
+function renderOverview(p, d){
+  const s = d.stats;
+  const daily = d.daily || [];
+  const maxCalls = Math.max(1, ...daily.map(x => x.calls));
+  const bars = daily.map(x => `<div class="bar-col" title="${x.day}：${x.calls} 次 / ¥${yuan(x.cost_micro)}">
+      <div class="bar-num">${x.calls || ''}</div>
+      <div class="bar-track"><div class="bar-fill" style="height:${x.calls ? Math.max(6, Math.round(x.calls / maxCalls * 100)) : 0}%"></div></div>
+      <div class="bar-label">${x.label}</div>
+    </div>`).join('');
+  const models = (d.model_usage || []);
+  p.innerHTML = `<div class="stats">
+    <div class="stat"><span class="muted">用户</span><b>${s.users}</b></div>
+    <div class="stat"><span class="muted">管理员</span><b>${s.admins}</b></div>
+    <div class="stat"><span class="muted">会话</span><b>${s.sessions}</b></div>
+    <div class="stat"><span class="muted">消息</span><b>${s.messages}</b></div>
+    <div class="stat"><span class="muted">调用次数</span><b>${s.calls}</b></div>
+    <div class="stat"><span class="muted">累计成本（元）</span><b>${yuan(s.cost_micro)}</b></div>
+    <div class="stat"><span class="muted">用户余额合计（元）</span><b>${yuan(s.balance_micro)}</b></div>
+    <div class="stat"><span class="muted">回答获赞</span><b>${s.likes || 0}</b></div>
+    <div class="stat"><span class="muted">回答被踩</span><b>${s.dislikes || 0}</b></div>
+    <div class="stat"><span class="muted">待处理反馈</span><b>${s.feedback_open || 0}</b></div>
+    <div class="stat"><span class="muted">免费版每日条数</span><b>${d.free_daily}</b></div>
+  </div>
+  <div class="card">
+    <b>近 7 天调用</b><span class="muted" style="margin-left:8px">按北京时间统计，鼠标移到柱子上看当天次数与成本</span>
+    <div class="bars">${bars}</div>
+  </div>
+  <div class="card">
+    <b>模型用量 Top</b>
+    ${models.length ? `<table><thead><tr><th>模型</th><th>调用次数</th><th>成本（元）</th></tr></thead><tbody>
+      ${models.map(m => `<tr><td class="mono">${m.model_id}</td><td>${m.calls}</td><td>${yuan(m.cost_micro)}</td></tr>`).join('')}
+    </tbody></table>` : `<div class="muted" style="margin-top:8px">还没有调用记录</div>`}
+  </div>
+  <div class="card">
+    <b>服务健康</b><span class="muted" style="margin-left:8px">版本 v${esc(String((d.health||{}).version||''))} · 已运行 ${Math.floor(((d.health||{}).uptime_sec||0)/3600)} 小时</span>
+    <div class="stats" style="margin-top:10px">
+      <div class="stat"><span class="muted">首字延迟 P50</span><b>${(d.health||{}).ttft_p50_ms || 0} ms</b></div>
+      <div class="stat"><span class="muted">首字延迟 P95</span><b>${(d.health||{}).ttft_p95_ms || 0} ms</b></div>
+      <div class="stat"><span class="muted">平均回答耗时</span><b>${(d.health||{}).avg_total_ms || 0} ms</b></div>
+      <div class="stat"><span class="muted">成功 / 失败</span><b>${(d.health||{}).chats_ok || 0} / ${(d.health||{}).chats_err || 0}</b></div>
+      <div class="stat"><span class="muted">正在生成</span><b>${(d.health||{}).active_streams || 0}</b></div>
+      <div class="stat"><span class="muted">日预算（用户/全站）</span><b>¥${yuan((d.budget||{}).user_daily_cap||0)} / ¥${yuan((d.budget||{}).global_daily_cap||0)}</b></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><b>数据库备份</b>
+      <button class="btn" onclick="runBackup()">立即备份</button></div>
+    <div class="muted" style="margin:6px 0">每天自动备份一次，保留最近 14 份，存于服务器 data/backups。下载后可用 sqlite3 直接打开解压出的 .db 文件。</div>
+    <div id="bkBody" class="muted">加载中…</div>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><b>回答质量回归（8 个内置用例）</b>
+      <button class="btn" id="evBtn" onclick="runEval()">开始评测</button></div>
+    <div class="muted" style="margin:6px 0">用平台默认模型逐个答题并检查关键点，改提示词或换模型后跑一遍看有没有退化。</div>
+    <div id="evBody"></div>
+  </div>`;
+  void loadBackupCard();
+}
+async function loadBackupCard(){
+  try {
+    const d = await api('/api/admin/backups');
+    document.getElementById('bkBody').innerHTML = `<div class="hint" style="margin-bottom:8px">异地加密备份：${d.offsite ? ('<span class="badge ok">已开启</span> <span class="mono">' + esc(d.offsite_summary || '') + '</span>') : '未配置（可在「外部服务 → 异地加密备份」里填写 WebDAV）'}</div>` + (d.backups.length ? `<table><thead><tr><th>文件</th><th>大小</th><th>时间</th><th></th></tr></thead><tbody>` +
+      d.backups.map(b => `<tr><td class="mono">${esc(b.name)}</td><td>${(b.size/1024).toFixed(1)} KB</td><td>${new Date(b.at*1000).toLocaleString()}</td><td><a href="/api/admin/backups/${esc(b.name)}" target="_blank">下载</a></td></tr>`).join('') + `</tbody></table>` : '还没有备份');
+  } catch(e) { document.getElementById('bkBody').textContent = e.message; }
+}
+async function runBackup(){
+  try { const d = await api('/api/admin/backups/run',{method:'POST'}); alert('已备份：'+d.name + (d.offsite_error ? ('\n但异地加密备份失败：' + d.offsite_error) : '')); loadBackupCard(); } catch(e){ alert(e.message); }
+}
+async function runEval(){
+  const btn = document.getElementById('evBtn'); btn.disabled = true; btn.textContent = '评测中…';
+  document.getElementById('evBody').innerHTML = '<div class="muted">正在逐个调用模型，通常需要几十秒…</div>';
+  try {
+    const d = await api('/api/admin/eval/run',{method:'POST'});
+    document.getElementById('evBody').innerHTML = `<div style="margin:8px 0"><b>${d.passed}/${d.total}</b> 通过 · 模型 <span class="mono">${esc(d.model)}</span></div>
+      <table><thead><tr><th>用例</th><th>结果</th><th>耗时</th><th>字数</th><th>预览 / 原因</th></tr></thead><tbody>` +
+      d.items.map(it => `<tr><td>${esc(it.name)}</td><td>${it.ok?'<span class="badge ok">通过</span>':'<span class="badge off">未过</span>'}</td><td>${it.ms} ms</td><td>${it.chars}</td><td>${esc(it.err || it.preview)}</td></tr>`).join('') + `</tbody></table>`;
+  } catch(e){ document.getElementById('evBody').textContent = e.message; }
+  btn.disabled = false; btn.textContent = '重新评测';
+}
+
+function renderUsers(p, d){
+  p.innerHTML = `<div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <input id="uq" placeholder="按邮箱搜索" value="${window._uq||''}" style="width:240px">
+      <button class="btn" onclick="window._uq=document.querySelector('#uq').value.trim();renderPane()">搜索</button>
+    </div>
+    <table><thead><tr><th>ID</th><th>邮箱</th><th>角色</th><th>状态</th><th>余额（元）</th><th>今日已用</th><th>操作</th></tr></thead><tbody>
+    ${d.users.map(u=>`<tr>
+      <td>${u.id}</td><td>${u.email}</td>
+      <td>${u.role==='admin'?'<span class="badge admin">管理员</span>':'<span class="badge">用户</span>'}</td>
+      <td>${u.disabled?'<span class="badge off">已停用</span>':'<span class="badge ok">正常</span>'}</td>
+      <td>${yuan(u.balance_micro)}</td><td>${u.used_today}</td>
+      <td>
+        <div class="row">
+          <button class="btn" onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'降为用户':'设为管理员'}</button>
+          <input style="width:84px" placeholder="±元" id="bal_${u.id}">
+          <button class="btn" onclick="adjustBal(${u.id})">调余额</button>
+          ${u.role==='admin'?'':`<button class="btn" onclick="setDisabled(${u.id},${u.disabled?'false':'true'})">${u.disabled?'恢复账号':'停用账号'}</button>`}
+        </div>
+      </td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+async function setDisabled(id, disabled){
+  if (disabled && !confirm('停用后该账号将无法登录，确定停用？')) return;
+  try { await api(`/api/admin/users/${id}/disabled`,{method:'POST',body:JSON.stringify({disabled})}); renderPane(); } catch(e){ alert(e.message); }
+}
+async function setRole(id, role){
+  try { await api(`/api/admin/users/${id}/role`,{method:'POST',body:JSON.stringify({role})}); renderPane(); } catch(e){ alert(e.message); }
+}
+async function adjustBal(id){
+  const v = parseFloat($('#bal_'+id).value);
+  if (!v) return alert('请输入金额，如 5 或 -2');
+  try { await api(`/api/admin/users/${id}/balance`,{method:'POST',body:JSON.stringify({delta_yuan:v})}); renderPane(); } catch(e){ alert(e.message); }
+}
+
+function renderProviders(p, d){
+  p.innerHTML = `<div class="card">
+    <div class="row"><b>通道</b><span class="muted">按优先级从小到大尝试，失败静默切下一个通道 / 下一个 key</span></div>
+    <table><thead><tr><th>名称</th><th>地址</th><th>Key 数</th><th>模型</th><th>优先级</th><th>状态</th><th></th></tr></thead><tbody>
+    ${d.providers.map(x=>`<tr>
+      <td>${x.name}<div class="mono muted">${x.id}</div></td>
+      <td class="mono">${x.base_url}</td><td>${x.keys.length}</td>
+      <td class="mono">${x.models.join(', ')}</td><td>${x.priority}</td>
+      <td>${x.enabled?'<span class="badge ok">启用</span>':'<span class="badge">停用</span>'}</td>
+      <td><div class="row"><button class="btn ghost" onclick="testProvider('${x.id}', this)">测速</button><span id="pt_${x.id}" class="small"></span><button class="btn ghost danger" onclick="delProvider('${x.id}')">删除</button></div></td>
+    </tr>`).join('')}
+    </tbody></table>
+    <div class="hint">密钥不会回显；编辑请重新填写全部 key。</div>
+  </div>
+  <div class="card">
+    <b>新增 / 覆盖通道</b>
+    <div class="row" style="margin-top:10px">
+      <input id="pv_id" placeholder="ID（留空自动生成）" style="width:170px">
+      <input id="pv_name" placeholder="名称，如 星际网关" style="width:170px">
+      <input id="pv_url" placeholder="https://xxx/v1" style="flex:1;min-width:200px">
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="pv_keys" placeholder="API Key，多个用逗号或换行分隔" style="flex:1;min-width:260px">
+      <input id="pv_models" placeholder="模型 ID，多个用逗号分隔，* 表示全部" style="flex:1;min-width:240px">
+      <input id="pv_prio" placeholder="优先级 100" style="width:120px">
+      <label class="row"><input type="checkbox" id="pv_on" checked> 启用</label>
+      <button class="btn primary" onclick="saveProvider()">保存</button>
+    </div>
+    <div class="hint">模型 ID 用 Badseed 里的模型 ID（deepseek-v4.1-flash-CH / gpt-5.5-CH），上游真实模型名在引擎配置里映射。</div>
+  </div>`;
+}
+
+async function testProvider(id, btn){
+  const el = document.querySelector('#pt_' + id);
+  btn.disabled = true; el.textContent = '测试中…';
+  try {
+    const d = await api(`/api/admin/providers/${id}/test`, { method: 'POST' });
+    el.innerHTML = d.results.map(r => r.ok
+      ? `<span class="ok-text">✓ ${esc(r.key_hint) || '默认'} ${r.ms}ms</span>`
+      : `<span class="err-text">✗ ${esc(r.key_hint) || '默认'} ${esc(r.error || ('HTTP ' + r.status))}</span>`).join(' ｜ ');
+  } catch (e) { el.textContent = '测试失败：' + e.message; }
+  btn.disabled = false;
+}
+async function saveProvider(){
+  const body = {id:$('#pv_id').value.trim(), name:$('#pv_name').value.trim(), base_url:$('#pv_url').value.trim(), keys:$('#pv_keys').value, models:$('#pv_models').value, priority:parseInt($('#pv_prio').value)||100, enabled:$('#pv_on').checked};
+  try { await api('/api/admin/providers',{method:'POST',body:JSON.stringify(body)}); renderPane(); } catch(e){ alert(e.message); }
+}
+async function delProvider(id){ if(!confirm('删除通道 '+id+'？')) return; try { await api('/api/admin/providers/'+id,{method:'DELETE'}); renderPane(); } catch(e){ alert(e.message); } }
+
+let _svcCache = [];
+function renderServices(p, d){
+  _svcCache = d.services || [];
+  const sourceLabel = {db:'后台保存', env:'env 兜底', default:'默认免费', none:'未配置'};
+  const push = d.push || {};
+  const pushCard = `<div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div><b>Web Push 后台推送</b> ${push.ready ? '<span class="badge ok">已就绪</span>' : '<span class="badge off">需配置</span>'}</div>
+      <span class="muted">已绑定账号：${push.users || 0}</span>
+    </div>
+    <div class="hint" style="margin:6px 0 10px">VAPID 联系地址：<span class="mono">${esc(push.subject || '')}</span>${push.subject_configured ? '' : '（建议设置 BS_PUBLIC_URL 或 BS_VAPID_SUBJECT，避免部分推送服务拒收）'}</div>
+    <div class="row"><button class="btn ghost danger" onclick="rotatePush()">轮换推送密钥</button><span class="hint">轮换后所有设备都需要重新开启后台推送</span></div>
+  </div>`;
+  p.innerHTML = `<div class="card">
+    <b>外部服务配置</b>
+    <div class="hint" style="margin-top:6px">这里填的配置会存到数据库并立即生效，不用重启；密钥只显示后四位，留空保存表示保持原值。env 作为默认兜底，点「清除后台覆盖」可回到 env 配置。</div>
+  </div>` + _svcCache.map(sv => {
+    const fields = sv.fields.map(f => {
+      const sec = (sv.secrets || {})[f.key];
+      const val = (sv.values || {})[f.key] || '';
+      const id = 'svc_' + sv.name + '_' + f.key;
+      let input = '';
+      if (f.options && f.options.length) {
+        input = `<select id="${id}" style="min-width:150px">` + f.options.map(o => `<option value="${esc(o)}" ${o===val?'selected':''}>${esc(o || '自动选择')}</option>`).join('') + `</select>`;
+      } else {
+        const ph = f.secret ? (sec && sec.set ? ('已保存 ' + sec.hint + '（留空不改）') : (f.placeholder || '')) : (f.placeholder || '');
+        input = `<input id="${id}" type="${f.secret?'password':'text'}" value="${f.secret ? '' : esc(val)}" placeholder="${esc(ph)}" style="min-width:180px">`;
+      }
+      return `<div style="margin-bottom:8px"><div class="small muted" style="margin-bottom:4px">${esc(f.label)}</div>${input}${f.help ? `<div class="hint" style="margin-top:3px">${esc(f.help)}</div>` : ''}</div>`;
+    }).join('');
+    const badge = sv.ready ? '<span class="badge ok">已开通</span>' : '<span class="badge off">未开通</span>';
+    return `<div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div><b>${esc(sv.title)}</b> ${badge} <span class="badge">${esc(sourceLabel[sv.source] || sv.source)}</span></div>
+        <span class="mono muted">${esc(sv.summary || '')}</span>
+      </div>
+      <div class="hint" style="margin:6px 0 10px">${esc(sv.desc)}</div>
+      ${fields}
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" onclick="saveService('${sv.name}')">保存</button>
+        <button class="btn ghost danger" onclick="resetService('${sv.name}')">清除后台覆盖</button>
+      </div>
+    </div>`;
+  }).join('') + pushCard;
+}
+async function rotatePush(){
+  if (!confirm('轮换 VAPID 密钥后，所有账号已绑定的设备都会失效，需要重新开启后台推送。确定继续？')) return;
+  try { const d = await api('/api/admin/push/rotate',{method:'POST',body:JSON.stringify({confirm:true})}); alert('已轮换，清理了 ' + (d.cleared || 0) + ' 个账号的旧订阅'); renderPane(); }
+  catch(e){ alert('轮换失败：' + e.message); }
+}
+async function saveService(name){
+  const sv = _svcCache.find(x => x.name === name);
+  if (!sv) return;
+  const body = {};
+  for (const f of sv.fields) {
+    const el = document.getElementById('svc_' + name + '_' + f.key);
+    if (!el) continue;
+    const raw = String(el.value || '').trim();
+    if (f.secret && raw === '') continue;
+    body[f.key] = raw;
+  }
+  try { await api('/api/admin/services/' + name, {method:'PUT', body: JSON.stringify(body)}); renderPane(); }
+  catch(e){ alert('保存失败：' + e.message); }
+}
+async function resetService(name){
+  if (!confirm('清除后台保存的配置并恢复到 env 默认值？')) return;
+  try { await api('/api/admin/services/' + name + '/reset', {method:'POST'}); renderPane(); }
+  catch(e){ alert('操作失败：' + e.message); }
+}
+
+function renderPrices(p, d){
+  p.innerHTML = `<div class="card"><b>模型价目表</b><span class="muted">（估算单价，元 / 千字；用户看到的「约 ¥x/千字」从这里取）</span>
+    <table><thead><tr><th>模型</th><th>名称</th><th>当前单价（元/千字）</th><th>修改</th></tr></thead><tbody>
+    ${d.models.map(m=>{
+      const pr = d.prices.find(x=>x.model_id===m.id);
+      const cur = pr ? (pr.price_per_k_micro/1000000) : 0;
+      return `<tr><td class="mono">${m.id}</td><td>${m.name}</td><td>${cur}</td>
+        <td><div class="row"><input id="pr_${m.id}" style="width:110px" placeholder="新的单价"><button class="btn" onclick="setPrice('${m.id}')">保存</button></div></td></tr>`;
+    }).join('')}
+    </tbody></table></div>`;
+}
+async function setPrice(model){
+  const v = parseFloat($('#pr_'+CSS.escape(model)).value);
+  if (isNaN(v) || v < 0) return alert('请输入非负数字');
+  try { await api('/api/admin/prices/'+encodeURIComponent(model),{method:'PUT',body:JSON.stringify({price_per_k:v})}); renderPane(); } catch(e){ alert(e.message); }
+}
+
+function renderCodes(p, d){
+  p.innerHTML = `<div class="card">
+    <b>生成兑换码</b>
+    <div class="row" style="margin-top:10px">
+      <input id="cd_amt" placeholder="面额（元）" style="width:120px">
+      <input id="cd_cnt" placeholder="数量（≤100）" style="width:120px">
+      <button class="btn primary" onclick="genCodes()">生成</button>
+    </div>
+  </div>
+  <div class="card">
+    <table><thead><tr><th>兑换码</th><th>面额（元）</th><th>状态</th><th>使用者 ID</th><th>生成时间</th></tr></thead><tbody>
+    ${d.codes.length ? d.codes.map(c=>`<tr><td class="mono">${c.code}</td><td>${yuan(c.amount_micro)}</td>
+      <td>${c.used_by?'<span class="badge">已用</span>':'<span class="badge ok">未用</span>'}</td>
+      <td>${c.used_by||'-'}</td><td>${ts(c.created_at)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">还没有兑换码</td></tr>'}
+    </tbody></table>
+  </div>`;
+}
+async function genCodes(){
+  const amount_yuan = parseFloat($('#cd_amt').value), count = parseInt($('#cd_cnt').value)||1;
+  if (!amount_yuan || amount_yuan<=0) return alert('请输入面额');
+  try { const d = await api('/api/admin/codes',{method:'POST',body:JSON.stringify({amount_yuan,count})});
+    alert('已生成：\n' + d.codes.join('\n')); renderPane(); } catch(e){ alert(e.message); }
+}
+
+function renderLogs(p, d){
+  p.innerHTML = `<div class="card">
+    <table><thead><tr><th>时间</th><th>用户</th><th>模型</th><th>通道</th><th>路由</th><th>token（入/出）</th><th>成本（元）</th></tr></thead><tbody>
+    ${d.logs.map(l=>`<tr><td>${ts(l.created_at)}</td><td>${l.email||l.user_id}</td><td class="mono">${l.model_id}</td>
+      <td class="mono">${l.provider_id}</td><td>${l.route}</td><td>${l.prompt_tokens} / ${l.completion_tokens}</td><td>${yuan(l.cost_micro)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">还没有调用</td></tr>'}
+    </tbody></table>
+  </div>`;
+}
+
+function renderSite(p, d){
+  const fbs = d.feedback || [];
+  p.innerHTML = `<div class="card">
+    <b>公告与维护</b>
+    <div class="hint" style="margin:6px 0 10px">公告会显示在所有用户顶部，可关闭；打开维护开关后普通用户会看到维护页，管理员仍可正常进入后台。</div>
+    <div class="small muted" style="margin-bottom:4px">站点公告</div>
+    <textarea id="site_ann" rows="2" style="width:100%" placeholder="例如：本周六凌晨将进行短时维护">${esc(d.announcement || '')}</textarea>
+    <div style="margin-top:10px"><label class="row"><input type="checkbox" id="site_reg" ${d.registration_open ? 'checked' : ''}> 开放新用户注册（邮箱 + 密码 / 邮箱验证码）</label></div>
+    <div class="hint" style="margin-top:4px">关闭后只有已有账号能登录；新邮箱无法注册或获取验证码。</div>
+    <div style="margin-top:10px"><label class="row"><input type="checkbox" id="site_mt" ${d.maintenance ? 'checked' : ''}> 开启维护模式（普通用户暂停使用）</label></div>
+    <div class="small muted" style="margin:10px 0 4px">维护提示语</div>
+    <input id="site_msg" style="width:100%" placeholder="我们正在短暂维护，稍后再回来看看。" value="${esc(d.maintenance_message || '')}">
+    <div class="small muted" style="margin:10px 0 4px">内容审核（开关预留：填写外部审核地址则 POST {"text"} 并读取 {"flagged":true}，未填则用本地基础词表）</div>
+    <label class="row"><input type="checkbox" id="site_mod" ${d.moderation_enabled ? 'checked' : ''}> 开启内容审核</label>
+    <input id="site_mod_url" style="width:100%;margin-top:6px" placeholder="外部审核服务地址（可选）" value="${esc(d.moderation_url || '')}">
+    <div class="small muted" style="margin:10px 0 4px">管理员 IP 白名单（可选，逗号分隔 IP 或 CIDR，如 1.2.3.4,10.0.0.0/8；留空不限制）</div>
+    <input id="site_ip" style="width:100%" placeholder="留空表示不限制" value="${esc(d.admin_ip_allowlist || '')}">
+    <div class="row" style="margin-top:12px"><button class="btn primary" onclick="saveSite()">保存站点设置</button><span id="site_out" class="small muted"></span></div>
+  </div>
+  <div class="card" id="tfaCard"><b>管理员二次验证（TOTP）</b><div class="hint" id="tfaBody" style="margin-top:8px">读取中…</div></div>
+  <div class="card">
+    <b>用户反馈</b><span class="muted" style="margin-left:8px">最近 100 条</span>
+    ${fbs.length ? `<table><thead><tr><th>时间</th><th>用户 / 联系方式</th><th>类型</th><th>内容 / 来源页面</th><th>状态</th><th>回复</th></tr></thead><tbody>` +
+      fbs.map(f => `<tr><td>${ts(f.created_at)}</td><td>${esc(f.email || ('ID ' + f.user_id))}${f.contact ? '<br><span class="muted">' + esc(f.contact) + '</span>' : ''}</td>
+        <td>${esc(f.category || '未分类')}</td><td style="white-space:pre-wrap;max-width:420px">${esc(f.content)}${f.page ? '<br><span class="muted mono">' + esc(f.page) + '</span>' : ''}</td>
+        <td>${f.status === 'done' ? '<span class="badge ok">已处理</span>' : '<span class="badge off">待看</span>'}</td>
+        <td style="min-width:260px">${f.reply ? '<div style="white-space:pre-wrap;margin-bottom:6px">' + esc(f.reply) + '</div>' : ''}<textarea id="fb_reply_${f.id}" rows="2" style="width:100%" placeholder="回复用户（会显示在对方的反馈面板）">${esc(f.reply || '')}</textarea>
+          <div class="row" style="margin-top:4px"><button class="btn primary" onclick="replyFeedback(${f.id})">${f.reply ? '更新回复' : '回复并标记已处理'}</button>${f.status === 'done' ? '' : `<button class="btn" onclick="doneFeedback(${f.id})">仅标记已处理</button>`}</div></td></tr>`).join('') + `</tbody></table>`
+      : '<div class="muted" style="margin-top:8px">还没有用户反馈</div>'}
+  </div>`;
+  load2FA();
+}
+async function load2FA(){
+  const el = document.getElementById('tfaBody'); if (!el) return;
+  try {
+    const d = await api('/api/admin/2fa');
+    if (d.enabled) {
+      el.innerHTML = '<span class="badge ok">已开启</span> 登录时除了邮箱验证码或登录密码，还需要手机验证器里的 6 位动态码。 <div class="row" style="margin-top:8px"><input id="tfa_code" placeholder="6 位动态码" style="width:140px"><button class="btn" onclick="disable2FA()">关闭二次验证</button></div>';
+    } else {
+      el.innerHTML = '<span class="badge off">未开启</span> 建议开启：登录时额外验证手机验证器（兼容 Google Authenticator / 微软 Authenticator 等）。 <div class="row" style="margin-top:8px"><button class="btn" onclick="setup2FA()">生成绑定密钥</button><span id="tfa_setup_out" class="small muted"></span></div><div id="tfa_setup_box"></div>';
+    }
+  } catch(e) { el.textContent = '读取失败：' + e.message; }
+}
+async function setup2FA(){
+  try {
+    const d = await api('/api/admin/2fa/setup',{method:'POST'});
+    document.getElementById('tfa_setup_out').innerHTML = '密钥：<span class="mono">' + esc(d.secret) + '</span>（添加到验证器后输入 6 位码）';
+    document.getElementById('tfa_setup_box').innerHTML = '<div class="row" style="margin-top:8px"><input id="tfa_code" placeholder="6 位动态码" style="width:140px"><button class="btn primary" onclick="enable2FA()">确认开启</button></div><div class="hint" style="word-break:break-all">otpauth 地址：' + esc(d.otpauth) + '</div>';
+  } catch(e) { alert(e.message); }
+}
+async function enable2FA(){
+  try { await api('/api/admin/2fa/enable',{method:'POST',body:JSON.stringify({code:document.getElementById('tfa_code').value.trim()})}); load2FA(); } catch(e) { alert(e.message); }
+}
+async function disable2FA(){
+  try { await api('/api/admin/2fa/disable',{method:'POST',body:JSON.stringify({code:document.getElementById('tfa_code').value.trim()})}); load2FA(); } catch(e) { alert(e.message); }
+}
+async function saveSite(){
+  const body = {announcement: document.getElementById('site_ann').value, maintenance: document.getElementById('site_mt').checked, maintenance_message: document.getElementById('site_msg').value, moderation_enabled: document.getElementById('site_mod').checked, moderation_url: document.getElementById('site_mod_url').value, admin_ip_allowlist: document.getElementById('site_ip').value, registration_open: document.getElementById('site_reg').checked};
+  try { await api('/api/admin/site',{method:'PUT',body:JSON.stringify(body)}); document.getElementById('site_out').textContent = '已保存'; setTimeout(()=>{ const o=document.getElementById('site_out'); if(o) o.textContent=''; }, 1800); }
+  catch(e){ alert('保存失败：' + e.message); }
+}
+async function doneFeedback(id){
+  try { await api('/api/admin/feedback/'+id+'/done',{method:'POST'}); renderPane(); } catch(e){ alert(e.message); }
+}
+async function replyFeedback(id){
+  const el = document.getElementById('fb_reply_'+id);
+  const reply = el ? el.value.trim() : '';
+  if (!reply) { alert('先写回复内容'); return; }
+  try { await api('/api/admin/feedback/'+id+'/reply',{method:'POST',body:JSON.stringify({reply})}); renderPane(); } catch(e){ alert(e.message); }
+}
+
+function renderAudit(p, d){
+  const items = d.items || [];
+  p.innerHTML = `<div class="card"><b>管理操作审计</b><span class="muted" style="margin-left:8px">最近 200 条：改角色、余额、停用账号、改通道/价格、生成兑换码、备份、评测等</span>` +
+    (items.length ? `<table><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr></thead><tbody>` +
+      items.map(x => `<tr><td>${new Date(x.created_at*1000).toLocaleString()}</td><td>${esc(x.actor_email)}</td><td>${esc(x.action)}</td><td class="mono">${esc(x.target)}</td><td>${esc(x.detail)}</td></tr>`).join('') + `</tbody></table>`
+      : `<div class="muted" style="margin-top:8px">还没有管理操作记录</div>`) + `</div>`;
+}
+
+boot();
+</script>
+</body>
+</html>

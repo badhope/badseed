@@ -1,0 +1,35 @@
+# 在 deploy/ 目录下：cp .env.example .env 并填好密钥，然后 docker compose up -d --build
+services:
+  badseed:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    restart: unless-stopped
+    # 只绑本机，由外层 nginx / Caddy 反代并负责 HTTPS
+    ports:
+      - "127.0.0.1:4400:4400"
+    environment:
+      BS_DEV: "0"
+      BS_SECRET: "${BS_SECRET:?请在 deploy/.env 中设置 BS_SECRET（随机长字符串）}"
+      BS_FREE_DAILY: "${BS_FREE_DAILY:-20}"
+      BS_MEMORY_AUTO: "${BS_MEMORY_AUTO:-1}"
+      BS_MAX_UPLOAD_MB: "${BS_MAX_UPLOAD_MB:-20}"
+      BS_DOCS_URL: "http://docs:4501"
+      # 以下仅首次启动建库时用于种子渠道；之后以管理后台配置为准
+      BS_UPSTREAM_BASE: "${BS_UPSTREAM_BASE:-}"
+      BS_UPSTREAM_KEY: "${BS_UPSTREAM_KEY:-}"
+      BS_MODEL_FAST: "${BS_MODEL_FAST:-}"
+      BS_MODEL_SMART: "${BS_MODEL_SMART:-}"
+      BS_CLASSIFIER_URL: "${BS_CLASSIFIER_URL:-}"
+      BS_SEARCH_TOP_N: "${BS_SEARCH_TOP_N:-5}"
+    volumes:
+      - badseed_data:/data
+    depends_on:
+      - docs
+  docs:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.docs
+    restart: unless-stopped
+volumes:
+  badseed_data:

@@ -1,0 +1,2118 @@
+import { useEffect, useRef, useState } from "react"
+import { api, apiBlob, type Model } from "../api"
+import { Markdown } from "../components/Markdown"
+import { IconBack, IconClose, IconDownload, IconExpand, IconExternal, IconFolder, IconGlobe, IconPencil, IconPin, IconPlus, IconRefresh, IconSearch, IconSend, IconStop, IconTerminal, IconTrash } from "../components/Icons"
+import { copyText, fmtDateTime, fmtSize } from "../utils"
+import { uiConfirm, uiPrompt } from "../components/DialogHost"
+import { useLeaveGuard } from "../hooks/useLeaveGuard"
+import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
+
+type AgentEvent = {
+  id: number
+  task_id: string
+  type: string
+  name: string
+  summary: string
+  input?: string
+  output?: string
+  status: "waiting" | "approved" | "running" | "done" | "error" | "denied" | "cancelled"
+  approval?: string
+  created_at: number
+  done_at?: number
+}
+
+type AgentChange = {
+  path: string
+  status: "added" | "modified" | "deleted"
+}
+
+type AgentTask = {
+  id: string
+  session_id: string
+  prompt: string
+  model: string
+  model_name?: string
+  status: "queued" | "running" | "waiting" | "done" | "error" | "cancelled"
+  permission_mode?: "auto" | "confirm" | "plan"
+  reasoning?: string
+  goal?: boolean
+  role?: string
+  rolled_back?: boolean
+  snapshot_ready?: boolean
+  can_rollback?: boolean
+  worktree?: string
+  worktree_merged?: boolean
+  worktree_discarded?: boolean
+  can_merge_worktree?: boolean
+  can_discard_worktree?: boolean
+  changes?: AgentChange[]
+  live_text?: string
+  result?: string
+  error?: string
+  rounds?: number
+  created_at: number
+  updated_at: number
+  finished_at?: number
+  events?: AgentEvent[]
+}
+
+type TaskCheckpoint = { key: string; label: string; state: "done" | "active" | "wait" | "stopped"; hint: string }
+
+/** 从持久化的任务状态与工具事件推导四个阶段检查点，刷新 / 重开任务后仍能看出上次做到哪。 */
+function taskCheckpoints(t: AgentTask): TaskCheckpoint[] {
+  const evs = t.events || []
+  const hasWork = evs.some((e) => e.type === "tool" || e.name !== "goal_check") || (t.changes?.length || 0) > 0 || !!t.result
+  const hasVerify = evs.some((e) => ["bash", "diagnose", "format", "lsp", "goal_check"].includes(e.name) && e.status === "done") || evs.some((e) => e.name === "goal_check")
+  const stopped = t.status === "error" || t.status === "cancelled"
+  const running = t.status === "queued" || t.status === "running" || t.status === "waiting"
+  const done = t.status === "done"
+  return [
+    { key: "understand", label: "理解", state: t.status === "queued" ? "active" : "done", hint: "已收到任务描述并明确目标" },
+    { key: "execute", label: "执行", state: t.status === "queued" ? "wait" : running ? "active" : stopped ? (hasWork ? "done" : "stopped") : done ? "done" : "wait", hint: hasWork ? `已执行 ${evs.length} 个步骤` : "等待开始读写文件或运行命令" },
+    { key: "verify", label: "验证", state: hasVerify ? (stopped && !done ? "stopped" : "done") : done ? "done" : running && hasWork ? "wait" : stopped ? "stopped" : "wait", hint: hasVerify ? "已运行测试/诊断或收敛检查" : "等待验证步骤" },
+    { key: "deliver", label: "交付", state: done ? "done" : stopped ? "stopped" : running && hasWork ? "active" : "wait", hint: done ? (t.changes?.length ? `已交付 ${t.changes.length} 个文件改动` : "任务已完成") : "完成后可下载或预览产物" },
+  ]
+}
+
+function checkpointResumeText(t: AgentTask, stages: TaskCheckpoint[]): string {
+  const doneCount = stages.filter((s) => s.state === "done").length
+  const where = stages.find((s) => s.state === "active" || s.state === "stopped")?.label || "执行"
+  const evs = t.events || []
+  return `继续上次未完成的任务，先检查当前工作区状态和已完成内容，不要重复已经做过的工作。\n\n【原任务】\n${t.prompt}\n\n${t.error ? `【上次出错】\n${t.error}\n\n` : ""}【上次进度】\n停在「${where}」阶段，已完成 ${doneCount} / ${stages.length} 个阶段${evs.length ? `，记录 ${evs.length} 个执行步骤` : ""}${t.changes?.length ? `，已改动 ${t.changes.length} 个文件` : ""}。\n\n【接下来】\n`
+}
+
+type Project = {
+  id: string
+  name: string
+  threads: number
+}
+
+type AgentRole = {
+  id: string
+  name: string
+  description: string
+}
+
+type TaskDiffState = {
+  task: string
+  path: string
+  status: "added" | "modified" | "deleted" | ""
+  diff: string
+  can_hunk: boolean
+  can_rollback: boolean
+}
+
+type DiffLineView = { kind: "add" | "del" | "ctx" | "meta"; text: string; oldNo?: number; newNo?: number; side?: "new" | "old" }
+
+type DiffHunkView = {
+  header: string
+  lines: DiffLineView[]
+}
+
+type DiffComment = {
+  id: number
+  task_id: string
+  path: string
+  side: "new" | "old"
+  line: number
+  body: string
+  resolved: boolean
+  created_at: number
+}
+
+function parseUnifiedDiff(diff: string): DiffHunkView[] {
+  const hunks: DiffHunkView[] = []
+  let cur: DiffHunkView | null = null
+  let oldNo = 0
+  let newNo = 0
+  for (const raw of (diff || "").replace(/\n+$/, "").split("\n")) {
+    if (raw.startsWith("@@")) {
+      const m = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+      oldNo = m ? Number(m[1]) : 1
+      newNo = m ? Number(m[2]) : 1
+      cur = { header: raw, lines: [] }
+      hunks.push(cur)
+      continue
+    }
+    if (!cur) continue
+    if (raw.startsWith("diff --git") || raw.startsWith("index ") || raw.startsWith("--- ") || raw.startsWith("+++ ")) continue
+    if (raw.startsWith("\ No newline")) {
+      cur.lines.push({ kind: "meta", text: raw })
+      continue
+    }
+    if (raw.startsWith("+")) cur.lines.push({ kind: "add", text: raw.slice(1), newNo: newNo++, side: "new" })
+    else if (raw.startsWith("-")) cur.lines.push({ kind: "del", text: raw.slice(1), oldNo: oldNo++, side: "old" })
+    else if (raw.startsWith(" ")) cur.lines.push({ kind: "ctx", text: raw.slice(1), oldNo: oldNo++, newNo: newNo++, side: "new" })
+    else if (raw === "") cur.lines.push({ kind: "ctx", text: "", oldNo: oldNo++, newNo: newNo++, side: "new" })
+  }
+  return hunks
+}
+
+type AgentSession = {
+  session_id: string
+  title: string
+  task_id: string
+  prompt: string
+  status: string
+  updated_at: number
+  pinned?: boolean
+  archived?: boolean
+  tags?: string
+  project_id?: string
+}
+
+type SiteItem = { id: string; slug: string; title: string; path: string; created_at: number; updated_at: number }
+
+type WFile = {
+  path: string
+  name: string
+  is_dir: boolean
+  size: number
+  mod_time: number
+  preview: boolean
+  ext?: string
+}
+
+type AgentVersion = { seq: number; label: string; created_at: number; baseline?: boolean }
+
+type GitFileStatus = { path: string; index: string; worktree: string; label: string }
+type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead: number; behind: number; files: GitFileStatus[]; clean: boolean; git_ok: boolean; sandbox: boolean }
+type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number }
+type LSPTool = { key: string; name: string; installed: boolean; path: string }
+type GitWorktree = { path: string; branch: string; head: string; main: boolean }
+type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; lsp: { tools: LSPTool[] } }
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: "排队中", running: "运行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已取消",
+}
+
+const TOOL_LABEL: Record<string, string> = {
+  ls: "浏览目录", read: "读取文件", write: "写入文件", edit: "编辑文件", apply_patch: "应用补丁", todowrite: "更新待办",
+  grep: "搜索", glob: "查找文件", bash: "运行命令", webfetch: "抓取网页", diagnose: "项目诊断", lsp: "LSP 查询", format: "自动格式化", task: "子智能体",
+  skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP",
+  websearch: "联网搜索", repomap: "代码地图", git_read: "Git 查询", git_write: "Git 操作", terminal: "后台终端",
+  goal_check: "目标验收检查",
+}
+
+const CHANGE_LABEL: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除" }
+
+const AGENT_COMMANDS = [
+  { cmd: "plan", desc: "先只读规划，不改文件", role: "general", mode: "plan" as const },
+  { cmd: "engineer", desc: "全栈工程实现与验证", role: "engineer" },
+  { cmd: "frontend", desc: "前端设计、响应式与浏览器验收", role: "frontend" },
+  { cmd: "debug", desc: "调试排错：复现、根因、最小修复", role: "debugger" },
+  { cmd: "review", desc: "代码审查（只读）", role: "reviewer", mode: "plan" as const },
+  { cmd: "test", desc: "测试工程：设计矩阵并实际运行", role: "tester" },
+  { cmd: "security", desc: "安全审计（只读）", role: "security", mode: "plan" as const },
+  { cmd: "design", desc: "架构与方案权衡（先调研）", role: "architect", mode: "plan" as const },
+]
+
+const EXAMPLES = [
+  "在当前工作区做一个待办事项网页，包含新增/完成/删除，并用命令验证文件正常",
+  "写一个 Python 数据清洗脚本，生成示例 CSV 并运行它，把统计结果保存成报告",
+  "查看工作区现有文件，修掉其中的报错并跑测试验证",
+  "给当前工作区做一次项目体检：识别技术栈与入口，运行只读诊断和现有测试/构建，按 P0/P1/P2 列出风险并生成 checkup-report.md，不修改业务代码",
+]
+
+function fileKind(f: WFile) {
+  const ext = (f.ext || "").toLowerCase()
+  if (["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext)) return "image"
+  if (ext === "pdf") return "pdf"
+  if (ext === "html" || ext === "htm") return "html"
+  return f.preview ? "text" : "binary"
+}
+
+function workspaceAsset(dir: string, ref: string): string | null {
+  const r = (ref || "").trim()
+  if (!r || r.startsWith("#") || /^(https?:|data:|blob:|\/\/|\/)/i.test(r)) return null
+  const clean = r.split("#")[0].split("?")[0]
+  const raw = (dir + clean).replace(/^\.\//, "")
+  const out: string[] = []
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === ".") continue
+    if (seg === "..") { out.pop(); continue }
+    out.push(seg)
+  }
+  return out.length ? out.join("/") : null
+}
+
+// 把工作区里的 HTML 连同同目录 CSS/JS 内联成沙箱 srcdoc，像成品一样直接预览，不执行同源脚本。
+async function buildHtmlPreview(raw: string, path: string): Promise<string> {
+  const doc = new DOMParser().parseFromString(raw, "text/html")
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : ""
+  const readAsset = async (ref: string) => {
+    const asset = workspaceAsset(dir, ref)
+    if (!asset) return null
+    try {
+      return await (await apiBlob(`/api/workspace/file?path=${encodeURIComponent(asset)}`, { timeoutMs: 60000 })).text()
+    } catch { return null }
+  }
+  for (const link of Array.from(doc.querySelectorAll('link[rel~="stylesheet"][href]'))) {
+    const css = await readAsset(link.getAttribute("href") || "")
+    if (css === null) continue
+    const style = doc.createElement("style")
+    style.textContent = css
+    link.replaceWith(style)
+  }
+  for (const script of Array.from(doc.querySelectorAll("script[src]"))) {
+    const js = await readAsset(script.getAttribute("src") || "")
+    if (js === null) continue
+    const next = doc.createElement("script")
+    const type = script.getAttribute("type")
+    if (type) next.setAttribute("type", type)
+    next.textContent = js
+    script.replaceWith(next)
+  }
+  const shim = doc.createElement("script")
+  shim.textContent = "(function(){try{window.localStorage.getItem('__bs')}catch(e){var m={};try{Object.defineProperty(window,'localStorage',{value:{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}}}})}catch(_){}}})();"
+  const csp = doc.createElement("meta")
+  csp.setAttribute("http-equiv", "Content-Security-Policy")
+  csp.setAttribute("content", "default-src 'none'; style-src 'unsafe-inline' https: data:; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; img-src * data: blob:; font-src * data:; media-src * data: blob:; connect-src https: http:")
+  const picker = doc.createElement("script")
+  picker.textContent = `(function(){
+    var on=false, hoverEl=null;
+    function sel(el){
+      if(!(el&&el.nodeType===1)) return '';
+      if(el.id) return '#'+el.id;
+      var parts=[];
+      while(el&&el.nodeType===1&&el.tagName.toLowerCase()!=='html'){
+        var tag=el.tagName.toLowerCase();
+        if(el.id){ parts.unshift('#'+el.id); break; }
+        var n=1, sib=el;
+        while((sib=sib.previousElementSibling)){ if(sib.tagName===el.tagName) n++; }
+        parts.unshift(tag+':nth-of-type('+n+')');
+        el=el.parentElement;
+      }
+      return parts.join(' > ');
+    }
+    function clearHover(){ if(hoverEl){ hoverEl.style.outline=''; hoverEl.style.outlineOffset=''; hoverEl=null; } }
+    function setOn(v){
+      on=!!v; clearHover();
+      document.documentElement.style.cursor=on?'crosshair':'';
+      document.body.style.cursor=on?'crosshair':'';
+      try{ window.parent.postMessage({__bsPickState:on}, '*'); }catch(e){}
+    }
+    window.addEventListener('message', function(e){ if(e.data&&Object.prototype.hasOwnProperty.call(e.data,'__bsPickOn')) setOn(e.data.__bsPickOn); });
+    document.addEventListener('mouseover', function(e){
+      if(!on) return; clearHover();
+      var t=e.target; if(t&&t.nodeType===1&&t!==document.documentElement&&t!==document.body){ hoverEl=t; t.style.outline='2px solid #4f7cff'; t.style.outlineOffset='2px'; }
+    }, true);
+    document.addEventListener('mouseout', function(){ if(on) clearHover(); }, true);
+    document.addEventListener('click', function(e){
+      if(!on) return;
+      e.preventDefault(); e.stopPropagation();
+      var t=e.target; if(!t||t.nodeType!==1) return;
+      var txt='';
+      try{ txt=(t.innerText||t.getAttribute('aria-label')||t.getAttribute('placeholder')||t.getAttribute('alt')||'').replace(/\s+/g,' ').trim().slice(0,120); }catch(_){}
+      try{ window.parent.postMessage({__bsPicked:true, selector:sel(t), text:txt, tag:t.tagName.toLowerCase()}, '*'); }catch(_){}
+      setOn(false);
+    }, true);
+  })();`
+  doc.head.insertBefore(shim, doc.head.firstChild)
+  doc.head.insertBefore(picker, doc.head.firstChild)
+  doc.head.insertBefore(csp, doc.head.firstChild)
+  return "<!doctype html>\n" + doc.documentElement.outerHTML
+}
+
+export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBack }: { models: Model[]; initialSessionId?: string; onInitialSessionConsumed?: () => void; onBack?: () => void }) {
+  const [sessions, setSessions] = useState<AgentSession[]>([])
+  const [sessionId, setSessionId] = useState("")
+  const [sessQ, setSessQ] = useState("")
+  const [sessView, setSessView] = useState<"active" | "archived">("active")
+  const [renamingSess, setRenamingSess] = useState("")
+  const [renameVal, setRenameVal] = useState("")
+  const [projects, setProjects] = useState<Project[]>([])
+  const [projectFilter, setProjectFilter] = useState<"all" | "__none__" | string>("all")
+  const [isolated, setIsolated] = useState(false)
+  const [mergeBusy, setMergeBusy] = useState("")
+  const [discardBusy, setDiscardBusy] = useState("")
+  const [notice, setNotice] = useState("")
+  const [tasks, setTasks] = useState<AgentTask[]>([])
+  const [input, setInput] = useState("")
+  const [model, setModel] = useState("auto")
+  const [permissionMode, setPermissionMode] = useState<"auto" | "confirm" | "plan">("auto")
+  const [reasoning, setReasoning] = useState<"auto" | "low" | "medium" | "high">("auto")
+  const [goal, setGoal] = useState(false)
+  const [roles, setRoles] = useState<AgentRole[]>([])
+  const [role, setRole] = useState("general")
+  const [deciding, setDeciding] = useState("")
+  const [err, setErr] = useState("")
+  const [versionsTask, setVersionsTask] = useState("")
+  const [versions, setVersions] = useState<AgentVersion[]>([])
+  const [versionsErr, setVersionsErr] = useState("")
+  const [versionsLoading, setVersionsLoading] = useState(false)
+  const [files, setFiles] = useState<WFile[]>([])
+  const [workspaceSkills, setWorkspaceSkills] = useState<string[]>([])
+  const [mention, setMention] = useState<{ kind: "@" | "$"; q: string } | null>(null)
+  const [preview, setPreview] = useState<{ path: string; kind: string; text?: string; html?: string; url?: string; mode?: "preview" | "source"; loading?: boolean; error?: string } | null>(null)
+  const [previewFile, setPreviewFile] = useState<WFile | null>(null)
+  const [previewWidth, setPreviewWidth] = useState<"auto" | "mobile" | "tablet" | "desktop">("auto")
+  const [picking, setPicking] = useState(false)
+  const [previewWide, setPreviewWide] = useState(false)
+  const [mobileExecOpen, setMobileExecOpen] = useState(false)
+  const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false)
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false)
+  const [splitTerm, setSplitTerm] = useState(false)
+  const [diffComments, setDiffComments] = useState<DiffComment[]>([])
+  const [commentDraft, setCommentDraft] = useState<{ path: string; line: number; side: "new" | "old"; body: string } | null>(null)
+  const [commentBusy, setCommentBusy] = useState(false)
+  const previewFrameRef = useRef<HTMLIFrameElement | null>(null)
+  const [sending, setSending] = useState(false)
+  const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal">("files")
+  const [rt, setRt] = useState<RuntimeInfo | null>(null)
+  const [rtBusy, setRtBusy] = useState(false)
+  const [rtMsg, setRtMsg] = useState("")
+  const [commitMsg, setCommitMsg] = useState("")
+  const [branchName, setBranchName] = useState("")
+  const [diffPath, setDiffPath] = useState("")
+  const [diffText, setDiffText] = useState("")
+  const [taskDiff, setTaskDiff] = useState<TaskDiffState | null>(null)
+  const [taskDiffBusy, setTaskDiffBusy] = useState(false)
+  const [taskDiffErr, setTaskDiffErr] = useState("")
+  const [logText, setLogText] = useState("")
+  const [termCmd, setTermCmd] = useState("")
+  const [termInteractive, setTermInteractive] = useState(false)
+  const [termInputs, setTermInputs] = useState<Record<string, string>>({})
+  const [termOut, setTermOut] = useState<Record<string, string>>({})
+  const [livePort, setLivePort] = useState<number | null>(null)
+  const [liveTick, setLiveTick] = useState(0)
+  const [lspBusy, setLspBusy] = useState("")
+  const [sites, setSites] = useState<SiteItem[]>([])
+  const [siteBusy, setSiteBusy] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const [dropBusy, setDropBusy] = useState(false)
+  const threadRef = useRef<HTMLDivElement | null>(null)
+  const agentTaRef = useRef<HTMLTextAreaElement | null>(null)
+  const sheetDragYRef = useRef<number | null>(null)
+  const filesSigRef = useRef("")
+  const statusSigRef = useRef("")
+  const agentDraftLoadedRef = useRef(false)
+
+  const runningTask = tasks.find((t) => t.status === "queued" || t.status === "running" || t.status === "waiting")
+  const visibleFiles = files.filter((f) => f.path !== "skills" && !f.path.startsWith("skills/"))
+  const previewableFiles = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith(".")) && fileKind(f) !== "binary")
+  const busy = sending || (!!runningTask && !isolated)
+  useLeaveGuard(busy, "工作区任务还在运行，刷新或关闭后需要重新发起。确定离开吗？")
+
+  useEffect(() => {
+    if (!taskDiff?.task || !taskDiff.path) { setDiffComments([]); setCommentDraft(null); return }
+    let stop = false
+    api<{ comments: DiffComment[] }>(`/api/agent/tasks/${taskDiff.task}/comments?path=${encodeURIComponent(taskDiff.path)}`)
+      .then((d) => { if (!stop) setDiffComments(d.comments || []) })
+      .catch(() => { if (!stop) setDiffComments([]) })
+    return () => { stop = true }
+  }, [taskDiff?.task, taskDiff?.path])
+
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data
+      if (!d || d.__bsPicked !== true || !preview?.path) return
+      const snippet = String(d.text || "").replace(/\s+/g, " ").slice(0, 80)
+      const line = `[页面元素] ${preview.path} 中的 ${d.selector}${snippet ? `（文字：${snippet}）` : ""}`
+      setInput((v) => (v ? v.trimEnd() + "\n" : "") + line)
+      setPicking(false)
+      setNotice("已选取页面元素并加入任务描述，可继续补充要求后发送")
+    }
+    window.addEventListener("message", onMsg)
+    return () => window.removeEventListener("message", onMsg)
+  }, [preview?.path])
+
+  useEffect(() => {
+    if (!previewWide) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setPreviewWide(false); setPicking(false) }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [previewWide])
+
+  async function loadProjects() {
+    try {
+      const d = await api<{ projects: Project[] }>("/api/projects")
+      const list = d.projects || []
+      setProjects(list)
+      return list
+    } catch { return [] }
+  }
+
+  async function loadSessions(q: string = sessQ, view: "active" | "archived" = sessView, project: string = projectFilter) {
+    try {
+      const params = new URLSearchParams()
+      if (q.trim()) params.set("q", q.trim())
+      params.set("archived", view === "archived" ? "1" : "0")
+      if (project !== "all") params.set("project_id", project)
+      const d = await api<{ sessions: AgentSession[] }>(`/api/agent/sessions?${params.toString()}`)
+      const list = d.sessions || []
+      setSessions(list)
+      return list
+    } catch { return [] }
+  }
+
+  function selectSession(sid: string) {
+    setSessionId(sid); setPreview(null); setPreviewFile(null); setLivePort(null); setPreviewWide(false); setPicking(false); setMobileExecOpen(false); setMobileProjectsOpen(false); setMobilePanelOpen(false); setErr(""); setNotice(""); setTaskDiff(null); setTaskDiffErr("")
+  }
+
+  async function createProject() {
+    const name = (await uiPrompt({ title: "新建项目", description: "项目用来把相关任务归到一组（比如「官网改版」），不是多个目录；并行工作树由「并行」开关单独控制。", placeholder: "项目名称", confirmText: "创建" }))?.trim()
+    if (!name) return
+    setErr(""); setNotice("")
+    try {
+      const d = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name }) })
+      await loadProjects()
+      setProjectFilter(d.project.id)
+      await loadSessions(sessQ, sessView, d.project.id)
+      setNotice(`已创建项目「${d.project.name}」`)
+    } catch (e: any) { setErr(e.message || "创建项目失败") }
+  }
+
+  async function renameProject() {
+    if (projectFilter === "all" || projectFilter === "__none__") return
+    const cur = projects.find((p) => p.id === projectFilter)
+    if (!cur) return
+    const name = (await uiPrompt({ title: "重命名项目", defaultValue: cur.name, confirmText: "保存" }))?.trim()
+    if (!name || name === cur.name) return
+    setErr(""); setNotice("")
+    try {
+      await api(`/api/projects/${cur.id}`, { method: "PATCH", body: JSON.stringify({ name }) })
+      await Promise.all([loadProjects(), loadSessions()])
+      setNotice(`项目已重命名为「${name}」`)
+    } catch (e: any) { setErr(e.message || "重命名项目失败") }
+  }
+
+  async function deleteProject() {
+    if (projectFilter === "all" || projectFilter === "__none__") return
+    const cur = projects.find((p) => p.id === projectFilter)
+    if (!cur) return
+    if (!(await uiConfirm({ title: `删除项目「${cur.name}」？`, description: "项目里的任务不会被删除，会回到「未分组」。", confirmText: "删除项目", danger: true }))) return
+    setErr(""); setNotice("")
+    try {
+      await api(`/api/projects/${cur.id}`, { method: "DELETE" })
+      setProjectFilter("all")
+      await Promise.all([loadProjects(), loadSessions(sessQ, sessView, "all")])
+      setNotice(`已删除项目「${cur.name}」，其中的任务已回到未分组`)
+    } catch (e: any) { setErr(e.message || "删除项目失败") }
+  }
+
+  async function moveCurrentToProject() {
+    if (!sessionId) return
+    const cur = sessions.find((x) => x.session_id === sessionId)
+    await moveSessionToProject(cur || { session_id: sessionId, title: "", task_id: "", prompt: "", status: "", updated_at: 0 })
+  }
+
+  async function moveSessionToProject(s: AgentSession) {
+    const cur = projects.find((p) => p.id === s.project_id)
+    const name = (await uiPrompt({ title: "移动到项目", description: "输入项目名称；项目不存在会自动创建。留空则移出项目，回到「未分组」。", defaultValue: cur?.name || "", placeholder: "项目名称（留空 = 未分组）", confirmText: "移动" }))
+    if (name === null) return
+    const target = name.trim()
+    setErr(""); setNotice("")
+    try {
+      let pid = ""
+      if (target) {
+        const hit = projects.find((p) => p.name.toLowerCase() === target.toLowerCase())
+        if (hit) pid = hit.id
+        else {
+          const d = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name: target }) })
+          pid = d.project.id
+        }
+      }
+      await api(`/api/sessions/${s.session_id}`, { method: "PATCH", body: JSON.stringify({ project_id: pid }) })
+      await Promise.all([loadProjects(), loadSessions()])
+      setNotice(target ? `已移动到项目「${target}」` : "已移出项目（未分组）")
+    } catch (e: any) { setErr(e.message || "移动任务失败") }
+  }
+
+  async function toggleSessPin(s: AgentSession) {
+    const next = !s.pinned
+    setSessions((prev) => prev.map((x) => x.session_id === s.session_id ? { ...x, pinned: next } : x).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)))
+    try {
+      await api(`/api/sessions/${s.session_id}`, { method: "PATCH", body: JSON.stringify({ pinned: next }) })
+    } catch (e: any) {
+      setErr(e?.message || "置顶失败")
+      void loadSessions()
+    }
+  }
+
+  async function toggleSessArchive(s: AgentSession) {
+    const next = !s.archived
+    try {
+      await api(`/api/sessions/${s.session_id}`, { method: "PATCH", body: JSON.stringify({ archived: next }) })
+      const list = await loadSessions(sessQ, sessView)
+      if (sessionId === s.session_id && !list.some((x) => x.session_id === sessionId)) {
+        selectSession(list[0]?.session_id || "")
+      }
+    } catch (e: any) {
+      setErr(e?.message || (next ? "归档失败" : "恢复失败"))
+    }
+  }
+
+  function startRenameSess(s: AgentSession) {
+    setRenamingSess(s.session_id)
+    setRenameVal(s.title || s.prompt.slice(0, 24))
+  }
+
+  async function commitRenameSess(s: AgentSession) {
+    const t = renameVal.trim()
+    setRenamingSess("")
+    if (!t || t === (s.title || "")) return
+    try {
+      await api(`/api/sessions/${s.session_id}`, { method: "PATCH", body: JSON.stringify({ title: t }) })
+      setSessions((prev) => prev.map((x) => x.session_id === s.session_id ? { ...x, title: t } : x))
+    } catch (e: any) {
+      setErr(e?.message || "重命名失败")
+    }
+  }
+
+  async function loadTasks(sid: string) {
+    if (!sid) { setTasks([]); return }
+    try {
+      const d = await api<{ tasks: AgentTask[] }>(`/api/agent/tasks?session_id=${encodeURIComponent(sid)}`)
+      setTasks(d.tasks || [])
+    } catch (e: any) {
+      setErr(e.message || "读取任务失败")
+    }
+  }
+
+  async function loadFiles(force = false) {
+    try {
+      const d = await api<{ files: WFile[] }>("/api/workspace/files")
+      const allFiles = d.files || []
+      const skills = Array.from(new Set(allFiles.map((f) => {
+        const m = f.path.match(/^skills\/([^/]+)\/SKILL\.md$/)
+        return m ? m[1] : ""
+      }).filter(Boolean))).sort()
+      setWorkspaceSkills(skills)
+      // skills/ 是系统给智能体预装的技能说明，不属于用户产物；不混进产物列表，避免把内部说明当成交付文件。
+      const list = allFiles.filter((f) => f.path !== "skills" && !f.path.startsWith("skills/"))
+      const sig = list.map((f) => `${f.path}:${f.size}:${f.mod_time}`).join("|")
+      if (force || sig !== filesSigRef.current) {
+        filesSigRef.current = sig
+        setFiles(list)
+        if (preview && !list.some((f) => f.path === preview.path)) { setPreview(null); setPreviewFile(null); setPreviewWide(false) }
+      }
+    } catch { /* 忽略 */ }
+  }
+  async function loadSites() {
+    try {
+      const d = await api<{ sites: SiteItem[] }>("/api/sites")
+      setSites(d.sites || [])
+    } catch { /* 忽略 */ }
+  }
+
+  async function createWorkspaceFile() {
+    const ans = await uiPrompt({
+      title: "新建文件",
+      description: "输入工作区内的相对路径，例如 notes/待办.md 或 site/about.html；不存在的目录会自动创建。",
+      placeholder: "例如 notes/待办.md",
+      confirmText: "创建",
+    })
+    if (ans === null) return
+    const path = ans.trim().replace(/^\/+/, "")
+    if (!path) { setErr("文件路径不能为空"); return }
+    if (path.includes("..") || path.split("/").some((seg) => seg === ".badseed")) { setErr("路径不能包含 .. 或 .badseed"); return }
+    if (files.some((f) => f.path === path)) {
+      if (!(await uiConfirm({ title: `覆盖「${path}」？`, description: "同名文件已存在，继续会把原内容覆盖为空文件。", confirmText: "覆盖", danger: true }))) return
+    }
+    setErr(""); setNotice("")
+    try {
+      await api("/api/workspace/file", { method: "PUT", body: JSON.stringify({ path, content: "" }) })
+      await loadFiles(true)
+      setPreview({ path, kind: "text", text: "", mode: "source" })
+      setPreviewFile({ path, name: path.split("/").pop() || path, is_dir: false, size: 0, mod_time: 0, preview: true })
+      setSideTab("preview")
+      setNotice(`已新建文件：${path}（可用 @${path} 让智能体直接编辑）`)
+    } catch (e: any) { setErr(e.message || "新建文件失败") }
+  }
+
+  async function deleteWorkspaceFile(f: WFile) {
+    if (!(await uiConfirm({ title: `删除「${f.path}」？`, description: "文件会从当前工作区删除；如果已发布为网站，公开页面的对应文件也会立即失效。", confirmText: "删除", danger: true }))) return
+    setErr(""); setNotice("")
+    try {
+      await api(`/api/workspace/file?path=${encodeURIComponent(f.path)}`, { method: "DELETE" })
+      if (preview?.path === f.path) { setPreview(null); setPreviewFile(null); setPreviewWide(false) }
+      await loadFiles(true)
+      setNotice(`已删除文件：${f.path}`)
+    } catch (e: any) { setErr(e.message || "删除文件失败") }
+  }
+
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const d = await api<{ roles: AgentRole[] }>("/api/agent/roles")
+        setRoles(d.roles || [])
+      } catch { /* 忽略 */ }
+    })()
+  }, [])
+
+  useEffect(() => {
+    const t = setTimeout(() => { void loadSessions(sessQ, sessView, projectFilter) }, 260)
+    return () => clearTimeout(t)
+  }, [sessQ, sessView, projectFilter])
+
+  useEffect(() => {
+    if (model === "auto") return
+    const cur = models.find((m) => m.id === model)
+    if (cur && cur.available === false) setModel("auto")
+  }, [models, model])
+
+  useEffect(() => {
+    void (async () => {
+      let seed = ""
+      let draft = ""
+      let resume = ""
+      try {
+        seed = localStorage.getItem("bs_agent_seed") || ""
+        draft = localStorage.getItem("bs_agent_draft") || ""
+        resume = localStorage.getItem("bs_agent_resume") || ""
+        if (seed) localStorage.removeItem("bs_agent_seed")
+        if (resume) localStorage.removeItem("bs_agent_resume")
+      } catch { /* 忽略 */ }
+      const [, list] = await Promise.all([loadFiles(true), loadSessions(), loadProjects()])
+      const wantSession = (initialSessionId || "").trim()
+      if (wantSession) {
+        setSessionId(wantSession)
+        if (resume) {
+          setInput(resume)
+          setNotice("已把上次任务的进度和出错信息带入输入框，确认后发送即可接着做")
+          setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="描述工作区任务"]'); el?.focus() }, 80)
+        }
+        onInitialSessionConsumed?.()
+      } else if (resume) {
+        setSessionId("")
+        setInput(resume)
+        setNotice("已把上次任务的进度和出错信息带入输入框，确认后发送即可接着做")
+        setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="描述工作区任务"]'); el?.focus() }, 80)
+      } else if (seed) {
+        setSessionId("")
+        setInput(seed)
+        setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[placeholder*="描述你想完成的任务"]'); el?.focus() }, 60)
+      } else if (draft) {
+        setInput(draft)
+        setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[placeholder*="描述你想完成的任务"]'); el?.focus() }, 60)
+      } else if (list.length > 0) {
+        setSessionId(list[0].session_id)
+      }
+      agentDraftLoadedRef.current = true
+    })()
+  }, [])
+
+  // 工作区任务描述草稿：长任务写一半刷新 / 误关页面后自动恢复。
+  useEffect(() => {
+    if (!agentDraftLoadedRef.current) return
+    const t = setTimeout(() => {
+      try {
+        if (input.trim()) localStorage.setItem("bs_agent_draft", input)
+        else localStorage.removeItem("bs_agent_draft")
+      } catch { /* 忽略 */ }
+    }, 280)
+    return () => clearTimeout(t)
+  }, [input])
+
+  useEffect(() => {
+    if (!sessionId) { setTasks([]); return }
+    let stop = false
+    const tick = async () => {
+      if (stop || document.visibilityState === "hidden") return
+      try {
+        const d = await api<{ tasks: AgentTask[] }>(`/api/agent/tasks?session_id=${encodeURIComponent(sessionId)}`)
+        if (stop) return
+        const list = d.tasks || []
+        setTasks(list)
+        const sig = list.map((t) => `${t.id}:${t.status}`).join(",")
+        if (sig !== statusSigRef.current) {
+          statusSigRef.current = sig
+          void loadSessions()
+        }
+      } catch { /* 静默轮询 */ }
+      if (!stop) await loadFiles()
+    }
+    void tick()
+    const iv = setInterval(() => { void tick() }, 600)
+    return () => { stop = true; clearInterval(iv) }
+  }, [sessionId])
+
+  useEffect(() => {
+    const el = threadRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [tasks.length, runningTask?.id, tasks.reduce((n, t) => n + (t.events?.length || 0), 0)])
+
+  async function startNew() {
+    setSessionId("")
+    setTasks([])
+    statusSigRef.current = ""
+    setPreview(null)
+    setPreviewFile(null)
+    setPreviewWide(false)
+    setMobileExecOpen(false)
+    setMobileProjectsOpen(false)
+    setMobilePanelOpen(false)
+    setErr("")
+  }
+
+  async function send(textArg?: string) {
+    let text = (textArg ?? input).trim()
+    if (!text || sending || (!!runningTask && !isolated)) return
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      if (textArg && !input.trim()) setInput(textArg)
+      setErr("当前网络已断开，任务描述已经保存在输入框草稿里；恢复联网后再发送即可。")
+      return
+    }
+    let useRole = role
+    let useMode = permissionMode
+    const m = text.match(/^\/([a-z-]+)(?:\s+([\s\S]*))?$/)
+    if (m) {
+      const hit = AGENT_COMMANDS.find((c) => c.cmd === m[1])
+      if (hit) {
+        text = (m[2] || "").trim()
+        if (!text) {
+          setErr(`请在 /${hit.cmd} 后面写下任务内容，例如：/${hit.cmd} 检查当前工作区的登录流程`)
+          setInput(`/${hit.cmd} `)
+          return
+        }
+        useRole = hit.role
+        if (hit.mode) useMode = hit.mode
+        setRole(hit.role)
+        setPermissionMode(useMode)
+      }
+    }
+    setSending(true)
+    setMobileExecOpen(false)
+    setErr(""); setNotice("")
+    try {
+      const projectId = projectFilter !== "all" && projectFilter !== "__none__" ? projectFilter : ""
+      const d = await api<{ task: AgentTask; session_id: string }>("/api/agent/tasks", {
+        method: "POST",
+        body: JSON.stringify({ message: text, model, permission_mode: useMode, reasoning, goal, role: useRole, ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}) }),
+      })
+      if (!textArg) {
+        setInput("")
+        try { localStorage.removeItem("bs_agent_draft") } catch { /* 忽略 */ }
+      }
+      setSessionId(d.session_id)
+      setTasks((prev) => (sessionId === d.session_id ? [...prev, d.task] : [d.task]))
+      await Promise.all([loadTasks(d.session_id), loadSessions(), loadProjects(), loadFiles(true)])
+    } catch (e: any) {
+      setErr(e.message || "任务创建失败")
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function resumeTask(t: AgentTask) {
+    const stages = taskCheckpoints(t)
+    const text = checkpointResumeText(t, stages)
+    setInput(text)
+    setErr(""); setNotice(`已带入「${stages.find((s) => s.state === "stopped" || s.state === "active")?.label || "执行"}」阶段的进度与续接要求，确认后发送即可接着做`)
+    setMobileExecOpen(false)
+    setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="描述工作区任务"]'); el?.focus(); try { el?.scrollIntoView({ block: "center" }) } catch { /* 忽略 */ } }, 50)
+  }
+
+  async function cancelTask(id: string) {
+    try {
+      await api(`/api/agent/tasks/${id}/cancel`, { method: "POST", body: "{}" })
+      await loadTasks(sessionId)
+    } catch (e: any) {
+      setErr(e.message || "取消失败")
+    }
+  }
+
+  async function decide(taskId: string, evId: number, decision: "allow" | "deny", remember = false) {
+    const key = `${taskId}:${evId}`
+    if (deciding) return
+    setDeciding(key)
+    setErr("")
+    try {
+      await api(`/api/agent/tasks/${taskId}/events/${evId}/approval`, { method: "POST", body: JSON.stringify({ decision, remember: decision === "allow" ? remember : false }) })
+      await loadTasks(sessionId)
+    } catch (e: any) {
+      setErr(e.message || "确认失败，可能已过期")
+    } finally {
+      setDeciding("")
+    }
+  }
+
+  async function toggleTaskDiff(id: string, path: string) {
+    if (taskDiff?.task === id && taskDiff.path === path) {
+      setTaskDiff(null); setTaskDiffErr(""); return
+    }
+    setTaskDiff({ task: id, path, status: "", diff: "", can_hunk: false, can_rollback: false })
+    setTaskDiffErr("")
+    setTaskDiffBusy(true)
+    try {
+      const d = await api<{ path: string; status: "added" | "modified" | "deleted"; diff: string; can_hunk: boolean; can_rollback: boolean }>(`/api/agent/tasks/${id}/diff?path=${encodeURIComponent(path)}`)
+      setTaskDiff({ task: id, path: d.path, status: d.status, diff: d.diff || "", can_hunk: !!d.can_hunk, can_rollback: !!d.can_rollback })
+      setTimeout(() => { document.querySelector(".agent-diff")?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, 120)
+    } catch (e: any) {
+      setTaskDiffErr(e.message || "加载文件差异失败")
+    } finally {
+      setTaskDiffBusy(false)
+    }
+  }
+
+  async function revertTaskHunk(id: string, path: string, index: number) {
+    setTaskDiffBusy(true); setTaskDiffErr("")
+    try {
+      const d = await api<{ ok: boolean; rolled_back: boolean; diff?: string }>(`/api/agent/tasks/${id}/revert-hunk`, {
+        method: "POST",
+        body: JSON.stringify({ path, index }),
+      })
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+      if (d.rolled_back || !d.diff) {
+        setTaskDiff(null)
+      } else {
+        setTaskDiff((prev) => prev && prev.task === id && prev.path === path ? { ...prev, diff: d.diff || "" } : prev)
+      }
+    } catch (e: any) {
+      setTaskDiffErr(e.message || "还原差异块失败")
+      // 冲突/已被其他改动覆盖时刷新一次当前差异，避免继续对旧内容操作
+      try {
+        const fresh = await api<{ path: string; status: "added" | "modified" | "deleted"; diff: string; can_hunk: boolean; can_rollback: boolean }>(`/api/agent/tasks/${id}/diff?path=${encodeURIComponent(path)}`)
+        setTaskDiff({ task: id, path: fresh.path, status: fresh.status, diff: fresh.diff || "", can_hunk: !!fresh.can_hunk, can_rollback: !!fresh.can_rollback })
+      } catch { /* 保留错误提示 */ }
+    } finally {
+      setTaskDiffBusy(false)
+    }
+  }
+
+  async function addDiffComment() {
+    if (!taskDiff || !commentDraft || commentBusy) return
+    const body = commentDraft.body.trim()
+    if (!body) return
+    setCommentBusy(true); setTaskDiffErr("")
+    try {
+      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskDiff.task}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ path: commentDraft.path, line: commentDraft.line, side: commentDraft.side, body }),
+      })
+      setDiffComments((prev) => [...prev, d.comment].sort((a, b) => a.line - b.line || a.id - b.id))
+      setCommentDraft(null)
+    } catch (e: any) { setTaskDiffErr(e.message || "添加审查意见失败") }
+    finally { setCommentBusy(false) }
+  }
+
+  async function toggleCommentResolved(c: DiffComment) {
+    if (!taskDiff || commentBusy) return
+    setCommentBusy(true); setTaskDiffErr("")
+    try {
+      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskDiff.task}/comments/${c.id}`, { method: "PATCH", body: JSON.stringify({ resolved: !c.resolved }) })
+      setDiffComments((prev) => prev.map((x) => x.id === c.id ? d.comment : x))
+    } catch (e: any) { setTaskDiffErr(e.message || "更新审查意见失败") }
+    finally { setCommentBusy(false) }
+  }
+
+  async function deleteDiffComment(c: DiffComment) {
+    if (!taskDiff || commentBusy) return
+    setCommentBusy(true); setTaskDiffErr("")
+    try {
+      await api(`/api/agent/tasks/${taskDiff.task}/comments/${c.id}`, { method: "DELETE" })
+      setDiffComments((prev) => prev.filter((x) => x.id !== c.id))
+    } catch (e: any) { setTaskDiffErr(e.message || "删除审查意见失败") }
+    finally { setCommentBusy(false) }
+  }
+
+  function sendCommentsToComposer() {
+    if (!taskDiff) return
+    const open = diffComments.filter((c) => !c.resolved)
+    if (!open.length) return
+    const lines = open.map((c) => `- ${c.path}:${c.line} ${c.body}`)
+    setInput(`请按下面的代码审查意见修改当前工作区，改完逐个验证：\n${lines.join("\n")}`)
+    setNotice(`已把 ${open.length} 条未解决审查意见填入任务描述，检查后发送即可`)
+    const target = tasks.find((t) => t.id === taskDiff.task)
+    if (target?.worktree && !target.worktree_merged && !target.worktree_discarded) setIsolated(true)
+  }
+
+  async function toggleSplitTerm() {
+    const next = !splitTerm
+    setSplitTerm(next)
+    if (next && !rt) await loadRuntime()
+  }
+
+  async function mergeWorktree(id: string, worktree: string) {
+    if (mergeBusy) return
+    if (!(await uiConfirm({ title: "合并到主工作区？", description: `会把独立工作树 ${worktree} 里的改动提交并合并回主工作区分支。主工作区未提交的改动会先自动提交；如果发生冲突会自动中止合并，不会留下半合并状态。`, confirmText: "合并到主工作区" }))) return
+    setMergeBusy(id); setErr(""); setNotice("")
+    try {
+      const d = await api<{ ok: boolean; message?: string }>(`/api/agent/tasks/${id}/merge-worktree`, { method: "POST", body: "{}" })
+      setNotice(d.message || "已合并到主工作区")
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+      if (sideTab === "git") await loadRuntime()
+    } catch (e: any) { setErr(e.message || "合并工作树失败") }
+    finally { setMergeBusy("") }
+  }
+
+  async function discardWorktree(id: string, worktree: string) {
+    if (discardBusy) return
+    if (!(await uiConfirm({ title: "丢弃这个独立工作树？", description: `工作树 ${worktree} 里尚未合并的改动会被删除，主工作区不受影响；任务记录会保留并标记为「已丢弃」。`, confirmText: "丢弃工作树", danger: true }))) return
+    setDiscardBusy(id); setErr(""); setNotice("")
+    try {
+      const d = await api<{ ok: boolean; message?: string }>(`/api/agent/tasks/${id}/discard-worktree`, { method: "POST", body: "{}" })
+      setNotice(d.message || "工作树已丢弃")
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+      if (sideTab === "git") await loadRuntime()
+    } catch (e: any) { setErr(e.message || "丢弃工作树失败") }
+    finally { setDiscardBusy("") }
+  }
+
+  async function removeRepoWorktree(name: string) {
+    if (!(await uiConfirm({ title: `移除工作树 ${name}？`, description: "工作树里未提交的改动会一并删除，已合并到主工作区的内容不受影响；对应分支也会清理。", confirmText: "移除工作树", danger: true }))) return
+    await gitPost("/api/workspace/git/worktree", { action: "remove", name }, "已移除工作树")
+    await loadTasks(sessionId)
+  }
+
+  async function rollbackTask(id: string) {
+    if (!(await uiConfirm({ title: "撤销这次任务的全部改动？", description: "会恢复这个任务对工作区文件的所有新增、修改和删除。", confirmText: "撤销改动", danger: true }))) return
+    setErr("")
+    try {
+      await api(`/api/agent/tasks/${id}/rollback`, { method: "POST", body: "{}" })
+      setTaskDiff(null); setTaskDiffErr("")
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+    } catch (e: any) {
+      setErr(e.message || "撤销失败")
+    }
+  }
+
+  async function rollbackFile(id: string, path: string) {
+    if (!(await uiConfirm({ title: `只还原 ${path}？`, description: "这个文件会恢复到任务开始前，本次任务对其他文件的改动会保留。", confirmText: "还原文件", danger: true }))) return
+    setErr("")
+    try {
+      await api(`/api/agent/tasks/${id}/rollback`, { method: "POST", body: JSON.stringify({ path }) })
+      setTaskDiff(null); setTaskDiffErr("")
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+    } catch (e: any) {
+      setErr(e.message || "还原文件失败")
+    }
+  }
+
+  async function openVersions(id: string) {
+    if (versionsTask === id) { setVersionsTask(""); return }
+    setVersionsTask(id); setVersionsErr(""); setVersionsLoading(true); setVersions([])
+    try {
+      const d = await api<{ versions: AgentVersion[] }>(`/api/agent/tasks/${id}/versions`)
+      setVersions(d.versions || [])
+    } catch (e: any) { setVersionsErr(e.message || "加载版本历史失败") }
+    finally { setVersionsLoading(false) }
+  }
+
+  async function restoreVersion(id: string, seq: number, label: string) {
+    if (!(await uiConfirm({ title: seq === 0 ? "恢复到任务开始前？" : `恢复到版本 ${seq}？`, description: `工作区会回到「${label}」时的状态，之后的改动会被覆盖；历史版本仍会保留，可以再次恢复。`, confirmText: "恢复这个版本", danger: true }))) return
+    setVersionsErr(""); setVersionsLoading(true)
+    try {
+      await api(`/api/agent/tasks/${id}/versions/${seq}/restore`, { method: "POST", body: "{}" })
+      setTaskDiff(null); setTaskDiffErr("")
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+      const d = await api<{ versions: AgentVersion[] }>(`/api/agent/tasks/${id}/versions`)
+      setVersions(d.versions || [])
+    } catch (e: any) { setVersionsErr(e.message || "恢复版本失败") }
+    finally { setVersionsLoading(false) }
+  }
+
+  async function openPreview(f: WFile, keepView = false) {
+    if (f.is_dir) return
+    setPreviewFile(f)
+    setLivePort(null)
+    if (!keepView) {
+      setSideTab("preview")
+      setPreviewWide(false)
+      setPreviewWidth("auto")
+      setMobilePanelOpen(false)
+      setMobileExecOpen(false)
+    }
+    setPicking(false)
+    const kind = fileKind(f)
+    const src = `/api/workspace/file?path=${encodeURIComponent(f.path)}`
+    if (kind === "image" || kind === "pdf") {
+      setPreview({ path: f.path, kind })
+      return
+    }
+    if (kind !== "text" && kind !== "html") {
+      setPreview({ path: f.path, kind, error: "这个文件暂不支持在线预览，请下载查看。" })
+      return
+    }
+    setPreview({ path: f.path, kind, loading: true, mode: kind === "html" ? "preview" : undefined })
+    try {
+      const raw = await (await apiBlob(src, { timeoutMs: 60000 })).text()
+      let text = raw
+      if (text.length > 120000) text = text.slice(0, 120000) + "\n…（预览已截断，完整内容请下载）"
+      const html = kind === "html" ? await buildHtmlPreview(raw, f.path) : undefined
+      // HTML 预览交给服务端签发短期沙箱地址：主站保持严格 CSP，预览里的用户脚本在独立不透明源中运行。
+      const doc = html !== undefined ? await api<{ url: string }>("/api/workspace/preview-doc", { method: "POST", body: JSON.stringify({ html }) }) : null
+      setPreview({ path: f.path, kind, text, html, url: doc?.url, mode: kind === "html" ? "preview" : undefined })
+    } catch (e: any) {
+      setPreview({ path: f.path, kind, error: e.message || "读取失败" })
+    }
+  }
+
+  async function loadRuntime() {
+    try {
+      const d = await api<RuntimeInfo>("/api/workspace/runtime")
+      setRt(d)
+    } catch (e: any) {
+      setRtMsg(e?.message || "读取工作区运行状态失败")
+    }
+  }
+
+  function togglePicking() {
+    if (!preview || preview.kind !== "html") return
+    const next = !picking
+    setPicking(next)
+    if (preview.mode === "source") setPreview({ ...preview, mode: "preview" })
+    setTimeout(() => { previewFrameRef.current?.contentWindow?.postMessage({ __bsPickOn: next }, "*") }, 60)
+  }
+
+  // 发布当前预览 HTML 所在目录为公开静态网站（目录需含 index.html；后续文件修改即时生效）
+  async function publishPreviewSite() {
+    if (!previewFile) return
+    const p = previewFile.path
+    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "."
+    const ans = await uiPrompt({
+      title: "发布为网站",
+      description: `会把工作区「${dir === "." ? "根目录" : dir + "/"}」发布成公开链接（需要该目录里有 index.html）。发布不会复制文件，之后目录里的更新会立即生效，可随时在「仓库 → 已发布网站」取消发布。`,
+      defaultValue: dir === "." ? "我的网站" : (dir.split("/").pop() || "我的网站"),
+      placeholder: "网站名称",
+      confirmText: "发布",
+    })
+    if (ans === null) return
+    const title = ans.trim()
+    if (!title) { setErr("网站名称不能为空"); return }
+    setSiteBusy(true); setErr(""); setNotice("")
+    try {
+      const d = await api<{ site: SiteItem; url: string }>("/api/sites", { method: "POST", body: JSON.stringify({ path: dir, title }) })
+      setNotice(`已发布为网站：${window.location.origin}${d.url}（目录更新会即时生效，可在「仓库」页管理）`)
+      await loadSites()
+    } catch (e: any) { setErr(e.message || "发布失败") } finally { setSiteBusy(false) }
+  }
+
+  async function renameSite(s: SiteItem) {
+    const ans = await uiPrompt({ title: "重命名网站", defaultValue: s.title, placeholder: "网站名称", confirmText: "保存" })
+    if (ans === null) return
+    const title = ans.trim()
+    if (!title || title === s.title) return
+    try {
+      await api(`/api/sites/${s.id}`, { method: "PATCH", body: JSON.stringify({ title }) })
+      await loadSites()
+      setNotice(`网站已重命名为「${title}」`)
+    } catch (e: any) { setErr(e.message || "重命名失败") }
+  }
+
+  async function unpublishSite(s: SiteItem) {
+    if (!(await uiConfirm({ title: `取消发布「${s.title}」？`, description: "取消后公开链接会立即失效，工作区里的文件不会被删除，之后可以重新发布。", confirmText: "取消发布", danger: true }))) return
+    try {
+      await api(`/api/sites/${s.id}`, { method: "DELETE" })
+      await loadSites()
+      setNotice(`已取消发布「${s.title}」`)
+    } catch (e: any) { setErr(e.message || "取消发布失败") }
+  }
+
+  async function copySiteLink(s: SiteItem) {
+    const url = `${window.location.origin}/sites/${s.slug}/`
+    const ok = await copyText(url)
+    setNotice(ok ? "已复制网站链接：" + url : "网站链接：" + url)
+  }
+
+  // 把拖入的本地文件（或整个文件夹）上传到工作区 uploads/，并把 @路径 引用自动追加到任务描述。
+  async function collectDropItems(dt: DataTransfer | null): Promise<{ file: File; rel: string }[]> {
+    if (!dt) return []
+    const out: { file: File; rel: string }[] = []
+    const entries: any[] = []
+    for (const item of Array.from(dt.items || [])) {
+      const getter = (item as any).webkitGetAsEntry
+      if (typeof getter === "function") {
+        const en = getter.call(item)
+        if (en) entries.push(en)
+      }
+    }
+    const walk = async (en: any, prefix: string): Promise<void> => {
+      if (en.isFile) {
+        const f: File = await new Promise((resolve, reject) => en.file(resolve, reject))
+        out.push({ file: f, rel: prefix + f.name })
+      } else if (en.isDirectory) {
+        const reader = en.createReader()
+        for (;;) {
+          const batch: any[] = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))
+          if (!batch.length) break
+          for (const child of batch) await walk(child, prefix + en.name + "/")
+        }
+      }
+    }
+    try {
+      for (const en of entries) await walk(en, "")
+    } catch { /* 回退到普通文件列表 */ }
+    if (out.length > 0) return out
+    return Array.from(dt.files || []).map((f) => ({ file: f, rel: f.name }))
+  }
+
+  async function handleDropFiles(e: React.DragEvent) {
+    e.preventDefault()
+    setDragOver(false)
+    if (dropBusy) return
+    const items = await collectDropItems(e.dataTransfer)
+    if (items.length === 0) return
+    setDropBusy(true); setErr(""); setNotice(`正在上传 ${items.length} 个文件到工作区…`)
+    const okPaths: string[] = []
+    const fails: string[] = []
+    for (const it of items) {
+      if (it.file.size > 10 * 1024 * 1024) { fails.push(it.rel + "（超过 10MB）"); continue }
+      const rel = it.rel.replace(/^\/+/, "").replace(/\\/g, "/")
+      const target = "uploads/" + rel
+      const fd = new FormData()
+      fd.append("file", it.file, it.file.name)
+      fd.append("path", target)
+      try {
+        const d = await api<{ path?: string }>("/api/workspace/upload", { method: "POST", body: fd, timeoutMs: 120000 })
+        if (!d.path) throw new Error("上传成功但服务端没有返回文件路径")
+        okPaths.push(d.path)
+      } catch (err: any) { fails.push(it.rel + "（" + (err?.message || "上传失败") + "）") }
+    }
+    await loadFiles(true)
+    if (okPaths.length > 0) {
+      setSideTab("files")
+      setInput((prev) => (prev.trim() ? prev.trimEnd() + "\n" : "") + okPaths.map((p) => "@" + p).join("\n") + "\n")
+      setNotice(`已上传 ${okPaths.length} 个文件到工作区并自动用 @ 引用加入任务描述，可继续补充要求后发送`)
+    }
+    if (fails.length > 0) setErr(`部分文件未上传：${fails.slice(0, 3).join("、")}${fails.length > 3 ? " 等" : ""}`)
+    setDropBusy(false)
+  }
+
+  async function openSideTab(tab: "files" | "preview" | "git" | "terminal") {
+    setSideTab(tab)
+    setRtMsg("")
+    setMobileExecOpen(false)
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches) setMobilePanelOpen(true)
+    if (tab === "files" || tab === "preview") return
+    if (tab === "git") await Promise.all([loadRuntime(), loadSites()])
+    else await loadRuntime()
+  }
+
+  async function gitPost(path: string, body: any, okMsg: string) {
+    setRtBusy(true)
+    setRtMsg("")
+    try {
+      const d = await api<{ message?: string; ok?: boolean }>(path, { method: "POST", body: JSON.stringify(body || {}) })
+      setRtMsg(d.message || okMsg)
+      await loadRuntime()
+      await loadFiles(true)
+    } catch (e: any) {
+      setRtMsg(e?.message || "操作失败")
+    } finally {
+      setRtBusy(false)
+    }
+  }
+
+  async function loadDiff(path: string) {
+    setDiffPath(path)
+    setDiffText("读取差异中…")
+    try {
+      const d = await api<{ diff: string }>(`/api/workspace/git/diff?path=${encodeURIComponent(path)}`)
+      setDiffText(d.diff || "这个文件没有可显示的差异。")
+    } catch (e: any) {
+      setDiffText(e?.message || "读取差异失败")
+    }
+  }
+
+  async function loadGitLog() {
+    if (logText) { setLogText(""); return }
+    try {
+      const d = await api<{ log: string }>("/api/workspace/git/log?limit=8")
+      setLogText(d.log || "还没有提交记录。")
+    } catch (e: any) {
+      setLogText(e?.message || "读取提交记录失败")
+    }
+  }
+
+  async function startTerminal() {
+    if (!termCmd.trim()) return
+    setRtBusy(true)
+    setRtMsg("")
+    try {
+      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: termCmd.trim(), interactive: termInteractive }) })
+      setTermCmd("")
+      await loadRuntime()
+    } catch (e: any) {
+      setRtMsg(e?.message || "启动失败")
+    } finally {
+      setRtBusy(false)
+    }
+  }
+
+  async function stopTerminal(id: string) {
+    try {
+      await api("/api/workspace/terminals/stop", { method: "POST", body: JSON.stringify({ id }) })
+      await loadRuntime()
+    } catch (e: any) {
+      setRtMsg(e?.message || "停止失败")
+    }
+  }
+
+  async function installLSP(key: string) {
+    if (lspBusy) return
+    setLspBusy(key)
+    setRtMsg(`正在安装 ${key} 语言服务器…可能需要几十秒`)
+    try {
+      const d = await api<{ message?: string }>("/api/workspace/lsp/install", { method: "POST", body: JSON.stringify({ language: key }) })
+      setRtMsg(d.message || "安装完成")
+      await loadRuntime()
+    } catch (e: any) {
+      setRtMsg(e?.message || "安装失败")
+    } finally {
+      setLspBusy("")
+    }
+  }
+
+  async function readTerminal(id: string) {
+    try {
+      const d = await api<{ output: string; next: number }>(`/api/workspace/terminals/output?id=${encodeURIComponent(id)}&offset=-1`)
+      setTermOut((prev) => ({ ...prev, [id]: d.output || "" }))
+    } catch { /* 任务日志尚未生成时忽略 */ }
+  }
+
+  async function startInteractiveShell() {
+    setRtBusy(true); setRtMsg("")
+    try {
+      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: "bash", interactive: true }) })
+      await loadRuntime()
+    } catch (e: any) { setRtMsg(e?.message || "启动交互 Shell 失败") } finally { setRtBusy(false) }
+  }
+
+  async function sendTerminalInput(id: string) {
+    const text = termInputs[id] || ""
+    if (!text.trim()) return
+    setTermInputs((prev) => ({ ...prev, [id]: "" }))
+    try {
+      await api("/api/workspace/terminals/input", { method: "POST", body: JSON.stringify({ id, input: text }) })
+      await new Promise((r) => setTimeout(r, 260))
+      await readTerminal(id)
+    } catch (e: any) { setRtMsg(e?.message || "写入终端失败") }
+  }
+
+  function openLivePreview(port: number) {
+    setPreview({ path: `localhost:${port}/`, kind: "live", mode: "preview" })
+    setPreviewFile(null)
+    setLivePort(port)
+    setLiveTick((t) => t + 1)
+    setPicking(false)
+    setPreviewWide(false)
+    setSideTab("preview")
+    void loadRuntime()
+  }
+
+  function closePreview() {
+    setPreview(null); setPreviewFile(null); setLivePort(null); setPicking(false); setPreviewWide(false)
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches) { setSideTab("files"); setMobilePanelOpen(false) }
+  }
+
+  function openPreviewInNewWindow() {
+    if (!preview) return
+    if (preview.kind === "live" && livePort !== null) {
+      window.open(`/api/workspace/preview/${livePort}/`, "_blank", "noopener,noreferrer")
+      return
+    }
+    if (preview.kind === "html" && preview.url) {
+      window.open(preview.url, "_blank", "noopener,noreferrer")
+      return
+    }
+    if (preview.path) window.open(`/api/workspace/file?path=${encodeURIComponent(preview.path)}`, "_blank", "noopener,noreferrer")
+  }
+
+  useEffect(() => {
+    if (sideTab !== "terminal" && !splitTerm) return
+    let alive = true
+    const tick = async () => {
+      if (document.visibilityState === "hidden") return
+      try {
+        const d = await api<RuntimeInfo>("/api/workspace/runtime")
+        if (!alive) return
+        setRt(d)
+        for (const t of d.terminals || []) {
+          try {
+            const o = await api<{ output: string; next: number }>(`/api/workspace/terminals/output?id=${encodeURIComponent(t.id)}&offset=-1`)
+            if (alive) setTermOut((prev) => ({ ...prev, [t.id]: o.output || "" }))
+          } catch { /* ignore */ }
+        }
+      } catch { /* ignore */ }
+    }
+    void tick()
+    const iv = setInterval(() => { void tick() }, 2000)
+    return () => { alive = false; clearInterval(iv) }
+  }, [sideTab, splitTerm])
+
+  function onInputChange(v: string) {
+    setInput(v)
+    const m = v.match(/([@$])([^\s@$]*)$/)
+    setMention(m ? { kind: m[1] as "@" | "$", q: m[2] } : null)
+  }
+
+  // 输入框随内容自适应高度（手机端最多约 4 行），长任务描述不会被压在两行里反复内部滚动。
+  useEffect(() => {
+    const ta = agentTaRef.current
+    if (!ta) return
+    ta.style.height = "auto"
+    ta.style.height = Math.min(140, Math.max(44, ta.scrollHeight)) + "px"
+  }, [input])
+
+  const mentionItems = mention
+    ? mention.kind === "@"
+      ? files.filter((f) => f.path.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((f) => ({ value: f.path, meta: fmtSize(f.size) }))
+      : workspaceSkills.filter((name) => name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((name) => ({ value: name, meta: "工作区技能" }))
+    : []
+
+  function insertMention(value: string) {
+    if (!mention) return
+    const token = mention.kind === "@" ? "@" + value + " " : "$" + value + " "
+    setInput((prev) => prev.replace(/[@$][^\s@$]*$/, token))
+    setMention(null)
+    setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('textarea[placeholder*="描述你想完成的任务"]'); el?.focus() }, 0)
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (mention && mentionItems.length > 0 && (e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      insertMention(mentionItems[0].value)
+      return
+    }
+    if (e.key === "Escape" && mention) { setMention(null); return }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void send()
+    }
+  }
+
+  function terminalCard(t: TerminalInfo) {
+    return (
+      <div className="term-card" key={t.id}>
+        <div className="term-head">
+          <span className="term-id">{t.id}</span>
+          <span className={`term-state ${t.running ? "on" : "off"}`}>{t.running ? "运行中" : `已结束(${t.exit_code})`}</span>
+          {t.interactive && <span className="badge" title="保留标准输入，可在下方逐行输入">交互</span>}
+          {!!t.preview_port && (
+            <button type="button" className="btn small primary" onClick={() => openLivePreview(t.preview_port!)} title={`在右侧实时预览本地端口 ${t.preview_port}（代理到 /api/workspace/preview/${t.preview_port}/）`}>实时预览 :{t.preview_port}</button>
+          )}
+          <button className="btn ghost small" onClick={() => void readTerminal(t.id)}>刷新</button>
+          {t.running && <button className="btn ghost small" onClick={() => void stopTerminal(t.id)}>停止</button>}
+        </div>
+        <div className="term-cmd small">{t.command}</div>
+        <pre className="term-out">{termOut[t.id] ?? "（点刷新读取输出）"}</pre>
+        {t.interactive && t.running && (
+          <div className="term-input-row">
+            <input
+              className="input"
+              aria-label={`向终端 ${t.id} 输入`}
+              value={termInputs[t.id] || ""}
+              onChange={(e) => setTermInputs((prev) => ({ ...prev, [t.id]: e.target.value }))}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void sendTerminalInput(t.id) } }}
+              placeholder="输入一行发送到终端，例如 ls 或 echo ok"
+            />
+            <button type="button" className="btn small" disabled={!(termInputs[t.id] || "").trim()} onClick={() => void sendTerminalInput(t.id)}>发送</button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="agent">
+      <div className="agent-head">
+        <div className="agent-head-title">
+          <span className="agent-head-icon"><IconTerminal size={17} /></span>
+          <div>
+            <b>工作区</b>
+            <span className="small muted">智能体在真实目录里读写文件、运行命令，成果可直接查看和下载</span>
+          </div>
+        </div>
+        <div className="agent-head-ops">
+          {onBack && <button type="button" className="btn ghost small agent-back" onClick={onBack} title="返回对话" aria-label="返回对话"><IconBack size={14} /><span>对话</span></button>}
+          <select className="input agent-sel agent-task-jump" value={sessionId} onChange={(e) => selectSession(e.target.value)} title="切换历史任务" aria-label="切换历史任务">
+            <option value="">选择历史任务…</option>
+            {sessions.map((s) => <option key={s.session_id} value={s.session_id}>{s.title || s.prompt.slice(0, 18)}</option>)}
+          </select>
+          <button type="button" className="btn ghost small agent-projects-toggle" onClick={() => setMobileProjectsOpen((v) => !v)} aria-label="项目筛选与整理" aria-expanded={mobileProjectsOpen} title="项目筛选与整理"><IconFolder size={14} /></button>
+          <button className="btn small" onClick={() => void startNew()}>＋ 新任务</button>
+        </div>
+        <div className={`agent-mobile-projbar ${mobileProjectsOpen ? "open" : ""}`}>
+          <select className="input agent-sel agent-proj-jump" value={projectFilter} onChange={(e) => { setProjectFilter(e.target.value); setNotice(""); setMobileProjectsOpen(false) }} aria-label="按项目筛选任务（移动端）" title="按项目筛选任务">
+            <option value="all">全部项目</option>
+            <option value="__none__">未分组</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.threads}）</option>)}
+          </select>
+          <button type="button" className="btn ghost small" onClick={() => void createProject()} aria-label="新建项目（移动端）" title="新建项目"><IconPlus size={13} /></button>
+          {projectFilter !== "all" && projectFilter !== "__none__" && (
+            <>
+              <button type="button" className="btn ghost small" onClick={() => void renameProject()} aria-label="重命名项目（移动端）" title="重命名项目"><IconPencil size={12} /></button>
+              <button type="button" className="btn ghost small" onClick={() => void deleteProject()} aria-label="删除项目（移动端）" title="删除项目"><IconTrash size={12} /></button>
+            </>
+          )}
+          {sessionId && <button type="button" className="btn ghost small" onClick={() => void moveCurrentToProject()} aria-label="移动当前任务到项目" title="把当前任务移动到项目">移到项目</button>}
+        </div>
+      </div>
+
+      {tasks.length > 0 && (
+        <SeedLine
+          hint="这个工作区线程的进度"
+          stats={(() => {
+            const last = tasks[tasks.length - 1]
+            const changed = tasks.reduce((n, t) => n + (t.changes?.length || 0), 0)
+            const list: SeedStat[] = [
+              { label: "任务", value: `${tasks.length} 个` },
+              { label: "当前", value: STATUS_LABEL[last.status] || last.status },
+              { label: "改动", value: `${changed} 个文件` },
+            ]
+            const listed = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith("."))).length
+            if (listed > 0) list.push({ label: "产物", value: `${listed} 个` })
+            return list
+          })()}
+          actions={[
+            { label: "看产物", onClick: () => void openSideTab("files"), title: "打开右侧产物列表" },
+            { label: "刷新", onClick: () => { void loadTasks(sessionId); void loadFiles(true) }, title: "刷新当前任务进度与产物" },
+          ] satisfies SeedAction[]}
+        />
+      )}
+      <div className={`agent-layout ${sideTab === "preview" && preview && !previewWide ? "preview-side" : ""} ${previewWide && preview ? "preview-wide" : ""} ${splitTerm && preview && sideTab === "preview" ? "split-term" : ""}`}>
+        <aside className="agent-side">
+          <div className="agent-side-head">
+            <b>任务记录</b>
+            <button className="btn ghost small" onClick={() => void loadSessions()} title="刷新任务记录"><IconRefresh size={13} /></button>
+          </div>
+          <div className="agent-side-projects">
+            <select className="agent-ctl agent-proj-sel" value={projectFilter} onChange={(e) => { setProjectFilter(e.target.value); setNotice("") }} aria-label="按项目筛选任务" title="按项目筛选任务">
+              <option value="all">全部项目</option>
+              <option value="__none__">未分组</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.threads}）</option>)}
+            </select>
+            <button type="button" className="sess-act" onClick={() => void createProject()} title="新建项目" aria-label="新建项目"><IconPlus size={12} /></button>
+            {projectFilter !== "all" && projectFilter !== "__none__" && (
+              <>
+                <button type="button" className="sess-act" onClick={() => void renameProject()} title="重命名项目" aria-label="重命名项目"><IconPencil size={12} /></button>
+                <button type="button" className="sess-act" onClick={() => void deleteProject()} title="删除项目" aria-label="删除项目"><IconTrash size={12} /></button>
+              </>
+            )}
+          </div>
+          <div className="agent-side-search">
+            <IconSearch size={13} />
+            <input value={sessQ} onChange={(e) => setSessQ(e.target.value)} placeholder="搜索任务" aria-label="搜索任务" />
+            {sessQ && <button type="button" onClick={() => setSessQ("")} title="清空搜索" aria-label="清空搜索"><IconClose size={11} /></button>}
+          </div>
+          <div className="agent-side-filter" role="tablist" aria-label="任务范围">
+            <button type="button" className={sessView === "active" ? "on" : ""} onClick={() => setSessView("active")}>任务</button>
+            <button type="button" className={sessView === "archived" ? "on" : ""} onClick={() => setSessView("archived")}>已归档</button>
+          </div>
+          <div className="agent-sess-scroll">
+            {sessions.length === 0 && <div className="empty">{sessView === "archived" ? (sessQ ? "没有匹配的已归档任务" : "还没有归档的任务") : (sessQ ? "没有匹配的任务" : "还没有任务。\n在右侧写下要做的事开始。")}</div>}
+            {sessions.map((s) => (
+              <div key={s.session_id} className={`agent-sess ${sessionId === s.session_id ? "on" : ""}`}>
+                {renamingSess === s.session_id ? (
+                  <input
+                    className="agent-sess-rename"
+                    value={renameVal}
+                    autoFocus
+                    onChange={(e) => setRenameVal(e.target.value)}
+                    onBlur={() => void commitRenameSess(s)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur() }
+                      if (e.key === "Escape") { setRenamingSess(""); setRenameVal("") }
+                    }}
+                    aria-label="重命名任务"
+                  />
+                ) : (
+                  <button type="button" className="agent-sess-main" onClick={() => selectSession(s.session_id)} onDoubleClick={() => startRenameSess(s)} title={s.prompt}>
+                    <span className="t">{s.title || s.prompt.slice(0, 24)}{s.pinned && <span className="pin-tag">置顶</span>}{s.project_id && <span className="pin-tag proj-tag">{projects.find((p) => p.id === s.project_id)?.name || "项目"}</span>}</span>
+                    <span className="p">{s.prompt}</span>
+                    <span className="m">
+                      <span className={`agent-status ${s.status}`}>{STATUS_LABEL[s.status] || s.status}</span>
+                      <span>{fmtDateTime(s.updated_at)}</span>
+                    </span>
+                  </button>
+                )}
+                <div className="agent-sess-actions">
+                  {!s.archived && (
+                    <button type="button" className={`sess-act ${s.pinned ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); void toggleSessPin(s) }} title={s.pinned ? "取消置顶" : "置顶"} aria-label={s.pinned ? "取消置顶" : "置顶"}><IconPin size={12} /></button>
+                  )}
+                  <button type="button" className="sess-act" onClick={(e) => { e.stopPropagation(); startRenameSess(s) }} title="重命名" aria-label="重命名任务"><IconPencil size={12} /></button>
+                  <button type="button" className="sess-act" onClick={(e) => { e.stopPropagation(); void moveSessionToProject(s) }} title={s.project_id ? "移动到其他项目 / 未分组" : "移动到项目"} aria-label="移动到项目"><IconFolder size={12} /></button>
+                  <button type="button" className="sess-act sess-act-text" onClick={(e) => { e.stopPropagation(); void toggleSessArchive(s) }} title={s.archived ? "恢复到任务列表" : "归档（从任务列表收起）"} aria-label={s.archived ? "恢复任务" : "归档任务"}>{s.archived ? "恢复" : "归档"}</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        <section
+          className={`agent-main ${dragOver ? "drag-over" : ""}`}
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+              e.preventDefault()
+              e.dataTransfer.dropEffect = "copy"
+              if (!dragOver) setDragOver(true)
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false)
+          }}
+          onDrop={(e) => void handleDropFiles(e)}
+        >
+          {dragOver && (
+            <div className="agent-drop-mask" role="status">
+              <div>
+                <b>松开即可上传到工作区</b>
+                <span>文件会保存到 uploads/ 并自动用 @ 引用加入任务描述 · 支持拖入整个文件夹（单文件不超过 10MB）</span>
+              </div>
+            </div>
+          )}
+          <div className="agent-thread" ref={threadRef}>
+            {tasks.length === 0 && (
+              <div className="agent-welcome">
+                <div className="agent-welcome-icon"><IconTerminal size={26} /></div>
+                <h2>在工作区里直接做事</h2>
+                <p className="muted">它可以浏览文件、写文件、改代码、跑命令；遇到长任务会在后台继续执行，刷新页面也能回来查看进度。</p>
+                <div className="agent-examples">
+                  {EXAMPLES.map((ex) => (
+                    <button key={ex} className="agent-example" onClick={() => void send(ex)} disabled={busy}>
+                      <span>{ex}</span><span className="arrow">→</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {tasks.map((t) => {
+              const isRunning = t.status === "queued" || t.status === "running" || t.status === "waiting"
+              return (
+                <div className="agent-task" key={t.id}>
+                  <div className="agent-user"><div className="bubble">{t.prompt}</div></div>
+                  <div className="agent-run">
+                    <div className="agent-run-head">
+                      <span className={`agent-status ${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
+                      {t.worktree && t.worktree_discarded && <span className="badge" title="工作树已丢弃清理，主工作区不受影响">已丢弃</span>}
+                      {t.worktree && !t.worktree_merged && !t.worktree_discarded && <span className="badge accent" title={`独立工作树：${t.worktree}，不影响主工作区`}>独立工作树</span>}
+                      {t.worktree && t.worktree_merged && <span className="badge ok" title="已合并回主工作区">已合并</span>}
+                      {t.goal && <span className="badge accent" title="目标模式：持续执行到验收完成">目标</span>}
+                      {t.reasoning && t.reasoning !== "auto" && <span className="badge" title={`推理强度：${t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}`}>推理{t.reasoning === "high" ? "高" : t.reasoning === "medium" ? "中" : "低"}</span>}
+                      <span className="small muted">{t.model_name || t.model}{t.rounds ? ` · ${t.rounds} 轮` : ""} · {fmtDateTime(t.created_at)}</span>
+                      {t.can_merge_worktree && (
+                        <button className="btn small" disabled={mergeBusy === t.id || discardBusy === t.id} onClick={() => void mergeWorktree(t.id, t.worktree || "")}>{mergeBusy === t.id ? "合并中…" : "合并到主工作区"}</button>
+                      )}
+                      {t.can_discard_worktree && (
+                        <button className="btn small ghost" disabled={mergeBusy === t.id || discardBusy === t.id} onClick={() => void discardWorktree(t.id, t.worktree || "")} title="丢弃这个独立工作树里未合并的改动">{discardBusy === t.id ? "丢弃中…" : "丢弃工作树"}</button>
+                      )}
+                      {isRunning && <button className="btn small ghost" onClick={() => void cancelTask(t.id)}><IconStop size={13} /> 停止</button>}
+                      {!isRunning && !t.worktree_discarded && <button className="btn small ghost" onClick={() => void openVersions(t.id)}>{versionsTask === t.id ? "收起版本" : "版本历史"}</button>}
+                    </div>
+                    {(() => {
+                      const stages = taskCheckpoints(t)
+                      const stopped = t.status === "error" || t.status === "cancelled"
+                      return (
+                        <div className="agent-checkpoints" aria-label="任务阶段检查点">
+                          {stages.map((st, i) => (
+                            <span className={`agent-cp ${st.state}`} key={st.key} title={st.hint}>
+                              <i aria-hidden="true">{st.state === "done" ? "✓" : st.state === "stopped" ? "!" : i + 1}</i>
+                              <b>{st.label}</b>
+                            </span>
+                          ))}
+                          {stopped && <button type="button" className="btn small agent-resume" onClick={() => resumeTask(t)} title="把原任务、出错原因和上次进度填入输入框，确认后从断点继续">接着上次继续</button>}
+                        </div>
+                      )
+                    })()}
+                    {(t.events || []).map((ev) => (
+                      <div className={`agent-ev ${ev.status}`} key={ev.id}>
+                        <div className="agent-ev-head">
+                          <span className="agent-ev-name">{TOOL_LABEL[ev.name] || ev.name}</span>
+                          <span className="agent-ev-sum">{ev.summary}</span>
+                          <span className="agent-ev-state">
+                            {ev.status === "waiting" ? "等待确认" : ev.status === "approved" ? "已允许" : ev.status === "running" ? "执行中…" : ev.status === "error" ? (ev.name === "goal_check" ? "需继续" : "有问题") : ev.status === "denied" ? "已拒绝" : ev.status === "cancelled" ? "未执行" : "完成"}
+                          </span>
+                        </div>
+                        {ev.input && ev.status === "waiting" && <pre className="agent-ev-out">{ev.input}</pre>}
+                        {ev.status === "waiting" && ev.type === "tool" && (
+                          <div className="agent-approval">
+                            <span className="small muted">这个操作会改动工作区或运行命令，确认后才会执行。</span>
+                            <button className="btn small" disabled={!!deciding} onClick={() => void decide(t.id, ev.id, "allow")}>允许执行</button>
+                            <button className="btn small ghost" disabled={!!deciding} onClick={() => void decide(t.id, ev.id, "allow", true)} title={`本任务内后续再调用「${TOOL_LABEL[ev.name] || ev.name}」时不再逐次确认`}>本任务内允许同类</button>
+                            <button className="btn small ghost" disabled={!!deciding} onClick={() => void decide(t.id, ev.id, "deny")}>拒绝</button>
+                          </div>
+                        )}
+                        {ev.output && ev.status !== "waiting" && <pre className="agent-ev-out">{ev.output}</pre>}
+                      </div>
+                    ))}
+                    {t.status === "running" && t.live_text && (
+                      <div className="agent-live"><span className="agent-live-tag">实时输出</span>{t.live_text}<span className="agent-live-caret" /></div>
+                    )}
+                    {t.status === "waiting" && <div className="agent-thinking waiting"><span className="thinking-orb" aria-hidden="true" />等待你确认下一步操作…</div>}
+                    {(t.status === "queued" || t.status === "running") && <div className="agent-thinking"><span className="thinking-orb" aria-hidden="true" />智能体正在思考和执行工具…</div>}
+                    {t.changes && t.changes.length > 0 && !t.rolled_back && (
+                      <div className="agent-changes">
+                        <div className="agent-changes-head">
+                          <b>本次改动 {t.changes.length} 个文件</b>
+                          {t.can_rollback && (
+                            <button className="btn small ghost" onClick={() => void rollbackTask(t.id)}>撤销本次改动</button>
+                          )}
+                          {!isRunning && t.snapshot_ready && !t.can_rollback && t.worktree && t.worktree_merged && (
+                            <span className="small muted">工作树已合并，请在主工作区调整</span>
+                          )}
+                          {!isRunning && t.snapshot_ready && !t.can_rollback && !t.worktree && (
+                            <span className="small muted">仅最近一次任务可撤销</span>
+                          )}
+                        </div>
+                        <div className="agent-changes-list">
+                          {t.changes.map((c) => (
+                            <span className={`agent-change ${c.status} ${taskDiff?.task === t.id && taskDiff.path === c.path ? "open" : ""}`} key={c.path}>
+                              <button type="button" className="agent-change-open" onClick={() => void toggleTaskDiff(t.id, c.path)} title="查看逐行差异">
+                                {CHANGE_LABEL[c.status] || c.status} {c.path}
+                              </button>
+                              {t.can_rollback && (
+                                <button type="button" className="agent-change-restore" onClick={() => void rollbackFile(t.id, c.path)} title={`只还原 ${c.path}`}>还原</button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                        {taskDiff?.task === t.id && (
+                          <div className="agent-diff" aria-label="文件差异">
+                            <div className="agent-diff-head">
+                              <span className="agent-diff-title">差异 · {taskDiff.path}</span>
+                              {taskDiff.status && <span className={`badge ${taskDiff.status === "added" ? "ok" : taskDiff.status === "deleted" ? "danger" : "warn"}`}>{CHANGE_LABEL[taskDiff.status] || taskDiff.status}</span>}
+                              {diffComments.some((c) => !c.resolved) && <span className="badge accent" title="还有未解决的审查意见">{diffComments.filter((c) => !c.resolved).length} 条待处理</span>}
+                              {diffComments.some((c) => !c.resolved) && <button type="button" className="btn small" onClick={sendCommentsToComposer} title="把未解决的审查意见整理进任务描述">按评论修改</button>}
+                              <button type="button" className="btn ghost small" onClick={() => { setTaskDiff(null); setTaskDiffErr("") }} title="关闭差异"><IconClose size={12} /></button>
+                            </div>
+                            {taskDiffErr && <div className="agent-diff-err">{taskDiffErr}</div>}
+                            {taskDiffBusy && !taskDiff.diff && <div className="small muted">加载差异中…</div>}
+                            {!taskDiffBusy && !taskDiffErr && taskDiff.diff === "" && <div className="small muted">这个文件已没有未还原的差异。</div>}
+                            {parseUnifiedDiff(taskDiff.diff).map((h, hi) => (
+                              <div className="agent-diff-hunk" key={hi}>
+                                <div className="agent-diff-hunk-head">
+                                  <code>{h.header}</code>
+                                  {taskDiff.can_hunk && t.can_rollback && (
+                                    <button type="button" className="btn ghost small" disabled={taskDiffBusy} onClick={() => void revertTaskHunk(t.id, taskDiff.path, hi)} title="只还原这一块改动">还原此块</button>
+                                  )}
+                                </div>
+                                <div className="agent-diff-lines">
+                                  {h.lines.map((ln: DiffLineView, li: number) => {
+                                    const lineNo = ln.side === "old" ? ln.oldNo : ln.newNo
+                                    const lineComments = ln.kind !== "meta" && lineNo ? diffComments.filter((c) => c.path === taskDiff.path && c.line === lineNo && c.side === (ln.side || "new")) : []
+                                    const draftOpen = !!commentDraft && commentDraft.path === taskDiff.path && commentDraft.line === lineNo && commentDraft.side === (ln.side || "new")
+                                    return (
+                                      <div className="agent-diff-row" key={li}>
+                                        <div className={`agent-diff-line ${ln.kind}`}>
+                                          <span className="agent-diff-ln">{ln.kind === "del" ? (ln.oldNo ?? "") : (ln.newNo ?? ln.oldNo ?? "")}</span>
+                                          <span className="agent-diff-gutter">{ln.kind === "add" ? "+" : ln.kind === "del" ? "−" : ln.kind === "ctx" ? " " : "\u200b"}</span>
+                                          <span className="agent-diff-text">{ln.text || " "}</span>
+                                          {ln.kind !== "meta" && lineNo ? (
+                                            <button type="button" className="agent-diff-note-btn" aria-label="添加行内评论" title="添加行内审查意见" onClick={() => setCommentDraft(draftOpen ? null : { path: taskDiff.path, line: lineNo, side: ln.side || "new", body: "" })}>＋</button>
+                                          ) : null}
+                                        </div>
+                                        {lineComments.map((c) => (
+                                          <div className={`agent-diff-comment ${c.resolved ? "resolved" : ""}`} key={c.id}>
+                                            <div className="agent-diff-comment-meta"><span>第 {c.line} 行审查意见</span><span>{c.resolved ? "已解决" : "待处理"}</span></div>
+                                            <div className="agent-diff-comment-body">{c.body}</div>
+                                            <div className="agent-diff-comment-act">
+                                              <button type="button" disabled={commentBusy} onClick={() => void toggleCommentResolved(c)}>{c.resolved ? "重新打开" : "标为已解决"}</button>
+                                              <button type="button" disabled={commentBusy} onClick={() => void deleteDiffComment(c)}>删除</button>
+                                            </div>
+                                          </div>
+                                        ))}
+                                        {draftOpen && commentDraft && (
+                                          <div className="agent-diff-comment-edit">
+                                            <textarea className="input" rows={2} autoFocus placeholder={`写下第 ${commentDraft.line} 行的修改意见…`} value={commentDraft.body} onChange={(e) => setCommentDraft({ ...commentDraft, body: e.target.value })} />
+                                            <div className="agent-diff-comment-act">
+                                              <button type="button" className="btn small primary" disabled={commentBusy || !commentDraft.body.trim()} onClick={() => void addDiffComment()}>添加评论</button>
+                                              <button type="button" className="btn small ghost" onClick={() => setCommentDraft(null)}>取消</button>
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                            {taskDiff.status !== "modified" && taskDiff.can_rollback && taskDiff.diff && (
+                              <div className="small muted agent-diff-note">新增/删除文件没有可拆分的上下文，请用文件名旁的「还原」整体恢复。</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {t.rolled_back && <div className="agent-changes rolled"><span className="small muted">本次任务对工作区的改动已撤销，文件已恢复到任务开始前。</span></div>}
+                    {versionsTask === t.id && (
+                      <div className="agent-versions">
+                        <div className="agent-versions-head"><b>版本历史</b><span className="small muted">每次文件改动自动保存，可逐次恢复</span></div>
+                        {versionsLoading && <div className="small muted">加载版本中…</div>}
+                        {versionsErr && <div className="small" style={{ color: "var(--danger)" }}>{versionsErr}</div>}
+                        {!versionsLoading && versions.length === 0 && <div className="small muted">还没有保存任何版本（任务还没有改动文件）。</div>}
+                        {versions.map((v) => (
+                          <div className="agent-version-row" key={v.seq}>
+                            <span className={`badge ${v.baseline ? "" : "accent"}`}>{v.baseline ? "基线" : `版本 ${v.seq}`}</span>
+                            <span className="txt small" style={{ minWidth: 0 }}>{v.label}</span>
+                            <span className="small muted">{fmtDateTime(v.created_at)}</span>
+                            <button className="btn small ghost" disabled={versionsLoading} onClick={() => void restoreVersion(t.id, v.seq, v.label)}>恢复</button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {t.status === "done" && t.result && (
+                      <div className="agent-result"><Markdown text={t.result} /></div>
+                    )}
+                    {t.status === "error" && <div className="agent-error">任务失败：{t.error || "未知错误"}</div>}
+                    {t.status === "cancelled" && <div className="agent-cancelled">任务已停止。</div>}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="agent-composer">
+            {mention && mentionItems.length > 0 && (
+              <div className="agent-slash agent-mention" role="listbox" aria-label={mention.kind === "@" ? "引用工作区文件" : "调用工作区技能"}>
+                <div className="agent-slash-title">{mention.kind === "@" ? "@ 引用工作区文件作为上下文" : "$ 选择要调用的工作区技能"}</div>
+                {mentionItems.map((it) => (
+                  <button type="button" role="option" key={it.value} className="agent-slash-item" onMouseDown={(e) => { e.preventDefault(); insertMention(it.value) }}>
+                    <b>{mention.kind === "@" ? "@" + it.value : "$" + it.value}</b><span>{it.meta}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {input.startsWith("/") && !input.includes(" ") && !input.includes("\n") && (
+              <div className="agent-slash" role="listbox" aria-label="快捷指令">
+                <div className="agent-slash-title">工作区快捷指令 · 选择后补上任务内容</div>
+                {AGENT_COMMANDS.filter((c) => ("/" + c.cmd).includes(input.toLowerCase())).map((c) => (
+                  <button type="button" key={c.cmd} className="agent-slash-item" onClick={() => setInput(`/${c.cmd} `)}>
+                    <b>/{c.cmd}</b><span>{c.desc}</span>
+                  </button>
+                ))}
+                {AGENT_COMMANDS.filter((c) => ("/" + c.cmd).includes(input.toLowerCase())).length === 0 && (
+                  <div className="small muted agent-slash-empty">没有匹配的指令</div>
+                )}
+              </div>
+            )}
+            <div className="composer agent-composer-box">
+              <textarea
+                ref={agentTaRef}
+                value={input}
+                aria-label="描述工作区任务"
+                onChange={(e) => onInputChange(e.target.value)}
+                onKeyDown={onKeyDown}
+                placeholder={runningTask && !isolated ? "当前任务正在运行，可以等待完成、先停止，或打开「并行」再提交一个独立工作树任务…" : isolated ? "并行模式：同一线程会沿用未合并的独立工作树继续写，完成后可合并到主工作区…" : "描述你想完成的任务，例如：做一个番茄钟网页并验证…（Enter 发送，Shift+Enter 换行）"}
+                rows={2}
+                disabled={sending || (!!runningTask && !isolated)}
+              />
+              <div className="composer-bar agent-composer-bar">
+                <button type="button" className={`agent-exec-toggle ${mobileExecOpen ? "on" : ""}`} onClick={() => setMobileExecOpen((v) => !v)} aria-expanded={mobileExecOpen} aria-controls="agent-exec-controls" title="展开执行设置：确认方式、模型、角色、推理、目标与并行">
+                  <span>{mobileExecOpen ? "收起设置" : "执行设置"}</span>
+                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
+                </button>
+                <div id="agent-exec-controls" className={`agent-ctl-row ${mobileExecOpen ? "open" : ""}`}>
+                  <select className="agent-ctl" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as "auto" | "confirm" | "plan")} title="执行前确认方式" aria-label="执行前确认方式">
+                    <option value="auto">自动执行</option>
+                    <option value="confirm">写文件/命令前确认</option>
+                    <option value="plan">先规划（只读）</option>
+                  </select>
+                  <select className="agent-ctl" value={model} onChange={(e) => setModel(e.target.value)} title="执行模型" aria-label="执行模型">
+                    <option value="auto">自动选模型</option>
+                    {models.map((m) => <option key={m.id} value={m.id} disabled={m.available === false}>{m.name}{m.available === false ? `（${m.unavailable_reason || "暂不可用"}）` : m.mine ? "（我的）" : ""}</option>)}
+                  </select>
+                  <select className="agent-ctl" value={role} onChange={(e) => setRole(e.target.value)} title="智能体角色" aria-label="智能体角色">
+                    {(roles.length ? roles : [{ id: "general", name: "通用助手", description: "" }]).map((r) => <option key={r.id} value={r.id} title={r.description}>{r.name}</option>)}
+                  </select>
+                  <select className="agent-ctl" value={reasoning} onChange={(e) => setReasoning(e.target.value as "auto" | "low" | "medium" | "high")} title="推理强度：低更快，高会先调研、考虑边界并做完整验证" aria-label="推理强度">
+                    <option value="auto">推理·自动</option>
+                    <option value="low">推理·低</option>
+                    <option value="medium">推理·中</option>
+                    <option value="high">推理·高</option>
+                  </select>
+                  <button type="button" className={`agent-ctl-toggle ${goal ? "on" : ""}`} aria-pressed={goal} aria-label="目标模式" title="目标模式：围绕一个需要持续完成到验收的目标，先拆待办，逐步执行并验证，最多 40 轮，未完成不中途中止" onClick={() => setGoal((v) => !v)}>
+                    {goal ? "目标 ✓" : "目标"}
+                  </button>
+                  <button type="button" className={`agent-ctl-toggle ${isolated ? "on" : ""}`} aria-pressed={isolated} aria-label="并行工作树执行" title="并行：在独立 Git 工作树中运行，不影响主工作区；同一线程续写会沿用未合并的工作树并保留之前改动，新线程会新建工作树；完成后可合并回主工作区" onClick={() => setIsolated((v) => !v)}>
+                    {isolated ? "并行 ✓" : "并行"}
+                  </button>
+                </div>
+                {runningTask && !isolated ? (
+                  <button className="chip send" onClick={() => void cancelTask(runningTask.id)} title="停止任务"><IconStop /></button>
+                ) : (
+                  <button className="chip send" onClick={() => void send()} disabled={!input.trim() || sending} title={isolated ? "在独立工作树中发送并行任务" : "发送任务"}><IconSend /></button>
+                )}
+              </div>
+              <div className="small muted agent-underbar">Enter 发送 · @ 引用文件 · $ 调用技能 · / 快捷指令 · 目标 = 持续到验收 · 并行 = 独立工作树</div>
+            </div>
+            {notice && <div className="agent-notice">{notice}</div>}
+            {err && <div className="error-bar" role="alert">{err}</div>}
+          </div>
+        </section>
+
+        {mobilePanelOpen && !(sideTab === "preview" && preview) && <button type="button" className="agent-panel-mask" aria-label="收起底部面板" onClick={() => setMobilePanelOpen(false)} />}
+        <aside className={`agent-files ${sideTab === "preview" && preview ? "has-preview" : ""} ${splitTerm && preview && sideTab === "preview" ? "split" : ""} ${mobilePanelOpen ? "mobile-open" : ""}`}>
+          <button
+            type="button"
+            className="agent-sheet-grabber"
+            aria-label="下滑或点击收起底部面板"
+            title="收起面板"
+            onClick={() => setMobilePanelOpen(false)}
+            onTouchStart={(e) => { sheetDragYRef.current = e.touches[0]?.clientY ?? null }}
+            onTouchEnd={(e) => {
+              const start = sheetDragYRef.current
+              sheetDragYRef.current = null
+              const end = e.changedTouches[0]?.clientY
+              if (start != null && end != null && end - start > 34) setMobilePanelOpen(false)
+            }}
+          ><i aria-hidden="true" /></button>
+          <div className="agent-side-head agent-side-tabs">
+            <div className="side-tab-row">
+              <button className={sideTab === "files" ? "on" : ""} onClick={() => void openSideTab("files")}>产物</button>
+              <button className={sideTab === "preview" ? "on" : ""} onClick={() => void openSideTab("preview")} title="内置浏览器预览"><IconGlobe size={12} /> 预览{preview && <span className="preview-live-dot" aria-hidden="true" />}</button>
+              <button className={sideTab === "git" ? "on" : ""} onClick={() => void openSideTab("git")}>仓库</button>
+              <button className={sideTab === "terminal" ? "on" : ""} onClick={() => void openSideTab("terminal")}>终端</button>
+            </div>
+            <div className="row">
+              {sideTab === "files" && (
+                <button className="btn ghost small" onClick={() => void createWorkspaceFile()} title="新建文件" aria-label="新建文件"><IconPlus size={13} /></button>
+              )}
+              <button type="button" className="btn ghost small agent-panel-collapse" onClick={() => setMobilePanelOpen(false)} title="收起面板" aria-label="收起底部面板">收起</button>
+              <button className="btn ghost small" onClick={() => {
+                if (sideTab === "files") void loadFiles(true)
+                else if (sideTab === "preview") {
+                  if (previewFile) void openPreview(previewFile, true)
+                  else if (preview?.kind === "live") setLiveTick((t) => t + 1)
+                  else void loadFiles(true)
+                }
+                else if (sideTab === "git") void Promise.all([loadRuntime(), loadSites()])
+                else void loadRuntime()
+              }} title="刷新" aria-label="刷新产物或仓库"><IconRefresh size={13} /></button>
+            </div>
+          </div>
+          {sideTab === "files" && <div className="agent-file-list">
+            {files.length === 0 && <div className="empty">工作区还是空的。<br />任务生成的代码、文档和页面会出现在这里。</div>}
+            {visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith("."))).map((f) => {
+              const kind = fileKind(f)
+              return (
+                <div className={`agent-file ${preview?.path === f.path ? "on" : ""}`} key={f.path}>
+                  <button className="agent-file-main" onClick={() => void openPreview(f)} title={kind === "binary" ? "打开" : "在内置浏览器中预览"}>
+                    <span className="agent-file-name">{f.name}</span>
+                    <span className="agent-file-path">{f.path}</span>
+                    <span className="agent-file-size">{fmtSize(f.size)}</span>
+                    {kind === "html" && <span className="agent-file-kind">HTML</span>}
+                  </button>
+                  {kind !== "binary" && <button type="button" className="agent-file-preview-btn" onClick={() => void openPreview(f)} title={`在内置浏览器中预览 ${f.path}`} aria-label={`预览 ${f.path}`}>预览</button>}
+                  <a className="agent-file-dl" href={`/api/workspace/file?path=${encodeURIComponent(f.path)}&download=1`} download={f.name} title="下载"><IconDownload size={14} /></a>
+                  <button type="button" className="agent-file-dl agent-file-del" onClick={() => void deleteWorkspaceFile(f)} title="删除文件" aria-label={`删除 ${f.path}`}><IconTrash size={13} /></button>
+                </div>
+              )
+            })}
+          </div>}
+          {sideTab === "preview" && !preview && (
+            <div className="agent-preview-empty">
+              <div className="agent-preview-empty-mock" aria-hidden="true">
+                <div className="agent-browser-dots"><i /><i /><i /></div>
+                <div className="mock-address"><IconGlobe size={12} /> 内置浏览器</div>
+              </div>
+              <div className="agent-preview-empty-icon"><IconGlobe size={22} /></div>
+              <b>内置浏览器预览</b>
+              <p>打开 HTML、图片或 PDF，直接在这里渲染，不用下载或另开标签页。支持手机 / 平板视口、刷新、放大预览和选取页面元素。</p>
+              {previewableFiles.length > 0 ? (
+                <div className="agent-preview-quick">
+                  <span className="small muted">从产物打开</span>
+                  {previewableFiles.slice(0, 8).map((f) => (
+                    <button key={f.path} type="button" onClick={() => void openPreview(f)} title={f.path}>
+                      {fileKind(f) === "html" ? <IconGlobe size={12} /> : <IconFolder size={12} />}
+                      <span>{f.name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : <span className="small muted agent-preview-empty-tip">还没有可预览的产物，先让智能体生成一个网页。</span>}
+            </div>
+          )}
+          {sideTab === "preview" && preview && (
+            <div className={`agent-preview-shell ${splitTerm ? "split" : ""}`}>
+              <div className="agent-preview">
+                <div className="agent-browser-bar">
+                  <span className="agent-browser-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <div className="agent-browser-address" title={preview.kind === "live" && livePort !== null ? `http://localhost:${livePort}/` : `badseed://workspace/${preview.path}`}>
+                    <IconGlobe size={12} />
+                    <span>{preview.kind === "live" && livePort !== null ? `localhost:${livePort}/` : `badseed://workspace/${preview.path}`}</span>
+                    <em>{preview.kind === "live" ? "实时" : preview.kind === "html" ? "沙箱预览" : preview.kind === "text" ? "文本" : preview.kind === "image" ? "图片" : preview.kind === "pdf" ? "PDF" : "文件"}</em>
+                  </div>
+                  <div className="agent-browser-ops">
+                    <button type="button" className="agent-browser-icon" onClick={() => { if (preview.kind === "live") setLiveTick((t) => t + 1); else if (previewFile) void openPreview(previewFile, true) }} title="刷新预览" aria-label="刷新预览"><IconRefresh size={13} /></button>
+                    <button type="button" className="agent-browser-icon" onClick={openPreviewInNewWindow} title="在新标签页打开" aria-label="在新标签页打开"><IconExternal size={13} /></button>
+                    <button type="button" className={`agent-browser-icon ${previewWide ? "on" : ""}`} aria-pressed={previewWide} onClick={() => setPreviewWide((v) => !v)} title={previewWide ? "还原分栏" : "放大预览"} aria-label={previewWide ? "还原分栏" : "放大预览"}><IconExpand size={13} /></button>
+                    <button type="button" className="agent-browser-icon" onClick={closePreview} title="关闭预览" aria-label="关闭预览"><IconClose size={13} /></button>
+                  </div>
+                </div>
+                <div className="agent-preview-head">
+                  <span className="t" title={preview.path}>{preview.kind === "live" ? "实时预览 · " : ""}{preview.path}</span>
+                  {preview.kind === "html" && (
+                    <div className="agent-preview-tabs">
+                      <button className={preview.mode !== "source" ? "on" : ""} onClick={() => { setPreview({ ...preview, mode: "preview" }); setPicking(false) }}>预览</button>
+                      <button className={preview.mode === "source" ? "on" : ""} onClick={() => { setPreview({ ...preview, mode: "source" }); setPicking(false) }}>源码</button>
+                    </div>
+                  )}
+                  {preview.kind === "html" && preview.mode !== "source" && (
+                    <button type="button" className={`btn ghost small ${picking ? "on" : ""}`} aria-pressed={picking} aria-label="选取页面元素" title="点击后到页面上点一个元素，自动把元素位置和文字加入任务描述" onClick={togglePicking}>{picking ? "取消选取" : "选元素"}</button>
+                  )}
+                  {preview.kind === "html" && preview.mode !== "source" && previewFile && (
+                    <button type="button" className="btn ghost small" disabled={siteBusy} onClick={() => void publishPreviewSite()} aria-label="发布为网站" title="把当前 HTML 所在目录（需包含 index.html）发布成公开链接">发布网站</button>
+                  )}
+                  <button type="button" className={`btn ghost small ${splitTerm ? "on" : ""}`} aria-pressed={splitTerm} aria-label="终端与预览分屏" title="终端和预览并排显示，边运行命令边看页面效果" onClick={() => void toggleSplitTerm()}>{splitTerm ? "收起终端" : "分屏终端"}</button>
+                  {preview.kind !== "live" && <a className="btn ghost small" href={`/api/workspace/file?path=${encodeURIComponent(preview.path)}&download=1`} download title="下载"><IconDownload size={13} /></a>}
+                </div>
+                {(preview.kind === "live" || (preview.kind === "html" && preview.mode !== "source" && preview.url !== undefined)) && (
+                  <div className="agent-preview-devices" role="group" aria-label="预览设备尺寸">
+                    <span className="agent-preview-devices-label">视口</span>
+                    {([["auto", "适应"], ["mobile", "手机 390"], ["tablet", "平板 768"], ["desktop", "桌面 1100"]] as const).map(([w, label]) => (
+                      <button key={w} type="button" className={previewWidth === w ? "on" : ""} aria-pressed={previewWidth === w} onClick={() => setPreviewWidth(w)}>{label}</button>
+                    ))}
+                  </div>
+                )}
+                <div className={`agent-preview-body ${(preview.kind === "live" || (preview.kind === "html" && preview.mode !== "source")) ? "has-html" : ""}`}>
+                  {preview.loading && <div className="muted small agent-preview-loading">读取中…</div>}
+                  {preview.error && <div className="muted small agent-preview-error">{preview.error}</div>}
+                  {preview.kind === "image" && <img src={`/api/workspace/file?path=${encodeURIComponent(preview.path)}`} alt={preview.path} decoding="async" />}
+                  {preview.kind === "pdf" && <iframe src={`/api/workspace/file?path=${encodeURIComponent(preview.path)}`} title={preview.path} />}
+                  {preview.kind === "html" && preview.url !== undefined && preview.mode !== "source" && (
+                    <div className={`html-stage w-${previewWidth}`}>
+                      <iframe ref={previewFrameRef} className="html-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups" src={preview.url} title={preview.path} onLoad={() => { if (picking) previewFrameRef.current?.contentWindow?.postMessage({ __bsPickOn: true }, "*") }} />
+                    </div>
+                  )}
+                  {preview.kind === "live" && livePort !== null && (
+                    <div className={`html-stage w-${previewWidth}`}>
+                      <iframe key={`live-${livePort}-${liveTick}`} className="html-frame live-frame" sandbox="allow-scripts allow-same-origin allow-modals allow-forms allow-popups" src={`/api/workspace/preview/${livePort}/?t=${liveTick}`} title={`实时预览 ${preview.path}`} />
+                    </div>
+                  )}
+                  {(preview.kind === "text" || (preview.kind === "html" && preview.mode === "source")) && preview.text !== undefined && <pre>{preview.text}</pre>}
+                </div>
+              </div>
+              {splitTerm && (
+                <div className="agent-term-dock" aria-label="分屏终端">
+                  <div className="agent-side-head"><b>终端</b><button className="btn ghost small" onClick={() => void loadRuntime()} title="刷新终端"><IconRefresh size={13} /></button></div>
+                  <div className="repo-form term-dock-form">
+                    <input className="input" value={termCmd} onChange={(e) => setTermCmd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void startTerminal() }} placeholder="运行命令，例如 npm run dev" />
+                    <button className="btn small primary" disabled={rtBusy || !termCmd.trim()} onClick={() => void startTerminal()}>启动</button>
+                  </div>
+                  {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
+                  <div className="term-dock-list">
+                    {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty small">还没有后台任务。<br />启动一个命令边看预览边调试。</div>}
+                    {(rt?.terminals || []).map((t) => terminalCard(t))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {sideTab === "git" && (
+            <div className="agent-pane repo-pane">
+              {!rt && <div className="small muted">读取仓库状态…</div>}
+              {rt && !rt.git.git_ok && <div className="empty">当前环境没有安装 git。</div>}
+              {rt && rt.git.git_ok && !rt.git.is_repo && (
+                <div className="agent-pane-empty">
+                  <b>工作区还不是 Git 仓库</b>
+                  <p className="small muted">初始化后可以跟踪改动、提交快照、创建分支与工作树。</p>
+                  <button className="btn small" disabled={rtBusy} onClick={() => void gitPost("/api/workspace/git/init", {}, "已初始化仓库")}>初始化 Git 仓库</button>
+                </div>
+              )}
+              {rt && rt.git.is_repo && (
+                <>
+                  <div className="repo-head">
+                    <span className="badge accent">{rt.git.branch || "main"}</span>
+                    <span className={`repo-state ${rt.git.clean ? "clean" : "dirty"}`}>{rt.git.clean ? "工作区干净" : `${rt.git.files.length} 项改动`}</span>
+                    <span className="badge" title="沙箱隔离：命令只看到工作区和系统只读目录">沙箱 {rt.sandbox ? "已启用" : "降级"}</span>
+                  </div>
+                  {(rt.worktrees || []).filter((w) => !w.main).length > 0 && (
+                    <div className="repo-worktrees">
+                      <div className="small muted repo-wt-title">工作树（{rt.worktrees!.filter((w) => !w.main).length}）</div>
+                      {rt.worktrees!.filter((w) => !w.main).map((w) => {
+                        const name = w.path.replace(/^\.badseed\/worktrees\//, "")
+                        return (
+                          <div className="repo-worktree-row" key={w.path}>
+                            <span className="repo-wt-name" title={w.path}>{name}</span>
+                            <span className="small muted repo-wt-branch" title={w.branch}>{w.branch}</span>
+                            <button className="btn ghost small" disabled={rtBusy} onClick={() => void removeRepoWorktree(name)} title="移除这个工作树">移除</button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {rt.git.files.length > 0 && (
+                    <div className="repo-files">
+                      {rt.git.files.map((f) => (
+                        <button key={f.path} className={`repo-file ${diffPath === f.path ? "on" : ""}`} onClick={() => void loadDiff(f.path)} title="查看差异">
+                          <span className="repo-file-tag">{f.label}</span><span className="repo-file-path">{f.path}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {diffPath && (
+                    <div className="repo-diff">
+                      <div className="repo-diff-head"><span>差异 · {diffPath}</span><button className="btn ghost small" onClick={() => { setDiffPath(""); setDiffText("") }}><IconClose size={12} /></button></div>
+                      <pre>{diffText}</pre>
+                    </div>
+                  )}
+                  <div className="repo-form">
+                    <input className="input" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} placeholder="提交说明，例如：完成首页改版" />
+                    <button className="btn small primary" disabled={rtBusy || !commitMsg.trim()} onClick={() => { const m = commitMsg.trim(); setCommitMsg(""); void gitPost("/api/workspace/git/commit", { message: m }, "已提交") }}>提交全部改动</button>
+                  </div>
+                  <div className="repo-form">
+                    <input className="input" value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder="分支或工作树名称，例如 feature-a" />
+                    <div className="repo-btn-row">
+                      <button className="btn small" disabled={rtBusy || !branchName.trim()} onClick={() => { const n = branchName.trim(); void gitPost("/api/workspace/git/branch", { action: "create", name: n }, `已创建分支 ${n}`) }}>新建分支</button>
+                      <button className="btn small" disabled={rtBusy || !branchName.trim()} onClick={() => { const n = branchName.trim(); void gitPost("/api/workspace/git/branch", { action: "switch", name: n, create: true }, `已切换到 ${n}`) }}>切换/新建并切换</button>
+                      <button className="btn small" disabled={rtBusy || !branchName.trim()} onClick={() => { const n = branchName.trim(); void gitPost("/api/workspace/git/worktree", { action: "add", name: n }, "已创建工作树") }}>工作树</button>
+                    </div>
+                  </div>
+                  <button className="btn small ghost" onClick={() => void loadGitLog()}>{logText ? "收起提交记录" : "查看提交记录"}</button>
+                  {logText && <pre className="repo-log">{logText}</pre>}
+                  <div className="repo-lsp">
+                    <span className="small muted">语言服务器：</span>
+                    {(rt.lsp?.tools || []).map((t) => t.installed ? (
+                      <span key={t.key} className="lsp-chip on" title={t.path}>{t.name.split(" ")[0]}</span>
+                    ) : (
+                      <button key={t.key} type="button" className="lsp-chip off" disabled={!!lspBusy} onClick={() => void installLSP(t.key)} title={`未安装 ${t.name}，点击一键安装`}>
+                        {t.name.split(" ")[0]} · {lspBusy === t.key ? "安装中…" : "安装"}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <div className="repo-sites">
+                <div className="small muted repo-wt-title">已发布网站（{sites.length}）</div>
+                {sites.length === 0 && <div className="small muted">在左侧打开 HTML 预览后点「发布网站」，即可生成公开链接；目录更新会即时生效。</div>}
+                {sites.map((s) => (
+                  <div className="repo-site-row" key={s.id}>
+                    <div className="repo-site-main">
+                      <b title={s.title}>{s.title}</b>
+                      <a href={`/sites/${s.slug}/`} target="_blank" rel="noopener noreferrer" title="打开公开页面">{window.location.origin}/sites/{s.slug}/</a>
+                      <span className="small muted">目录：{s.path === "." ? "根目录" : s.path + "/"}</span>
+                    </div>
+                    <div className="repo-site-actions">
+                      <a className="btn ghost small" href={`/sites/${s.slug}/`} target="_blank" rel="noopener noreferrer">打开</a>
+                      <button type="button" className="btn ghost small" onClick={() => void copySiteLink(s)} title="复制公开链接">复制链接</button>
+                      <button type="button" className="btn ghost small" onClick={() => void renameSite(s)} title="修改网站名称">改名</button>
+                      <button type="button" className="btn ghost small" onClick={() => void unpublishSite(s)} title="取消发布，公开链接立即失效">取消发布</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
+            </div>
+          )}
+          {sideTab === "terminal" && (
+            <div className="agent-pane term-pane">
+              {preview && (
+                <div className="term-split-hint">
+                  <span className="small muted">已打开预览：{preview.path}</span>
+                  <button className="btn ghost small" onClick={() => { setSideTab("files"); if (!splitTerm) void toggleSplitTerm() }}>与预览并排</button>
+                </div>
+              )}
+              <div className="repo-form">
+                <input className="input" value={termCmd} onChange={(e) => setTermCmd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void startTerminal() }} placeholder="后台运行命令，例如 npm run dev" />
+                <button className="btn small primary" disabled={rtBusy || !termCmd.trim()} onClick={() => void startTerminal()}>启动</button>
+              </div>
+              <div className="term-options">
+                <label className="small muted term-check" title="勾选后保留标准输入，可在任务卡片下方逐行输入（适合 bash、python -i 等 REPL）">
+                  <input type="checkbox" checked={termInteractive} onChange={(e) => setTermInteractive(e.target.checked)} /> 交互输入
+                </label>
+                <button type="button" className="btn small ghost" aria-label="启动交互 Shell" disabled={rtBusy} onClick={() => void startInteractiveShell()} title="启动一个可逐行输入命令的 bash 会话">交互 Shell</button>
+              </div>
+              <p className="small muted term-tip">适合 dev server、watch、长构建；检测到本地端口会显示「实时预览」按钮，可直接在右侧看运行中的页面。</p>
+              {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
+              {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty">还没有后台任务。<br />启动一个长命令试试。</div>}
+              {(rt?.terminals || []).map((t) => terminalCard(t))}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  )
+}

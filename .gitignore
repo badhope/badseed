@@ -1,0 +1,35 @@
+# dependencies / build outputs
+web/node_modules/
+web/dist/
+server/bin/
+bin/
+badseed
+badseed-cli
+badseed-ops
+
+# local data, secrets, releases and backups (private repo only)
+.local/
+data/
+backups/
+*.db
+*.db-shm
+*.db-wal
+*.gz.enc
+.env
+.env.*
+!.env.example
+deploy/.env
+/screenshots/
+release/
+*.tgz
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
+__pycache__/
+*.pyc
+
+# build cache
+*.tsbuildinfo

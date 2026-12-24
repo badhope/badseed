@@ -1,0 +1,124 @@
+{
+  "shots": [
+    {
+      "name": "desktop-home",
+      "path": "/",
+      "viewport": [
+        1280,
+        900
+      ],
+      "mobile": false,
+      "selector": ".main",
+      "sha256": "989d614b9260",
+      "size": [
+        1020,
+        900
+      ]
+    },
+    {
+      "name": "desktop-tools",
+      "path": "/tools",
+      "viewport": [
+        1280,
+        900
+      ],
+      "mobile": false,
+      "selector": ".main",
+      "sha256": "b3315a3a73cf",
+      "size": [
+        1020,
+        900
+      ]
+    },
+    {
+      "name": "desktop-specialty",
+      "path": "/tools/specialties/exam-grader",
+      "viewport": [
+        1280,
+        900
+      ],
+      "mobile": false,
+      "selector": ".main",
+      "sha256": "ffd5b354f0ca",
+      "size": [
+        1020,
+        900
+      ]
+    },
+    {
+      "name": "desktop-settings-models",
+      "path": "/settings?tab=models",
+      "viewport": [
+        1280,
+        900
+      ],
+      "mobile": false,
+      "selector": ".main",
+      "sha256": "02ab08af42c1",
+      "size": [
+        1020,
+        900
+      ]
+    },
+    {
+      "name": "mobile-home",
+      "path": "/",
+      "viewport": [
+        390,
+        844
+      ],
+      "mobile": true,
+      "selector": null,
+      "sha256": "e08dbd1d2e96",
+      "size": [
+        390,
+        844
+      ]
+    },
+    {
+      "name": "mobile-library",
+      "path": "/library",
+      "viewport": [
+        390,
+        844
+      ],
+      "mobile": true,
+      "selector": null,
+      "sha256": "658834a0930a",
+      "size": [
+        390,
+        844
+      ]
+    },
+    {
+      "name": "mobile-tools",
+      "path": "/tools",
+      "viewport": [
+        390,
+        844
+      ],
+      "mobile": true,
+      "selector": null,
+      "sha256": "78961c9b638d",
+      "size": [
+        390,
+        844
+      ]
+    },
+    {
+      "name": "mobile-specialty",
+      "path": "/tools/specialties/exam-grader",
+      "viewport": [
+        390,
+        844
+      ],
+      "mobile": true,
+      "selector": null,
+      "sha256": "afa54b0625a1",
+      "size": [
+        390,
+        844
+      ]
+    }
+  ]
+}
