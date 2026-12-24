@@ -123,6 +123,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [checkMsg, setCheckMsg] = useState("")
   const [capProbes, setCapProbes] = useState<Record<string, { state: "testing" | "ok" | "err" | "off"; text: string }>>({})
   const [capProbeDetail, setCapProbeDetail] = useState("")
+  const [capReady, setCapReady] = useState(false)
   const [sttBase, setSttBase] = useState("")
   const [sttKey, setSttKey] = useState("")
   const [sttModel, setSttModel] = useState("")
@@ -272,8 +273,8 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
 
   useEffect(() => {
     void loadCmds()
-    void loadMyModels()
-    void loadCaps()
+    // 等模型与能力配置都返回后再允许逐项自检，避免加载间隙点「模型」被误判为未配置。
+    void Promise.allSettled([loadMyModels(), loadCaps()]).finally(() => setCapReady(true))
     void loadPay()
     // 从支付网关跳回来时会带 out_trade_no，自动确认一次到账
     const oid = new URLSearchParams(window.location.search).get("out_trade_no")
@@ -449,6 +450,10 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   async function probeCapability(kind: "service" | "model" | "vision" | "search" | "stt" | "tts", ctx?: { caps?: Capabilities | null; myModels?: MineModel[]; health?: { ok: boolean; version?: string; sandbox?: string } }) {
     const capsNow = ctx?.caps !== undefined ? ctx.caps : caps
     const mineNow = ctx?.myModels ?? myModels
+    if (!capReady && !ctx) {
+      setCapProbeDetail("配置还在加载中，请稍候再点一次")
+      return
+    }
     setCapProbe(kind, "testing", "")
     try {
       if (kind === "service") {
@@ -901,23 +906,23 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               <button type="button" className="btn small" onClick={() => void runSelfCheck()} disabled={checkBusy}>{checkBusy ? "自检中…" : "重新自检"}</button>
             </div>
             <div className="cap-self-grid">
-              <button type="button" className={`cap-self-item as-btn ${capProbes.service?.state === "ok" || (!capProbes.service && health?.ok) ? "ok" : health && !health.ok ? "off" : ""}`} onClick={() => void probeCapability("service")} disabled={capProbes.service?.state === "testing"} title="点击测试服务健康状态">
-                <i />服务：{capProbes.service?.state === "testing" ? "测试中…" : health ? (health.ok ? "在线" : "异常") : "点击测试"}{health?.version ? ` · v${health.version}` : ""}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.service?.state === "ok" || (!capProbes.service && health?.ok) ? "ok" : health && !health.ok ? "off" : ""}`} onClick={() => void probeCapability("service")} disabled={!capReady || capProbes.service?.state === "testing"} title="点击测试服务健康状态">
+                <i />服务：{!capReady || capProbes.service?.state === "testing" ? "加载中…" : health ? (health.ok ? "在线" : "异常") : "点击测试"}{capReady && health?.version ? ` · v${health.version}` : ""}
               </button>
-              <button type="button" className={`cap-self-item as-btn ${capProbes.model?.state === "ok" || (!capProbes.model && myModels.length > 0) ? "ok" : capProbes.model ? "off" : ""}`} onClick={() => void probeCapability("model")} disabled={capProbes.model?.state === "testing"} title="点击发一条真实对话测试模型">
-                <i />模型：{capProbes.model?.state === "testing" ? "测试中…" : myModels.length ? `${myModels.length} 个自带模型 · 点击测试` : "未配置 · 点击去添加"}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.model?.state === "ok" || (!capProbes.model && myModels.length > 0) ? "ok" : capProbes.model ? "off" : ""}`} onClick={() => void probeCapability("model")} disabled={!capReady || capProbes.model?.state === "testing"} title="点击发一条真实对话测试模型">
+                <i />模型：{!capReady || capProbes.model?.state === "testing" ? "加载中…" : myModels.length ? `${myModels.length} 个自带模型 · 点击测试` : "未配置 · 点击去添加"}
               </button>
-              <button type="button" className={`cap-self-item as-btn ${capProbes.vision?.state === "ok" || (!capProbes.vision && (myModels.some((m) => m.vision) || models.some((m) => m.available !== false && m.vision))) ? "ok" : "off"}`} onClick={() => void probeCapability("vision")} disabled={capProbes.vision?.state === "testing"} title="点击测试看图模型连接">
-                <i />看图：{capProbes.vision?.state === "testing" ? "测试中…" : (myModels.some((m) => m.vision) || models.some((m) => m.available !== false && m.vision)) ? "已配置 · 点击测试" : "未配置 · 点击去添加"}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.vision?.state === "ok" || (!capProbes.vision && (myModels.some((m) => m.vision) || models.some((m) => m.available !== false && m.vision))) ? "ok" : "off"}`} onClick={() => void probeCapability("vision")} disabled={!capReady || capProbes.vision?.state === "testing"} title="点击测试看图模型连接">
+                <i />看图：{!capReady || capProbes.vision?.state === "testing" ? "加载中…" : (myModels.some((m) => m.vision) || models.some((m) => m.available !== false && m.vision)) ? "已配置 · 点击测试" : "未配置 · 点击去添加"}
               </button>
-              <button type="button" className={`cap-self-item as-btn ${capProbes.search?.state === "ok" || (!capProbes.search && caps && (caps.platform.search.ready || caps.mine.search.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("search")} disabled={capProbes.search?.state === "testing"} title="点击真实搜索一次">
-                <i />联网搜索：{capProbes.search?.state === "testing" ? "测试中…" : caps ? (caps.platform.search.ready || caps.mine.search.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.search?.state === "ok" || (!capProbes.search && caps && (caps.platform.search.ready || caps.mine.search.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("search")} disabled={!capReady || capProbes.search?.state === "testing"} title="点击真实搜索一次">
+                <i />联网搜索：{!capReady || capProbes.search?.state === "testing" ? "加载中…" : caps ? (caps.platform.search.ready || caps.mine.search.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
               </button>
-              <button type="button" className={`cap-self-item as-btn ${capProbes.stt?.state === "ok" || (!capProbes.stt && caps && (caps.platform.stt.ready || caps.mine.stt.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("stt")} disabled={capProbes.stt?.state === "testing"} title="点击真实请求一次语音识别">
-                <i />语音识别：{capProbes.stt?.state === "testing" ? "测试中…" : caps ? (caps.platform.stt.ready || caps.mine.stt.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.stt?.state === "ok" || (!capProbes.stt && caps && (caps.platform.stt.ready || caps.mine.stt.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("stt")} disabled={!capReady || capProbes.stt?.state === "testing"} title="点击真实请求一次语音识别">
+                <i />语音识别：{!capReady || capProbes.stt?.state === "testing" ? "加载中…" : caps ? (caps.platform.stt.ready || caps.mine.stt.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
               </button>
-              <button type="button" className={`cap-self-item as-btn ${capProbes.tts?.state === "ok" || (!capProbes.tts && caps && (caps.platform.tts.ready || caps.mine.tts.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("tts")} disabled={capProbes.tts?.state === "testing"} title="点击真实合成一句短语音">
-                <i />语音合成：{capProbes.tts?.state === "testing" ? "测试中…" : caps ? (caps.platform.tts.ready || caps.mine.tts.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
+              <button type="button" className={`cap-self-item as-btn ${capProbes.tts?.state === "ok" || (!capProbes.tts && caps && (caps.platform.tts.ready || caps.mine.tts.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("tts")} disabled={!capReady || capProbes.tts?.state === "testing"} title="点击真实合成一句短语音">
+                <i />语音合成：{!capReady || capProbes.tts?.state === "testing" ? "加载中…" : caps ? (caps.platform.tts.ready || caps.mine.tts.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
               </button>
             </div>
             {capProbeDetail && <div className={`small cap-self-detail ${Object.values(capProbes).some((p) => p.state === "err" && p.text === capProbeDetail) ? "err" : ""}`} role="status">{capProbeDetail}</div>}
