@@ -26,6 +26,24 @@ type AgentChange = {
   status: "added" | "modified" | "deleted"
 }
 
+type AgentSubtask = {
+  id: string
+  parent_task_id: string
+  description?: string
+  mode: "read" | "write"
+  model?: string
+  model_name?: string
+  max_rounds?: number
+  status: "queued" | "running" | "done" | "error" | "cancelled"
+  result?: string
+  error?: string
+  rounds?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  created_at: number
+  finished_at?: number
+}
+
 type AgentTask = {
   id: string
   session_id: string
@@ -54,6 +72,7 @@ type AgentTask = {
   updated_at: number
   finished_at?: number
   events?: AgentEvent[]
+  subtasks?: AgentSubtask[]
 }
 
 type TaskCheckpoint = { key: string; label: string; state: "done" | "active" | "wait" | "stopped"; hint: string }
@@ -326,6 +345,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [isolated, setIsolated] = useState(false)
   const [mergeBusy, setMergeBusy] = useState("")
   const [discardBusy, setDiscardBusy] = useState("")
+  const [cancelingSubtask, setCancelingSubtask] = useState("")
   const [notice, setNotice] = useState("")
   const [tasks, setTasks] = useState<AgentTask[]>([])
   const [input, setInput] = useState("")
@@ -813,6 +833,20 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       await loadTasks(sessionId)
     } catch (e: any) {
       setErr(e.message || "取消失败")
+    }
+  }
+
+  async function cancelSubtask(taskId: string, subId: string) {
+    if (cancelingSubtask) return
+    setCancelingSubtask(subId)
+    setErr("")
+    try {
+      await api(`/api/agent/tasks/${taskId}/subtasks/${subId}/cancel`, { method: "POST", body: "{}" })
+      await loadTasks(sessionId)
+    } catch (e: any) {
+      setErr(e.message || "取消子智能体失败")
+    } finally {
+      setCancelingSubtask("")
     }
   }
 
@@ -1609,6 +1643,47 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                         </div>
                       )
                     })()}
+                    {(t.subtasks?.length || 0) > 0 && (
+                      <div className="agent-subtasks" aria-label="子智能体任务树">
+                        <div className="agent-subtasks-head">
+                          <b>子智能体任务 {t.subtasks!.length}</b>
+                          <span className="small muted">并行 / 后台委派，随主任务展示</span>
+                        </div>
+                        {t.subtasks!.map((sub) => {
+                          const subActive = sub.status === "queued" || sub.status === "running"
+                          const subRounds = sub.rounds ? `${sub.rounds}${sub.max_rounds ? `/${sub.max_rounds}` : ""} 轮` : (sub.max_rounds ? `最多 ${sub.max_rounds} 轮` : "")
+                          return (
+                            <div className={`agent-subtask ${sub.status}`} key={sub.id}>
+                              <div className="agent-subtask-head">
+                                <span className="agent-subtask-dot" aria-hidden="true" />
+                                <span className="agent-subtask-desc">{sub.description || "子任务"}</span>
+                                <span className={`agent-status ${sub.status}`}>{STATUS_LABEL[sub.status] || sub.status}</span>
+                                <span className="small muted">
+                                  {sub.mode === "write" ? "可写" : "只读"}
+                                  {sub.model_name ? ` · ${sub.model_name}` : ""}
+                                  {subRounds ? ` · ${subRounds}` : ""}
+                                  {(sub.prompt_tokens || sub.completion_tokens) ? ` · tokens ${sub.prompt_tokens || 0}/${sub.completion_tokens || 0}` : ""}
+                                </span>
+                                {subActive && (
+                                  <button className="btn small ghost" disabled={cancelingSubtask === sub.id} onClick={() => void cancelSubtask(t.id, sub.id)}>
+                                    {cancelingSubtask === sub.id ? "取消中…" : "取消"}
+                                  </button>
+                                )}
+                              </div>
+                              {sub.status === "done" && sub.result && (
+                                <details className="agent-subtask-details">
+                                  <summary>查看子智能体结果</summary>
+                                  <pre className="agent-subtask-out">{sub.result}</pre>
+                                </details>
+                              )}
+                              {sub.status !== "done" && (sub.error || (sub.status === "cancelled" && sub.result)) && (
+                                <pre className="agent-subtask-out error">{sub.error || sub.result}</pre>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
                     {(t.events || []).map((ev) => (
                       <div className={`agent-ev ${ev.status}`} key={ev.id}>
                         <div className="agent-ev-head">

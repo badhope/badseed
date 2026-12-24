@@ -375,6 +375,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/agent/tasks", a.loginOnly(a.handleAgentTaskCreate))
 	a.mux.HandleFunc("GET /api/agent/tasks/{id}", a.loginOnly(a.handleAgentTaskGet))
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/cancel", a.loginOnly(a.handleAgentTaskCancel))
+	a.mux.HandleFunc("POST /api/agent/tasks/{id}/subtasks/{sid}/cancel", a.loginOnly(a.handleAgentSubtaskCancel))
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/events/{eid}/approval", a.loginOnly(a.handleAgentTaskApproval))
 	a.mux.HandleFunc("GET /api/agent/tasks/{id}/diff", a.loginOnly(a.handleAgentTaskDiff))
 	a.mux.HandleFunc("GET /api/agent/tasks/{id}/comments", a.loginOnly(a.handleAgentTaskCommentsList))

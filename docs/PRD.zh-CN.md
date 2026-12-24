@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.4.3（2026-12-24）  
+版本：v1.4.4（2026-12-24）  
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -23,8 +23,8 @@
 | 模型与供应商 | 平台多渠道池与回退、用户自定义模型、模型健康探测（额度 / 鉴权 / 限流）、上下文与视觉属性、按模型单价计费 |
 | 会话与消息 | SSE 流式输出、停止、错误重试、版本回退、分支、置顶 / 归档 / 标签、全历史搜索、批量管理、分享、导出、对比 |
 | 上下文 | 系统与助手提示词、工具白名单、`AGENTS.md`、资料库 RAG、个人资料与相关记忆、附件 OCR、长上下文自动压缩与超长重试 |
-| 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；参数校验、输出截断、超时、只读与写操作审批分级；LSP 查询与自动格式化 |
-| 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
+| 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；`task` 支持同步/后台并行子智能体、独立模型与轮数/超时预算、`status/join/cancel/list` 与父子任务树；参数校验、输出截断、超时、只读与写操作审批分级；LSP 查询与自动格式化 |
+| 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派与后台并行（任务树、聚合、取消、独立预算）、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
 | 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；工作区根目录与项目约定文件 |
 | 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除、全量清空、隐私模式 |
 | 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
@@ -45,7 +45,7 @@
 
 ## 4.1 开发接入 API
 
-- 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks/{id}`、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、回滚、版本列表与恢复。
+- 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复。
 - 工作区：`GET /api/workspace/files`、`GET /api/workspace/file?path=`、`PUT /api/workspace/file`（原始字节或 JSON）、`DELETE /api/workspace/file?path=`、`POST /api/workspace/upload`（multipart，10MB）；禁止 `.badseed` 与路径逃逸。
 - 完成回调：创建任务时传公网 `callback_url`，响应返回一次性 `callback_secret`；终态后 POST `task.finished`，头含 `X-Badseed-Event` / `X-Badseed-Task` / `X-Badseed-Signature: sha256=HMAC(secret, body)`，失败重试 2 次，只投递一次。
 - 令牌作用域：`full` 全部接口；`tasks` 智能体任务写操作 + 工作区只读 + `me`/`models`；`read` 仅 GET/HEAD。仅支持 `Authorization: Bearer`（旧 `X-API-Key` 已移除）。

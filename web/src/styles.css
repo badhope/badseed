@@ -866,6 +866,19 @@ button.kb-link:hover { background: var(--bg-soft); }
 .agent-live { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
 .agent-live-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-weight: 600; margin-bottom: 4px; }
 .agent-live-caret { display: inline-block; width: 6px; height: 13px; background: var(--ink); margin-left: 2px; vertical-align: -2px; animation: blink 1s step-end infinite; }
+.agent-subtasks { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); background: var(--panel-2); }
+.agent-subtasks-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 7px; font-size: 12.5px; }
+.agent-subtasks-head b { color: var(--ink); font-weight: 600; }
+.agent-subtask { border: 1px solid var(--line-soft); border-radius: 11px; background: var(--panel); padding: 8px 10px; margin-top: 6px; }
+.agent-subtask.running, .agent-subtask.queued { border-color: var(--accent-line, var(--accent-soft)); }
+.agent-subtask-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; }
+.agent-subtask-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sub); flex: 0 0 auto; }
+.agent-subtask.running .agent-subtask-dot, .agent-subtask.queued .agent-subtask-dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.agent-subtask-desc { font-weight: 560; color: var(--ink); overflow-wrap: anywhere; }
+.agent-subtask-details { margin-top: 6px; }
+.agent-subtask-details summary { cursor: pointer; color: var(--sub); font-size: 11.5px; }
+.agent-subtask-out { margin: 6px 0 0; padding: 8px 9px; max-height: 180px; overflow: auto; background: var(--panel-2); border-radius: 8px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-subtask-out.error { color: var(--danger); }
 .agent-ev { display: flex; align-items: flex-start; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
 .agent-ev:last-child { border-bottom: 0; }
 .agent-ev-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
@@ -1143,6 +1156,7 @@ button.kb-link:hover { background: var(--bg-soft); }
   .agent-user .bubble { max-width: 88%; font-size: 14px; }
   .agent-run-head { padding: 9px 11px; }
   .agent-ev { padding: 8px 11px; }
+  .agent-subtasks { padding: 9px 11px; }
   .agent-result, .agent-changes, .agent-error, .agent-approval { padding-left: 11px; padding-right: 11px; }
   .agent-preview { max-height: 260px; }
 

@@ -110,6 +110,10 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_task ON agent_events(task_id, id);
 	if err := s.ensureWorkspaceSitesSchema(); err != nil {
 		return err
 	}
+	if err := s.ensureAgentSubtasksSchema(); err != nil {
+		return err
+	}
+	s.closeStaleAgentSubtasks()
 	return nil
 }
 

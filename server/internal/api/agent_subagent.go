@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -19,47 +20,98 @@ const writableSubagentSystemPrompt = `你是 Badseed 工作区里的可写子智
 你可以读取和修改工作区文件（write / edit / apply_patch / format），可以搜索、抓公开网页、运行只读诊断、生成代码地图；不能执行 shell 命令、不能做 Git 写入、不能操作后台终端、不能再委派子智能体。
 请先理解现有代码再动手，改动要小而准确，不要重写无关文件；完成后用简洁的中文汇报你改了哪些文件、关键改动是什么、还需要主智能体注意什么。`
 
+const (
+	defaultReadSubagentTimeout  = 3 * time.Minute
+	defaultWriteSubagentTimeout = 5 * time.Minute
+	maxSubagentTimeout          = 15 * time.Minute
+	maxSubagentRounds           = 24
+)
+
+// subagentRunOptions 是每次子智能体调用的独立预算：轮数上限与运行超时。
+type subagentRunOptions struct {
+	MaxRounds int
+	Timeout   time.Duration
+}
+
+// subagentResult 汇总一次子智能体执行的结果、用量和实际消耗轮次。
+type subagentResult struct {
+	Outcome agentToolOutcome
+	Usage   upstreamUsage
+	Rounds  int
+}
+
+func normalizeSubagentOptions(writable bool, opts subagentRunOptions) subagentRunOptions {
+	if opts.MaxRounds <= 0 {
+		if writable {
+			opts.MaxRounds = 12
+		} else {
+			opts.MaxRounds = 8
+		}
+	}
+	if opts.MaxRounds > maxSubagentRounds {
+		opts.MaxRounds = maxSubagentRounds
+	}
+	if opts.Timeout <= 0 {
+		if writable {
+			opts.Timeout = defaultWriteSubagentTimeout
+		} else {
+			opts.Timeout = defaultReadSubagentTimeout
+		}
+	}
+	if opts.Timeout > maxSubagentTimeout {
+		opts.Timeout = maxSubagentTimeout
+	}
+	if opts.Timeout < 5*time.Second {
+		opts.Timeout = 5 * time.Second
+	}
+	return opts
+}
+
+func (a *API) resolveSubagentModel(u store.User, am agentModel, modelID string) (agentModel, error) {
+	if id := strings.TrimSpace(modelID); id != "" {
+		m, err := a.resolveAgentModel(u, id)
+		if err != nil {
+			return am, err
+		}
+		return m, nil
+	}
+	return am, nil
+}
+
 // runReadOnlySubagent 执行一次只读子智能体调研（最多 8 轮工具调用），返回结论和用量。
 func (a *API) runReadOnlySubagent(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string) (agentToolOutcome, upstreamUsage) {
-	return a.runSubagent(parent, u, root, am, prompt, modelID, false)
+	r := a.runSubagentWithOptions(parent, u, root, am, prompt, modelID, false, subagentRunOptions{})
+	return r.Outcome, r.Usage
 }
 
 // runWritableSubagent 执行一次可写子智能体任务（最多 12 轮工具调用），可修改工作区文件。
 func (a *API) runWritableSubagent(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string) (agentToolOutcome, upstreamUsage) {
-	return a.runSubagent(parent, u, root, am, prompt, modelID, true)
+	r := a.runSubagentWithOptions(parent, u, root, am, prompt, modelID, true, subagentRunOptions{})
+	return r.Outcome, r.Usage
 }
 
-func (a *API) runSubagent(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string, writable bool) (agentToolOutcome, upstreamUsage) {
+func (a *API) runSubagentWithOptions(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string, writable bool, opts subagentRunOptions) (result subagentResult) {
 	var total upstreamUsage
-	summaryLabel0 := "子智能体调研"
-	if writable {
-		summaryLabel0 = "子智能体写入"
-	}
-	subModel := am
-	if id := strings.TrimSpace(modelID); id != "" {
-		m, merr := a.resolveAgentModel(u, id)
-		if merr != nil {
-			return agentToolOutcome{Summary: summaryLabel0, Output: "子智能体模型不可用：" + merr.Error(), IsError: true}, total
-		}
-		subModel = m
-	}
-	timeout := 3 * time.Minute
-	if writable {
-		timeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	sys := subagentSystemPrompt
+	opts = normalizeSubagentOptions(writable, opts)
 	summaryLabel := "子智能体调研"
 	allowed := planReadOnlyTools
-	maxRounds := 8
+	sys := subagentSystemPrompt
 	if writable {
-		sys = writableSubagentSystemPrompt
 		summaryLabel = "子智能体写入"
 		allowed = writableSubagentTools
-		maxRounds = 12
+		sys = writableSubagentSystemPrompt
 	}
+	result.Outcome.Summary = summaryLabel
+
+	subModel, merr := a.resolveSubagentModel(u, am, modelID)
+	if merr != nil {
+		result.Outcome.Output = "子智能体模型不可用：" + merr.Error()
+		result.Outcome.IsError = true
+		return result
+	}
+	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
+	defer cancel()
+
 	if raw, err := workspace.Read(root, "AGENTS.md", 1, 300); err == nil && strings.TrimSpace(raw) != "" {
 		sys += "\n\n工作区 AGENTS.md 约定（摘要）：\n" + truncRunes(raw, 4000)
 	}
@@ -75,7 +127,7 @@ func (a *API) runSubagent(parent context.Context, u store.User, root string, am 
 		{"role": "system", "content": sys},
 		{"role": "user", "content": prompt},
 	}
-	allDefs := a.agentToolDefsFor(writable == false, false)
+	allDefs := a.agentToolDefsFor(!writable, false)
 	defs := make([]agentToolDef, 0, len(allDefs))
 	for _, d := range allDefs {
 		name, _ := d.Function["name"].(string)
@@ -84,18 +136,31 @@ func (a *API) runSubagent(parent context.Context, u store.User, root string, am 
 		}
 	}
 	var final string
-	for round := 1; round <= maxRounds; round++ {
+	hitLimit := true
+	for round := 1; round <= opts.MaxRounds; round++ {
+		result.Rounds = round
 		if ctx.Err() != nil {
-			return agentToolOutcome{Summary: summaryLabel, Output: summaryLabel + "超时或已中断", IsError: true}, total
+			result.Outcome.Output = subagentInterruptedMessage(parent, ctx)
+			result.Outcome.IsError = true
+			result.Usage = total
+			return result
 		}
 		content, calls, usage, _, err := a.agentComplete(ctx, subModel, msgs, defs, nil)
 		total.PromptTokens += usage.PromptTokens
 		total.CompletionTokens += usage.CompletionTokens
 		if err != nil {
-			return agentToolOutcome{Summary: summaryLabel, Output: "子智能体调用失败：" + friendlyAgentError(err), IsError: true}, total
+			if ctx.Err() != nil {
+				result.Outcome.Output = subagentInterruptedMessage(parent, ctx)
+			} else {
+				result.Outcome.Output = "子智能体调用失败：" + friendlyAgentError(err)
+			}
+			result.Outcome.IsError = true
+			result.Usage = total
+			return result
 		}
 		if len(calls) == 0 {
 			final = strings.TrimSpace(content)
+			hitLimit = false
 			break
 		}
 		tcs := make([]map[string]any, 0, len(calls))
@@ -110,6 +175,12 @@ func (a *API) runSubagent(parent context.Context, u store.User, root string, am 
 		}
 		msgs = append(msgs, map[string]any{"role": "assistant", "content": content, "tool_calls": tcs})
 		for _, call := range calls {
+			if ctx.Err() != nil {
+				result.Outcome.Output = subagentInterruptedMessage(parent, ctx)
+				result.Outcome.IsError = true
+				result.Usage = total
+				return result
+			}
 			name := call.Function.Name
 			var args map[string]any
 			raw := strings.TrimSpace(call.Function.Arguments)
@@ -132,8 +203,31 @@ func (a *API) runSubagent(parent context.Context, u store.User, root string, am 
 			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": truncRunes(out.Output, 12000)})
 		}
 	}
+	result.Usage = total
+	if ctx.Err() != nil && final == "" {
+		result.Outcome.Output = subagentInterruptedMessage(parent, ctx)
+		result.Outcome.IsError = true
+		return result
+	}
+	if final == "" && hitLimit {
+		result.Outcome.Output = fmt.Sprintf("子智能体达到最大工具轮次（%d 轮）仍未给出最终结论；可调大 max_rounds 或把任务拆小。", opts.MaxRounds)
+		result.Outcome.IsError = true
+		return result
+	}
 	if final == "" {
 		final = "子智能体完成了任务，但没有返回文字结论。"
 	}
-	return agentToolOutcome{Summary: summaryLabel, Output: truncRunes(final, 8000)}, total
+	result.Outcome.Output = truncRunes(final, 8000)
+	return result
+}
+
+// subagentInterruptedMessage 区分主任务取消、子任务被取消与子任务自身超时，便于调用方决定状态。
+func subagentInterruptedMessage(parent, ctx context.Context) string {
+	if parent != nil && parent.Err() != nil {
+		return "子智能体已取消：主任务已结束或取消"
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "子智能体运行超时，已中止"
+	}
+	return "子智能体已取消"
 }

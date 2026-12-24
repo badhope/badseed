@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"badseed.local/internal/config"
@@ -54,7 +55,7 @@ const agentSystemPrompt = `你是 Badseed 工作区里的智能体，在自己�
 - git_read：只读查看 Git 状态、差异（diff）、提交日志、分支与工作树列表
 - git_write：初始化仓库、提交、创建/切换分支、创建/移除工作树（需用户确认时先走确认）
 - terminal：在后台启动长任务（如 dev server、watch、长构建），查询日志、列出和停止；适合不能阻塞的任务
-- task：把调研或独立子任务委派给子智能体；mode=read（默认）只能读与搜索，mode=write 可修改工作区文件但不能执行 shell 命令
+- task：把调研或独立子任务委派给子智能体；mode=read（默认）只能读与搜索，mode=write 可修改工作区文件但不能执行 shell 命令。同步调用直接返回结论；设置 background=true 会立即返回子任务 ID，之后用 action=status 查看进度、action=join 等待并取回结果、action=cancel 取消、action=list 列出本任务全部子智能体；可在同一轮并行启动多个后台子智能体，每个子任务可独立指定 model、max_rounds、timeout_seconds；主任务结束前请 join 需要的结果（未完成的子智能体会随主任务结束自动取消），并行写文件需给各子智能体分配互不重叠的文件范围
 - skill：读取工作区 skills/<名字>/SKILL.md 里的技能说明（系统提示里会列出可用技能）
 - mcp__ 开头的工具：来自工作区 .mcp.json、插件或系统内置的 MCP 服务，按需调用；其中 mcp__browser__* 为内置官方 Playwright MCP 浏览器工具，可直接打开网页、点击、输入、截图并读取页面快照，截图会保存到工作区 browser-output/，优先用它做网页与前端实际验收
 
@@ -277,7 +278,7 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "diagnose", "description": "项目诊断（只读）：按工作区文件类型运行 Go vet、TypeScript 类型检查、Python 语法检查与 JSON 解析检查，返回问题列表", "parameters": obj(map[string]any{"path": str("可选，只检查某个子目录或文件")})}},
 		{Type: "function", Function: map[string]any{"name": "lsp", "description": "通过语言服务器（LSP）做只读代码查询：status 查看可用语言服务器、diagnostics 语法/类型诊断、hover 悬停说明、definition 跳转定义、references 查找引用、completion 代码补全；未安装语言服务器时先用 diagnose", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diagnostics", "hover", "definition", "references", "completion"}, "description": "查询类型，默认 diagnostics"}, "path": str("文件相对路径（status 可省略）"), "line": num("可选，行号，从 1 开始（hover / definition / references / completion 用）"), "column": num("可选，列号，从 1 开始")})}},
 		{Type: "function", Function: map[string]any{"name": "format", "description": "自动格式化工作区里的一个文件或目录（优先用语言服务器，其次 gofmt / prettier / ruff / black，JSON 用内置格式化，其余做基础整理）", "parameters": obj(map[string]any{"path": str("文件或目录相对路径，默认整个工作区 .")})}},
-		{Type: "function", Function: map[string]any{"name": "task", "description": "把子任务委派给子智能体：mode=read（默认）只读调研；mode=write 可读写工作区文件（不能执行 shell 或 Git 写入），返回结论", "parameters": obj(map[string]any{"description": str("一句话说明这次子任务的目的"), "prompt": str("交给子智能体的完整问题与需要查看/修改的范围"), "mode": map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "read 只读调研（默认）；write 可修改工作区文件"}, "model": str("可选，指定子智能体使用的模型 ID（见系统提示的可用子智能体模型）；留空沿用当前模型")}, "description", "prompt")}},
+		{Type: "function", Function: map[string]any{"name": "task", "description": "把子任务委派给子智能体，支持同步/后台执行与任务管理。action=run（默认）：同步执行并返回结论；background=true 时改为后台启动、立即返回子任务 ID，可在同一轮并行启动多个。action=status：查看某个 id 的进度，或省略 id 列出全部子智能体。action=join：等待 id/ids 完成并取回结果（可一次聚合多个）。action=cancel：取消 id/ids。action=list：列出当前任务全部子智能体。mode=read 只读调研，mode=write 可读写工作区文件（不能执行 shell 或 Git 写入，与主任务共用工作区，并行写文件需划分互不重叠的文件范围）。", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"run", "status", "join", "cancel", "list"}, "description": "操作类型，默认 run；查询/等待/取消/列表时可省略 prompt"}, "description": str("一句话说明这次子任务的目的（run 时用）"), "prompt": str("交给子智能体的完整问题与需要查看/修改的范围（run 时必填）"), "mode": map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "read 只读调研（默认）；write 可修改工作区文件"}, "model": str("可选，指定子智能体使用的模型 ID（见系统提示的可用子智能体模型）；留空沿用当前模型"), "background": boolp("仅 action=run 时有效：true 表示后台启动并立即返回子任务 ID"), "id": str("子智能体任务 ID（action=status/join/cancel 时用）"), "ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选，一次传入多个子智能体任务 ID（action=join/cancel 时合并等待或取消）"}, "max_rounds": num("可选，该子智能体最多工具轮次，默认只读 8 / 可写 12，上限 24"), "timeout_seconds": num("可选，该子智能体最长运行秒数，默认只读 180 / 可写 300，上限 900")})}},
 		{Type: "function", Function: map[string]any{"name": "repomap", "description": "生成代码地图：列出工作区文件、行数与顶层符号，可按关键词过滤；适合先了解项目再深入读文件", "parameters": obj(map[string]any{"query": str("可选，关键词；填了就看匹配的文件和行"), "path": str("可选，只分析某个子目录")})}},
 		{Type: "function", Function: map[string]any{"name": "git_read", "description": "只读查看工作区 Git 信息：status（默认）、diff、log、branch_list、worktree_list", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diff", "log", "branch_list", "worktree_list"}}, "path": str("可选，diff 只看某个文件"), "staged": map[string]any{"type": "boolean", "description": "可选，diff 是否看已暂存内容"}, "limit": num("可选，log 条数，默认 10")})}},
 		{Type: "function", Function: map[string]any{"name": "git_write", "description": "修改 Git 仓库：init、commit、branch_create、branch_switch、worktree_add、worktree_remove", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"init", "commit", "branch_create", "branch_switch", "worktree_add", "worktree_remove"}}, "message": str("commit 时的提交说明"), "name": str("分支名或工作树名称"), "create": map[string]any{"type": "boolean", "description": "branch_switch 时不存在则创建"}})}},
@@ -878,6 +879,29 @@ func agentToolSummary(name string, args map[string]any) string {
 		}
 		return "格式化工作区"
 	case "task":
+		act := strings.ToLower(argStr(args, "action"))
+		switch act {
+		case "status":
+			if id := argStr(args, "id"); id != "" {
+				return "子智能体状态 · " + truncRunes(id, 16)
+			}
+			return "子智能体列表"
+		case "list":
+			return "子智能体列表"
+		case "join":
+			if id := argStr(args, "id"); id != "" {
+				return "等待子智能体 · " + truncRunes(id, 16)
+			}
+			return "等待子智能体"
+		case "cancel":
+			if id := argStr(args, "id"); id != "" {
+				return "取消子智能体 · " + truncRunes(id, 16)
+			}
+			return "取消子智能体"
+		}
+		if argBool(args, "background") {
+			return "子智能体 · " + truncRunes(argStr(args, "description"), 28) + "（后台）"
+		}
 		return "子智能体 · " + truncRunes(argStr(args, "description"), 28)
 	case "skill":
 		return "加载技能 " + argStr(args, "name")
@@ -1493,6 +1517,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	_, _ = runPlugins("task.start", "", nil, task.Prompt)
 
 	var totalPrompt, totalCompletion int
+	var bgPrompt, bgCompletion atomic.Int64
 	var estPrompt, estCompletion int
 	var provID string
 	gotModelResponse := false
@@ -1510,8 +1535,8 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		stats := map[string]any{
 			"model":             am.ID,
 			"own":               am.Own,
-			"prompt_tokens":     totalPrompt,
-			"completion_tokens": totalCompletion,
+			"prompt_tokens":     totalPrompt + int(bgPrompt.Load()),
+			"completion_tokens": totalCompletion + int(bgCompletion.Load()),
 			"est_prompt":        estPrompt,
 			"est_completion":    estCompletion,
 			"rounds":            rounds,
@@ -1530,11 +1555,11 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		if billed || am.Own {
 			return
 		}
-		if !gotModelResponse && totalPrompt == 0 && totalCompletion == 0 {
+		pt, ct := totalPrompt+int(bgPrompt.Load()), totalCompletion+int(bgCompletion.Load())
+		if !gotModelResponse && pt == 0 && ct == 0 {
 			return
 		}
 		billed = true
-		pt, ct := totalPrompt, totalCompletion
 		if pt == 0 {
 			pt = estPrompt
 		}
@@ -1551,6 +1576,8 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 	}
 	defer billUsage()
+	// 必须在 billUsage 之后注册（先于计费执行）：主任务退出时停止并等待后台子智能体，确保其 token 计入本任务。
+	defer a.drainAgentSubtasks(task.ID)
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[agent] task %s panic: %v\n%s", task.ID, rec, debug.Stack())
@@ -1810,27 +1837,13 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 
 			var out agentToolOutcome
 			if name == "task" {
-				desc := strings.TrimSpace(argStr(args, "description"))
-				subPrompt := strings.TrimSpace(argStr(args, "prompt"))
-				subModelArg := strings.TrimSpace(argStr(args, "model"))
-				if subPrompt == "" {
-					out = agentToolOutcome{Summary: summary, Output: "缺少 prompt", IsError: true}
-				} else {
-					var subUsage upstreamUsage
-					if argStr(args, "mode") == "write" {
-						out, subUsage = a.runWritableSubagent(ctx, u, root, am, subPrompt, subModelArg)
-					} else {
-						out, subUsage = a.runReadOnlySubagent(ctx, u, root, am, subPrompt, subModelArg)
-					}
-					totalPrompt += subUsage.PromptTokens
-					totalCompletion += subUsage.CompletionTokens
-					if desc != "" {
-						out.Summary = "子智能体 · " + truncRunes(desc, 28)
-					}
-					if subModelArg != "" && !out.IsError {
-						out.Summary += " · " + truncRunes(subModelArg, 24)
-					}
-				}
+				var subUsage upstreamUsage
+				out, subUsage = a.execTaskTool(ctx, task.ID, u, root, am, args, func(pt, ct int) {
+					bgPrompt.Add(int64(pt))
+					bgCompletion.Add(int64(ct))
+				})
+				totalPrompt += subUsage.PromptTokens
+				totalCompletion += subUsage.CompletionTokens
 			} else if binding != nil {
 				out = execMCPTool(ctx, binding, args)
 			} else {
@@ -1939,8 +1952,17 @@ func (a *API) handleAgentTasks(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	out := make([]map[string]any, 0, len(list))
+	ids := make([]string, 0, len(list))
 	for _, t := range list {
 		out = append(out, a.agentTaskMap(u, t))
+		ids = append(ids, t.ID)
+	}
+	if subMap, err := a.st.ListAgentSubtasksByParentIDs(u.ID, ids); err == nil {
+		for i, t := range list {
+			if subs := subMap[t.ID]; len(subs) > 0 {
+				out[i]["subtasks"] = subs
+			}
+		}
 	}
 	writeJSON(w, 200, map[string]any{"tasks": out})
 }
@@ -1951,7 +1973,26 @@ func (a *API) handleAgentTaskGet(w http.ResponseWriter, r *http.Request, u store
 		writeErr(w, 404, "任务不存在")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"task": a.agentTaskMap(u, t)})
+	tm := a.agentTaskMap(u, t)
+	if subs, err := a.st.ListAgentSubtasks(t.ID); err == nil && len(subs) > 0 {
+		tm["subtasks"] = subs
+	}
+	writeJSON(w, 200, map[string]any{"task": tm})
+}
+
+func (a *API) handleAgentSubtaskCancel(w http.ResponseWriter, r *http.Request, u store.User) {
+	taskID := r.PathValue("id")
+	subID := r.PathValue("sid")
+	if _, err := a.st.GetAgentTask(u.ID, taskID); err != nil {
+		writeErr(w, 404, "任务不存在")
+		return
+	}
+	sub, msg, err := a.cancelSubtask(r.Context(), u, taskID, subID)
+	if err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "message": msg, "subtask": sub})
 }
 
 func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u store.User) {
