@@ -276,6 +276,19 @@ func (l *LoginLimiter) CheckLoginRateLimit(account string) bool {
 	}
 }
 
+func TestFriendlyEmbeddingHTTPError(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{400, "embedding 模型"}, {401, "鉴权失败"}, {404, "/embeddings"}, {429, "额度不足"}, {503, "暂时不可用"},
+	} {
+		if got := friendlyEmbeddingHTTPError(tc.status, nil); !strings.Contains(got, tc.want) {
+			t.Fatalf("status %d: got %q want %q", tc.status, got, tc.want)
+		}
+	}
+}
+
 func TestParseEmbeddingResponseFormats(t *testing.T) {
 	vecs, err := parseEmbeddingResponse([]byte(`{"data":[{"index":1,"embedding":[0,1]},{"index":0,"embedding":[1,0]}]}`), 2)
 	if err != nil || len(vecs) != 2 || vecs[0][0] != 1 || vecs[1][1] != 1 {

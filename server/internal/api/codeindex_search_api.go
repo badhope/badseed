@@ -224,9 +224,27 @@ func (a *API) embedTextsOpenAI(ctx context.Context, m store.UserModel, modelName
 		return nil, errors.New("连不上 embedding 接口，请检查地址")
 	}
 	if resp.StatusCode != 200 {
-		return nil, errors.New(friendlyOwnModelHTTPError(resp.StatusCode, raw))
+		return nil, errors.New(friendlyEmbeddingHTTPError(resp.StatusCode, raw))
 	}
 	return parseEmbeddingResponse(raw, len(texts))
+}
+
+// friendlyEmbeddingHTTPError 与对话接口的错误提示分开，避免把 embedding 失败误报成“模型不支持对话接口”。
+func friendlyEmbeddingHTTPError(status int, raw []byte) string {
+	low := strings.ToLower(string(raw))
+	switch {
+	case status == 401 || status == 403 || strings.Contains(low, "invalid api key") || strings.Contains(low, "authentication"):
+		return "鉴权失败：API Key 无效、已过期，或没有访问这个 embedding 模型的权限"
+	case status == 404 || strings.Contains(low, "model_not_found") || strings.Contains(low, "does not exist"):
+		return "接口或模型不存在：请确认模型服务支持 /embeddings 接口（接口地址通常以 /v1 结尾），且模型 ID 是 embedding 模型"
+	case status == 429 || strings.Contains(low, "insufficient_quota") || strings.Contains(low, "rate limit") || strings.Contains(low, "quota"):
+		return "embedding 接口提示额度不足或请求过于频繁，请检查该平台的余额/限流后重试"
+	case status >= 500:
+		return fmt.Sprintf("embedding 接口暂时不可用（HTTP %d），请稍后重试", status)
+	case status == 400:
+		return "embedding 接口拒绝了请求（HTTP 400）：请确认填写的模型 ID 是 embedding 模型并支持 /embeddings 接口，同时检查代码块长度是否超出模型限制"
+	}
+	return fmt.Sprintf("embedding 接口返回异常（HTTP %d），请检查接口地址、embedding 模型 ID 与 Key", status)
 }
 
 func parseEmbeddingResponse(raw []byte, expect int) ([][]float32, error) {
