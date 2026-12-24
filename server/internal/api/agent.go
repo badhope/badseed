@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"badseed.local/internal/codeindex"
 	"badseed.local/internal/config"
 	"badseed.local/internal/execpolicy"
 	"badseed.local/internal/mcpclient"
@@ -51,7 +52,8 @@ const agentSystemPrompt = `你是 Badseed 工作区里的智能体，在自己�
 - websearch：联网搜索公开网页（按用户的搜索来源配置），返回标题、链接与摘要；需要完整内容时再用 webfetch 抓取
 - webfetch：抓取公网 http/https 网页或文本内容，返回可读正文（不能访问内网/本机地址）
 - diagnose：项目诊断，自动按语言运行只读检查（Go vet、TypeScript 类型检查、Python 语法、JSON 解析），返回问题列表
-- repomap：生成工作区代码地图（文件、行数、顶层符号），可按关键词过滤；适合快速了解项目结构
+- repomap：基于代码索引生成升级版代码地图：自动增量更新索引，输出项目概览、模块摘要、入口文件、测试映射、热点调用/依赖与文件符号（可按关键词与子目录过滤）；适合先了解项目再精确定位
+- codeindex：基于 tree-sitter 的增量代码索引（Go / TypeScript / TSX / JavaScript / Python）：build 按文件 hash 增量构建并持久化符号、调用/类型引用和 import 到 SQLite；status 查看索引状态；symbols 按名称与路径查定义；refs 查调用/类型引用位置；imports 查模块依赖。大项目先用 build，再配合 repomap / read / grep 精确定位
 - git_read：只读查看 Git 状态、差异（diff）、提交日志、分支与工作树列表
 - git_write：初始化仓库、提交、创建/切换分支、创建/移除工作树（需用户确认时先走确认）
 - terminal：在后台启动长任务（如 dev server、watch、长构建），查询日志、列出和停止；适合不能阻塞的任务
@@ -254,12 +256,12 @@ func (a *API) agentEndpoints(am agentModel) []toolEndpoint {
 // planReadOnlyTools 是只读模式与子智能体允许使用的工具集合。
 var planReadOnlyTools = map[string]bool{
 	"ls": true, "read": true, "grep": true, "glob": true, "websearch": true, "webfetch": true, "skill": true, "diagnose": true, "lsp": true, "task": true, "todowrite": true,
-	"repomap": true, "git_read": true,
+	"repomap": true, "codeindex": true, "git_read": true,
 }
 
 // writableSubagentTools 是 mode=write 子智能体可用的工具集合：能读写文件，但不能执行 shell / Git 写入 / 终端。
 var writableSubagentTools = map[string]bool{
-	"ls": true, "read": true, "grep": true, "glob": true, "websearch": true, "webfetch": true, "skill": true, "diagnose": true, "lsp": true, "repomap": true,
+	"ls": true, "read": true, "grep": true, "glob": true, "websearch": true, "webfetch": true, "skill": true, "diagnose": true, "lsp": true, "repomap": true, "codeindex": true,
 	"write": true, "edit": true, "apply_patch": true, "format": true,
 }
 
@@ -290,7 +292,8 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "lsp", "description": "通过语言服务器（LSP）做只读代码查询：status 查看可用语言服务器、diagnostics 语法/类型诊断、hover 悬停说明、definition 跳转定义、references 查找引用、completion 代码补全；未安装语言服务器时先用 diagnose", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diagnostics", "hover", "definition", "references", "completion"}, "description": "查询类型，默认 diagnostics"}, "path": str("文件相对路径（status 可省略）"), "line": num("可选，行号，从 1 开始（hover / definition / references / completion 用）"), "column": num("可选，列号，从 1 开始")})}},
 		{Type: "function", Function: map[string]any{"name": "format", "description": "自动格式化工作区里的一个文件或目录（优先用语言服务器，其次 gofmt / prettier / ruff / black，JSON 用内置格式化，其余做基础整理）", "parameters": obj(map[string]any{"path": str("文件或目录相对路径，默认整个工作区 .")})}},
 		{Type: "function", Function: map[string]any{"name": "task", "description": "把子任务委派给子智能体，支持同步/后台执行与任务管理。action=run（默认）：同步执行并返回结论；background=true 时改为后台启动、立即返回子任务 ID，可在同一轮并行启动多个。action=status：查看某个 id 的进度，或省略 id 列出全部子智能体。action=join：等待 id/ids 完成并取回结果（可一次聚合多个）。action=cancel：取消 id/ids。action=list：列出当前任务全部子智能体。mode=read 只读调研，mode=write 可读写工作区文件（不能执行 shell 或 Git 写入，与主任务共用工作区，并行写文件需划分互不重叠的文件范围）。", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"run", "status", "join", "cancel", "list"}, "description": "操作类型，默认 run；查询/等待/取消/列表时可省略 prompt"}, "description": str("一句话说明这次子任务的目的（run 时用）"), "prompt": str("交给子智能体的完整问题与需要查看/修改的范围（run 时必填）"), "mode": map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "read 只读调研（默认）；write 可修改工作区文件"}, "model": str("可选，指定子智能体使用的模型 ID（见系统提示的可用子智能体模型）；留空沿用当前模型"), "background": boolp("仅 action=run 时有效：true 表示后台启动并立即返回子任务 ID"), "id": str("子智能体任务 ID（action=status/join/cancel 时用）"), "ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选，一次传入多个子智能体任务 ID（action=join/cancel 时合并等待或取消）"}, "max_rounds": num("可选，该子智能体最多工具轮次，默认只读 8 / 可写 12，上限 24"), "timeout_seconds": num("可选，该子智能体最长运行秒数，默认只读 180 / 可写 300，上限 900")})}},
-		{Type: "function", Function: map[string]any{"name": "repomap", "description": "生成代码地图：列出工作区文件、行数与顶层符号，可按关键词过滤；适合先了解项目再深入读文件", "parameters": obj(map[string]any{"query": str("可选，关键词；填了就看匹配的文件和行"), "path": str("可选，只分析某个子目录")})}},
+		{Type: "function", Function: map[string]any{"name": "repomap", "description": "基于代码索引生成升级版代码地图（自动增量更新）：项目概览、模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，可按关键词与子目录过滤；适合先了解项目再深入读文件", "parameters": obj(map[string]any{"query": str("可选，关键词；填了就看匹配的文件和行"), "path": str("可选，只分析某个子目录")})}},
+		{Type: "function", Function: map[string]any{"name": "codeindex", "description": "基于 tree-sitter 的增量代码索引（Go / TypeScript / TSX / JavaScript / Python）：build 增量构建（按文件 hash 只解析变化的文件，索引持久化在服务端 SQLite，重启不丢）；status 查看索引状态；symbols 按名称与路径前缀查符号定义；refs 查调用与类型引用位置；imports 查 import 依赖。适合在大型项目里快速找定义、调用点和模块关系", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"build", "status", "symbols", "refs", "imports"}, "description": "操作类型：build 构建/增量更新，status 状态，symbols 查符号，refs 查引用，imports 查依赖"}, "query": str("symbols 时按符号名关键词过滤；refs 时可作为名称别名；imports 时可作为模块关键词别名"), "name": str("refs 时要查引用的符号名（如函数/方法名）"), "path": str("可选，限定某个文件或目录前缀（symbols / refs / imports 用）"), "module": str("imports 时要查的模块名关键词"), "limit": num("可选，返回条数上限；symbols 默认 40，refs 默认 60，imports 默认 80"), "max_files": num("build 时可选，最大扫描文件数，默认 20000，最大 100000"), "force": boolp("build 时可选，true 表示忽略已有 hash 全部重新解析，默认 false（增量）")})}},
 		{Type: "function", Function: map[string]any{"name": "git_read", "description": "只读查看工作区 Git 信息：status（默认）、diff、log、branch_list、worktree_list", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diff", "log", "branch_list", "worktree_list"}}, "path": str("可选，diff 只看某个文件"), "staged": map[string]any{"type": "boolean", "description": "可选，diff 是否看已暂存内容"}, "limit": num("可选，log 条数，默认 10")})}},
 		{Type: "function", Function: map[string]any{"name": "git_write", "description": "修改 Git 仓库：init、commit、branch_create、branch_switch、worktree_add、worktree_remove", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"init", "commit", "branch_create", "branch_switch", "worktree_add", "worktree_remove"}}, "message": str("commit 时的提交说明"), "name": str("分支名或工作树名称"), "create": map[string]any{"type": "boolean", "description": "branch_switch 时不存在则创建"}})}},
 		{Type: "function", Function: map[string]any{"name": "terminal", "description": "后台长任务（dev server / watch / 长构建）：start 启动并立即返回 id，output 读日志（offset=-1 看最新），stop 停止，list 列出", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"start", "output", "stop", "list"}}, "command": str("start 时要执行的 shell 命令"), "id": str("后台任务 id，如 t1"), "offset": num("可选，output 的字节偏移；-1 表示读末尾最新输出")}, "action")}},
@@ -546,21 +549,29 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 	case "format":
 		return runWorkspaceFormat(ctx, root, args)
 	case "repomap":
-		scanRoot := root
-		if sub := strings.TrimSpace(argStr(args, "path")); sub != "" {
-			full, _, err := workspace.Resolve(root, sub)
-			if err != nil {
+		sub := strings.TrimSpace(argStr(args, "path"))
+		if sub != "" {
+			// 校验子目录在工作区内；代码地图按相对路径前缀过滤索引里的文件。
+			if _, rel, err := workspace.Resolve(root, sub); err != nil {
 				return agentToolOutcome{Summary: "代码地图", Output: err.Error(), IsError: true}
+			} else if rel == "." {
+				sub = ""
+			} else {
+				sub = filepath.ToSlash(rel)
 			}
-			scanRoot = full
 		}
 		query := strings.TrimSpace(argStr(args, "query"))
-		out := workspace.RepoMap(scanRoot, query, 240)
+		out, err := codeindex.RepoMap(ctx, codeIndexDBPath(a.cfg.DataDir), root, query, sub, 240)
+		if err != nil {
+			return agentToolOutcome{Summary: "代码地图", Output: "生成代码地图失败：" + err.Error(), IsError: true}
+		}
 		label := "代码地图"
 		if query != "" {
 			label += " · " + truncRunes(query, 24)
 		}
 		return agentToolOutcome{Summary: label, Output: out}
+	case "codeindex":
+		return a.runCodeIndexTool(ctx, root, args)
 	case "git_read":
 		act := strings.TrimSpace(argStr(args, "action"))
 		if act == "" {
@@ -880,6 +891,18 @@ func agentToolSummary(name string, args map[string]any) string {
 			return "代码地图 · " + truncRunes(q, 24)
 		}
 		return "代码地图"
+	case "codeindex":
+		act := argStr(args, "action")
+		if act == "" {
+			act = "status"
+		}
+		if q := argStr(args, "query"); q != "" {
+			return "代码索引 " + act + " · " + truncRunes(q, 20)
+		}
+		if name := argStr(args, "name"); name != "" {
+			return "代码索引 " + act + " · " + truncRunes(name, 20)
+		}
+		return "代码索引 " + act
 	case "git_read":
 		act := argStr(args, "action")
 		if act == "" {

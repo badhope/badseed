@@ -97,7 +97,7 @@ func untrustedSourceForTool(name string, isMCP bool) string {
 		return "web"
 	case "bash", "terminal", "diagnose":
 		return "command"
-	case "read", "grep", "glob", "ls", "repomap", "lsp", "git_read":
+	case "read", "grep", "glob", "ls", "repomap", "codeindex", "lsp", "git_read":
 		return "file"
 	case "skill":
 		return "skill"

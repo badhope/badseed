@@ -120,7 +120,7 @@ func (a *API) recoverPersistedAgentTasks() int {
 // agentToolReplaySafe 只读、无副作用的工具在断点恢复时可以安全重跑；任何未知/MCP/改动类工具都按不可重放处理。
 func agentToolReplaySafe(name string) bool {
 	switch name {
-	case "ls", "read", "grep", "glob", "websearch", "webfetch", "diagnose", "lsp", "repomap", "git_read", "skill", "todowrite":
+	case "ls", "read", "grep", "glob", "websearch", "webfetch", "diagnose", "lsp", "repomap", "codeindex", "git_read", "skill", "todowrite":
 		return true
 	}
 	return false

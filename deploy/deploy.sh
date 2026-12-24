@@ -36,7 +36,7 @@ echo "[deploy] 构建前端…"
 echo "[deploy] 构建 Linux 二进制…"
 mkdir -p "$ROOT/.local/release"
 rm -rf "$ROOT/.local/release"/*
-(cd "$ROOT/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
+(cd "$ROOT/server" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
 mkdir -p "$ROOT/.local/release/web"
 cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
 tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web

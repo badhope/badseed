@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"badseed.local/internal/codeindex"
 	"badseed.local/internal/workspace"
 )
 
@@ -19,13 +20,20 @@ func TestRepoMapFindsSymbols(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "app.ts"), []byte("export function renderApp() {\n  return 'needle';\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := workspace.RepoMap(root, "", 100)
-	for _, want := range []string{"main.go", "func RunServer", "app.ts", "function renderApp"} {
+	db := codeindex.DBPath(t.TempDir())
+	out, err := codeindex.RepoMap(context.Background(), db, root, "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"main.go", "func RunServer", "app.ts", "function renderApp", "入口文件", "测试映射"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("repomap missing %q:\n%s", want, out)
 		}
 	}
-	filtered := workspace.RepoMap(root, "needle", 100)
+	filtered, err := codeindex.RepoMap(context.Background(), db, root, "needle", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(filtered, "println") || !strings.Contains(filtered, "return 'needle'") {
 		t.Fatalf("repomap query filter failed:\n%s", filtered)
 	}
