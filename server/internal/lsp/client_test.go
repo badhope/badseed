@@ -93,6 +93,9 @@ func helperServer() {
 }
 
 func TestLSPClientFullFlow(t *testing.T) {
+	// 测试用假 LSP 服务器是 go test 自身二进制（位于 /tmp/go-build*），不在工作区内；
+	// CI 机器装有 bubblewrap 时，沙箱只挂载工作区，子进程会看不到测试二进制，因此这里关闭沙箱。
+	t.Setenv("BS_SANDBOX", "off")
 	root := t.TempDir()
 	file := filepath.Join(root, "main.go")
 	_ = os.WriteFile(file, []byte("package main\n"), 0o644)
