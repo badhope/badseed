@@ -4,6 +4,8 @@
 
 ## 版本记录
 
+- **v1.4.1**：真实线上验收修复——内置 Playwright MCP 的 `HOME` 指到沙箱临时 `/tmp`，避免 Chrome 崩溃报告与 NSS 证书库在用户工作区留下 `.config/`、`.local/` 残留；部署环境须安装完整 Playwright Chromium（仅 headless shell 不足以运行官方 MCP）。线上真实浏览器任务已完成导航、截图落盘（`browser-output/example.png`）并通过独立目标验收。
+- **v1.4.0**：智能体内置官方 Playwright MCP 浏览器（`mcp__browser__*`）——工作区任务自动挂载 `playwright-mcp`，支持导航、快照、点击、输入、控制台与截图；MCP 返回的图片内容自动解码保存到工作区 `browser-output/` 并回传相对路径，不把 base64 塞进模型上下文；工作区 Runtime 接口与前端状态徽标显示浏览器可用性，支持 `BS_BROWSER_MCP=off` 关闭与 `BS_BROWSER_MCP_COMMAND` / `BS_PLAYWRIGHT_BROWSERS_PATH` 覆盖；系统提示引导用浏览器做真实页面验收。补官方 Playwright MCP 真实导航/快照/截图集成测试与图片落盘单元测试；`mcp__` 工具数量上限提升到 8。
 - **v1.2.1**：继续补移动端细节：聊天内表格与代码块横滑改为不截纵向手势；iOS Safari 输入框聚焦不再自动放大页面；页面和历史抽屉补底部/顶部安全区；关闭手机号自动识别。
 - **v1.2.0**：移除品牌名中的 v2 标注与 Go 模块路径 `/v2`；移动端侧栏改为单一滚动容器，修复侧栏滑不动；横向标签/卡片条禁用纵向滚动陷阱并支持滚轮与点击自动居中；补安全区、动态视口/软键盘视口、旧 iOS 回退、底部抽屉下滑收起、输入框自适应、分区滚动恢复、空闲预取视图与全屏预览/弹窗限高滚动；`/api/health` 服务名改为 `badseed`。
 - **v1.1.2**：智能体工具调用与文字识别补全模型接口地址候选（与普通对话共用 `baseURLCandidates`，自动处理漏写 `/v1` 或带 `/chat/completions` 的自有模型地址，并在 404/405 时回退），新增回退单元测试。

@@ -56,7 +56,7 @@ const agentSystemPrompt = `你是 Badseed 工作区里的智能体，在自己�
 - terminal：在后台启动长任务（如 dev server、watch、长构建），查询日志、列出和停止；适合不能阻塞的任务
 - task：把调研或独立子任务委派给子智能体；mode=read（默认）只能读与搜索，mode=write 可修改工作区文件但不能执行 shell 命令
 - skill：读取工作区 skills/<名字>/SKILL.md 里的技能说明（系统提示里会列出可用技能）
-- mcp__ 开头的工具：来自工作区 .mcp.json 配置的 MCP 服务，按需调用
+- mcp__ 开头的工具：来自工作区 .mcp.json、插件或系统内置的 MCP 服务，按需调用；其中 mcp__browser__* 为内置官方 Playwright MCP 浏览器工具，可直接打开网页、点击、输入、截图并读取页面快照，截图会保存到工作区 browser-output/，优先用它做网页与前端实际验收
 
 工程准则：
 1. 先看现状，再修改；不要凭空猜文件内容。需求有歧义时按最小合理假设推进，并在最终回答里说明假设。
@@ -1239,8 +1239,18 @@ func (a *API) startWorkspaceMCP(root string) ([]agentToolDef, map[string]*mcpBin
 		return nil, nil, nil, []string{err.Error()}
 	}
 	initErrs := []string{}
+	builtinServers, builtinErrs := mcpclient.BuiltinWorkspaceServers(root)
+	initErrs = append(initErrs, builtinErrs...)
 	pluginServers, pluginErrs := mcpclient.LoadPluginConfigs(root)
 	initErrs = append(initErrs, pluginErrs...)
+	for n, sc := range builtinServers {
+		if _, exists := cfg.MCPServers[n]; !exists {
+			if cfg.MCPServers == nil {
+				cfg.MCPServers = map[string]mcpclient.ServerConfig{}
+			}
+			cfg.MCPServers[n] = sc
+		}
+	}
 	for n, sc := range pluginServers {
 		if _, exists := cfg.MCPServers[n]; !exists {
 			if cfg.MCPServers == nil {
@@ -1257,8 +1267,8 @@ func (a *API) startWorkspaceMCP(root string) ([]agentToolDef, map[string]*mcpBin
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if len(names) > 5 {
-		names = names[:5]
+	if len(names) > 8 {
+		names = names[:8]
 	}
 	defs := []agentToolDef{}
 	bindings := map[string]*mcpBinding{}

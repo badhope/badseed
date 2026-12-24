@@ -27,14 +27,14 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.3.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.4.1`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
 大多数“AI 助手”停留在聊天框：回答完就结束，文件、任务、资料和提醒散落在不同页面。Badseed 把「一次对话」继续推进成「可执行的工作」：
 
 - **对话不是终点**：回答可以存进笔记、带进工作区继续执行、分享成只读页、导出，或作为上下文继续追问。
-- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；支持 Plan 只读模式、审批、快照与逐文件回滚。
+- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；支持 Plan 只读模式、审批、快照与逐文件回滚。
 - **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
 - **手机和电脑都当主力**：响应式布局、抽屉导航、44px 触控目标、PWA 离线阅读最近对话、断网补发队列。
@@ -45,7 +45,7 @@
 | 模块 | 你能做什么 |
 | --- | --- |
 | 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料库检索、助手、语音输入 / 语音对话、消息分支 / 回退 / 分享 / 导出、对话内润色 |
-| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
+| 🧰 工作区 · 智能体 | 每用户隔离目录；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / MCP`；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、记忆搜索 / 编辑 / 合并、资料库 RAG、长上下文自动压缩 |
 | 🧩 助手 · 技能 · 插件 | 官方与自建助手；工作区 Skills、Python 插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化；Agent Plugins 专项市场（`plugin.json` + `SKILL.md` + 可选 `mcp.json`） |
 | 📚 我的文件与笔记 | 上传、OCR 抽取、目录整理、正文预览、重新解析、下载；回答存为笔记、编辑、导出 PDF、继续发给助手 |
@@ -161,6 +161,12 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 | `BS_SEARCH_PROVIDER` | 空 | `bing` / `searx` / `bocha` |
 | `BS_SMTP_HOST` / `BS_SMTP_PORT` / `BS_SMTP_USER` / `BS_SMTP_PASS` / `BS_SMTP_FROM` | 空 | 登录验证码与通知邮件 |
 | `BS_VAPID_SUBJECT` | 空 | Web Push 联系邮箱（`mailto:`） |
+| `BS_BROWSER_MCP` | 自动 | 内置官方 Playwright MCP 浏览器开关；设为 `off` 关闭 |
+| `BS_BROWSER_MCP_COMMAND` | `playwright-mcp` | 浏览器 MCP 可执行文件路径（默认从 PATH 查找） |
+| `BS_PLAYWRIGHT_BROWSERS_PATH` | `/usr/local/share/ms-playwright` | Playwright Chromium 安装目录，需在 bwrap 沙箱可见的只读系统路径下 |
+
+> **浏览器依赖准备**（自托管服务器，一次性）：安装 Node.js 20+ 与 `@playwright/mcp`，再执行 `npx playwright install --with-deps chromium`（确保 `chromium-<build>/chrome-linux64/chrome` 完整存在；只有 `chromium_headless_shell-*` 时官方 MCP 会报 chrome-for-testing 未安装），并把 `playwright-mcp` 可执行文件加入 PATH。
+
 
 > 模型、搜索、语音优先支持用户在页面中按账号自带 Key；平台环境变量只是可选的兜底渠道。**不要把真实 `.env`、数据库、备份、SMTP 授权码或服务器地址提交到公开仓库。**
 

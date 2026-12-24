@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"badseed.local/internal/mcpclient"
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
 )
@@ -65,6 +66,7 @@ func (a *API) handleWorkspaceRuntime(w http.ResponseWriter, r *http.Request, u s
 		"worktrees": worktrees,
 		"terminals": workspace.TerminalList(root),
 		"sandbox":   workspace.SandboxAvailable(),
+		"browser":   mcpclient.BrowserStatus(),
 		"lsp":       lspToolStatus(),
 	})
 }

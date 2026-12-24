@@ -180,7 +180,7 @@ type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead
 type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number }
 type LSPTool = { key: string; name: string; installed: boolean; path: string }
 type GitWorktree = { path: string; branch: string; head: string; main: boolean }
-type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; lsp: { tools: LSPTool[] } }
+type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; browser?: { enabled: boolean; available: boolean; command?: string; error?: string }; lsp: { tools: LSPTool[] } }
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中", running: "运行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已取消",
@@ -2008,6 +2008,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     <span className="badge accent">{rt.git.branch || "main"}</span>
                     <span className={`repo-state ${rt.git.clean ? "clean" : "dirty"}`}>{rt.git.clean ? "工作区干净" : `${rt.git.files.length} 项改动`}</span>
                     <span className="badge" title="沙箱隔离：命令只看到工作区和系统只读目录">沙箱 {rt.sandbox ? "已启用" : "降级"}</span>
+                    {rt.browser && <span className={`badge${rt.browser.available ? " accent" : ""}`} title={rt.browser.error || "内置 Playwright MCP：智能体可真实打开网页、点击并截图验收"}>浏览器 {rt.browser.available ? "可用" : "未安装"}</span>}
                   </div>
                   {(rt.worktrees || []).filter((w) => !w.main).length > 0 && (
                     <div className="repo-worktrees">

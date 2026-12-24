@@ -203,3 +203,86 @@ func TestMCPStartRejectsPrivateHTTPByDefault(t *testing.T) {
 		t.Fatalf("正式入口应拒绝内网远程 MCP：%v", err)
 	}
 }
+
+func TestBuiltinWorkspaceServersPlaywrightConfig(t *testing.T) {
+	t.Setenv("BS_BROWSER_MCP", "on")
+	t.Setenv("BS_BROWSER_MCP_COMMAND", "sh")
+	root := t.TempDir()
+	servers, errs := BuiltinWorkspaceServers(root)
+	if len(errs) != 0 {
+		t.Fatalf("内置浏览器配置不应报错：%v", errs)
+	}
+	sc, ok := servers["browser"]
+	if !ok || sc.Type != "stdio" || sc.Command != "sh" {
+		t.Fatalf("内置浏览器配置异常：%+v", servers)
+	}
+	joined := strings.Join(sc.Args, " ")
+	for _, want := range []string{"--headless", "--isolated", "--no-sandbox", "--output-dir", filepath.Join(root, "browser-output")} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("Playwright MCP 参数缺少 %q：%v", want, sc.Args)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(root, "browser-output")); err != nil || !st.IsDir() {
+		t.Fatalf("浏览器输出目录未创建：%v", err)
+	}
+	if _, ok := sc.Env["PLAYWRIGHT_BROWSERS_PATH"]; !ok {
+		t.Fatalf("缺少浏览器路径环境变量：%+v", sc.Env)
+	}
+	if sc.Env["HOME"] != "/tmp" {
+		t.Fatalf("浏览器运行数据应放在沙箱 /tmp，避免污染工作区：%+v", sc.Env)
+	}
+
+	t.Setenv("BS_BROWSER_MCP", "off")
+	if got, errs := BuiltinWorkspaceServers(root); len(got) != 0 || len(errs) != 0 {
+		t.Fatalf("关闭内置浏览器后不应返回配置：%+v %v", got, errs)
+	}
+}
+
+func TestMCPCallToolSavesImageContentToWorkspace(t *testing.T) {
+	root := t.TempDir()
+	script := filepath.Join(root, "fake_image_mcp.py")
+	const fakeImageServer = `
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id"); method = msg.get("method")
+    if method == "initialize":
+        out = {"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake-image","version":"1"}}}
+    elif method == "tools/list":
+        out = {"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"shot","description":"返回图片","inputSchema":{"type":"object","properties":{}}}]}}
+    elif method == "tools/call":
+        out = {"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"image","mimeType":"image/png","data":"aGVsbG8="}]}}
+    else:
+        continue
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+`
+	if err := os.WriteFile(script, []byte(fakeImageServer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Start(root, "browser", ServerConfig{Command: "python3", Args: []string{script}}, 8*time.Second)
+	if err != nil {
+		t.Fatalf("启动图片 MCP 失败：%v", err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	text, err := c.CallTool(ctx, "shot", map[string]any{})
+	if err != nil {
+		t.Fatalf("CallTool 失败：%v", err)
+	}
+	if !strings.Contains(text, "[图片已保存：browser-output/capture-") || !strings.Contains(text, ".png") {
+		t.Fatalf("图片返回格式异常：%q", text)
+	}
+	matches, _ := filepath.Glob(filepath.Join(root, "browser-output", "capture-*.png"))
+	if len(matches) != 1 {
+		t.Fatalf("图片落盘数量异常：%v", matches)
+	}
+	got, _ := os.ReadFile(matches[0])
+	if string(got) != "hello" {
+		t.Fatalf("图片解码内容异常：%q", got)
+	}
+}

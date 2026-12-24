@@ -5,12 +5,14 @@ package mcpclient
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -48,6 +50,7 @@ type Tool struct {
 
 type Client struct {
 	Name    string
+	Root    string
 	Tools   []Tool
 	mu      sync.Mutex
 	session *mcp.ClientSession
@@ -135,6 +138,74 @@ func ValidateServerConfig(cfg ServerConfig) error {
 		return fmt.Errorf("不支持的 MCP 传输类型「%s」，仅支持 stdio、streamable-http、sse", typ)
 	}
 	return nil
+}
+
+// BrowserMCPStatus 返回内置浏览器 MCP 的可用状态，供工作区运行状态与能力自检展示。
+type BrowserMCPStatus struct {
+	Enabled     bool   `json:"enabled"`
+	Available   bool   `json:"available"`
+	Command     string `json:"command"`
+	BrowsersDir string `json:"browsers_dir,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+func browserMCPConfig() (string, string, string) {
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("BS_BROWSER_MCP")))
+	cmd := strings.TrimSpace(os.Getenv("BS_BROWSER_MCP_COMMAND"))
+	defaultCmd := false
+	if cmd == "" {
+		cmd = "playwright-mcp"
+		defaultCmd = true
+	}
+	browsersDir := strings.TrimSpace(os.Getenv("BS_PLAYWRIGHT_BROWSERS_PATH"))
+	if browsersDir == "" {
+		browsersDir = "/usr/local/share/ms-playwright"
+	}
+	_ = defaultCmd
+	return mode, cmd, browsersDir
+}
+
+func BrowserStatus() BrowserMCPStatus {
+	mode, cmd, browsersDir := browserMCPConfig()
+	st := BrowserMCPStatus{Enabled: mode != "off" && mode != "0" && mode != "false" && mode != "no", Command: cmd, BrowsersDir: browsersDir}
+	if !st.Enabled {
+		return st
+	}
+	path, err := exec.LookPath(cmd)
+	if err != nil {
+		st.Error = "未找到 " + cmd + "（可通过 BS_BROWSER_MCP_COMMAND 指定）"
+		return st
+	}
+	st.Available = true
+	st.Command = path
+	return st
+}
+
+// BuiltinWorkspaceServers 返回内置的官方 MCP Server 配置（当前为 Playwright MCP 浏览器）。
+// 默认自动启用；BS_BROWSER_MCP=off 可关闭，BS_BROWSER_MCP_COMMAND / BS_PLAYWRIGHT_BROWSERS_PATH 可覆盖路径。
+// 工作区或插件同名配置优先，不重复启动。
+func BuiltinWorkspaceServers(root string) (map[string]ServerConfig, []string) {
+	mode, cmd, browsersDir := browserMCPConfig()
+	if mode == "off" || mode == "0" || mode == "false" || mode == "no" {
+		return nil, nil
+	}
+	if _, err := exec.LookPath(cmd); err != nil {
+		if mode == "on" || mode == "1" || mode == "true" || mode == "yes" || strings.TrimSpace(os.Getenv("BS_BROWSER_MCP_COMMAND")) != "" {
+			return nil, []string{"内置浏览器 MCP 不可用：未找到 " + cmd + "（可设置 BS_BROWSER_MCP_COMMAND）"}
+		}
+		return nil, nil
+	}
+	outDir := filepath.Join(root, "browser-output")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, []string{"内置浏览器 MCP 输出目录创建失败：" + err.Error()}
+	}
+	args := []string{"--headless", "--browser", "chromium", "--isolated", "--ignore-roots", "--no-sandbox", "--console-level", "error", "--output-dir", outDir}
+	// 浏览器的崩溃报告、NSS 证书库等运行数据放进沙箱的临时 /tmp，不污染用户工作区；
+	// --isolated 的浏览器配置本身也会在进程退出时清理。
+	env := map[string]string{"PLAYWRIGHT_BROWSERS_PATH": browsersDir, "HOME": "/tmp"}
+	return map[string]ServerConfig{
+		"browser": {Type: "stdio", Command: cmd, Args: args, Env: env},
+	}, nil
 }
 
 // LoadPluginConfigs 读取工作区 .badseed/plugins/<plugin>/mcp.json（Agent Plugins 1.0 标准），
@@ -360,7 +431,7 @@ func startWithHTTPClient(root, name string, cfg ServerConfig, timeout time.Durat
 		_ = session.Close()
 		return nil, fmt.Errorf("tools/list 失败：%w", err)
 	}
-	c := &Client{Name: name, session: session}
+	c := &Client{Name: name, Root: root, session: session}
 	for _, t := range res.Tools {
 		if t == nil || t.Name == "" {
 			continue
@@ -392,15 +463,32 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 		return "", err
 	}
 	parts := make([]string, 0, len(res.Content))
-	for _, content := range res.Content {
-		if tc, ok := content.(*mcp.TextContent); ok {
-			if tc.Text != "" {
-				parts = append(parts, tc.Text)
+	for i, content := range res.Content {
+		switch v := content.(type) {
+		case *mcp.TextContent:
+			if v.Text != "" {
+				parts = append(parts, v.Text)
 			}
-			continue
-		}
-		if raw, merr := json.Marshal(content); merr == nil {
-			parts = append(parts, string(raw))
+		case *mcp.ImageContent:
+			data, derr := decodeMCPBase64(v.Data)
+			if derr != nil {
+				parts = append(parts, "[图片解析失败："+derr.Error()+"]")
+				continue
+			}
+			if len(data) > 12<<20 {
+				parts = append(parts, fmt.Sprintf("[图片过大，已忽略：%d KB]", len(data)/1024))
+				continue
+			}
+			rel, serr := c.saveMCPImage(i, data, v.MIMEType)
+			if serr != nil {
+				parts = append(parts, "[图片保存失败："+serr.Error()+"]")
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("[图片已保存：%s（%d KB）]", rel, len(data)/1024))
+		default:
+			if raw, merr := json.Marshal(content); merr == nil {
+				parts = append(parts, string(raw))
+			}
 		}
 	}
 	text := strings.Join(parts, "\n")
@@ -416,6 +504,60 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 		return "", errors.New(text)
 	}
 	return text, nil
+}
+
+func decodeMCPBase64(raw []byte) ([]byte, error) {
+	// MCP Go SDK 的 ImageContent.Data 已经是解码后的原始字节；这里只兼容 data URI 字面量。
+	s := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(s, "data:") {
+		if i := strings.IndexByte(s, ','); i >= 0 {
+			return base64.StdEncoding.DecodeString(strings.TrimSpace(s[i+1:]))
+		}
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("空图片数据")
+	}
+	return raw, nil
+}
+func imageExtForMIME(mime string) string {
+	m := strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	switch m {
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".png"
+	}
+}
+
+// saveMCPImage 把 MCP 返回的图片内容落到工作区可见产物目录，避免 base64 撑爆模型上下文。
+func (c *Client) saveMCPImage(idx int, data []byte, mime string) (string, error) {
+	if strings.TrimSpace(c.Root) == "" {
+		return "", errors.New("工作区目录为空")
+	}
+	relDir := "browser-output"
+	if c.Name != "browser" {
+		relDir = filepath.Join("mcp-output", safeRE.ReplaceAllString(c.Name, "_"))
+	}
+	dir := filepath.Join(c.Root, relDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("capture-%d-%d%s", time.Now().UnixNano(), idx, imageExtForMIME(mime))
+	full := filepath.Join(dir, name)
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(c.Root, full)
+	if err != nil {
+		return filepath.ToSlash(full), nil
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func (c *Client) Close() {
