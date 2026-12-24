@@ -10,11 +10,15 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-c7502e?style=flat-square" /></a>
   <img alt="Go" src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-18-149ECA?style=flat-square&logo=react&logoColor=white" />
-  <a href="../../issues"><img alt="Issues" src="https://img.shields.io/badge/PRs-welcome-1c3a2e?style=flat-square" /></a>
+  <a href="https://github.com/badhope/badseed/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/badhope/badseed?style=flat-square&color=1c3a2e" /></a>
+  <a href="https://github.com/badhope/badseed/issues"><img alt="Issues" src="https://img.shields.io/badge/PRs-welcome-c7502e?style=flat-square" /></a>
 </p>
 
 <p align="center">
   <a href="https://bs.badhope.top"><strong>在线体验</strong></a> ·
+  <a href="https://github.com/badhope/badseed">GitHub</a> ·
+  <a href="https://gitee.com/badhope/badseed">Gitee</a> ·
+  <a href="https://gitcode.com/badhope/badseed">GitCode</a> ·
   <a href="docs/ARCHITECTURE.zh-CN.md">架构说明</a> ·
   <a href="docs/DEV_PLAN_zh-CN.md">开发计划</a> ·
   <a href="docs/CHANGELOG.zh-CN.md">变更记录</a> ·
@@ -22,6 +26,7 @@
 </p>
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
+> **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
 > **当前版本**：`v1.3.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
@@ -237,3 +242,5 @@ badseed/
 ## 许可证
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+如果 Badseed 对你有帮助，欢迎在 [GitHub](https://github.com/badhope/badseed) 点一个 **Star**，也欢迎提 Issue 或 PR，让这个项目继续长下去。
