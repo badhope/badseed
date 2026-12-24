@@ -3,9 +3,9 @@ web/node_modules/
 web/dist/
 server/bin/
 bin/
-badseed
-badseed-cli
-badseed-ops
+/badseed
+/badseed-cli
+/badseed-ops
 
 # local data, secrets, releases and backups (private repo only)
 .local/
