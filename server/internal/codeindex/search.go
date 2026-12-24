@@ -704,6 +704,40 @@ func keywordScoreFor(c *searchCand, qTokens []string, pathPrefix string) float64
 	return sum / weight
 }
 
+// strictIdentifierQuery 判断查询是否是一个完整的代码标识符/路径（无空格、无中文、至少两个分词）。
+// 这类查询要求所有分词都在代码块/符号/路径里出现，避免查 create_order 时被 list_orders 的 order 子词误命中。
+func strictIdentifierQuery(query string, qTokens []string) bool {
+	if len(qTokens) < 2 {
+		return false
+	}
+	for _, r := range query {
+		if r >= 128 || r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			return false
+		}
+		if !(r == '_' || r == '-' || r == '.' || r == '/' || r == ':' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func allQueryTokensMatch(c *searchCand, qTokens []string) bool {
+	if len(qTokens) == 0 {
+		return false
+	}
+	if c.tokensSet == nil {
+		c.tokensSet = tokenSetFromJoined(c.content)
+	}
+	symSet := tokenSetFromJoined(tokensJoined(TokenizeCode(c.symbol + " " + c.kind)))
+	pathSet := tokenSetFromJoined(tokensJoined(TokenizeCode(c.path)))
+	for _, t := range qTokens {
+		if !tokenMatch(c.tokensSet, t) && !tokenMatch(symSet, t) && !tokenMatch(pathSet, t) {
+			return false
+		}
+	}
+	return true
+}
+
 func ftsExpr(qTokens []string) string {
 	parts := make([]string, 0, len(qTokens))
 	for _, t := range qTokens {
@@ -805,6 +839,7 @@ func Search(ctx context.Context, dbPath, root, query string, opts SearchOptions)
 	}
 
 	qTokens := QueryTokens(query)
+	strictIdent := strictIdentifierQuery(query, qTokens)
 	cands := map[int64]*searchCand{}
 	var ftsWarning string
 
@@ -859,8 +894,11 @@ func Search(ctx context.Context, dbPath, root, query string, opts SearchOptions)
 		}
 	}
 
-	// 3) 关键词打分
+	// 3) 关键词打分；完整标识符查询要求所有分词都命中，过滤只命中子词的候选。
 	for _, c := range cands {
+		if strictIdent && !allQueryTokensMatch(c, qTokens) {
+			continue
+		}
 		c.kwScore = keywordScoreFor(c, qTokens, pathPrefix)
 		c.inKeyword = true
 	}

@@ -424,3 +424,38 @@ func TestLegacyIndexRebuildsChunksAutomatically(t *testing.T) {
 		t.Fatalf("second build after backfill should reuse all files, got %+v", rep2)
 	}
 }
+
+func TestStrictIdentifierQueryRejectsPartialTokens(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "orders.go", "package orders\n\nfunc listOrders(page int) int { return page }\n")
+	dbPath := DBPath(t.TempDir())
+	if _, err := Build(dbPath, root, DefaultBuildOptions()); err != nil {
+		t.Fatal(err)
+	}
+	// snake_case 的 create_order 不应被 list_orders 里的 order 子词误命中。
+	r, err := Search(context.Background(), dbPath, root, "create_order", SearchOptions{Mode: "keyword"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Results) != 0 {
+		t.Fatalf("create_order should not match listOrders: %+v", r.Results)
+	}
+	// 真正的标识符及其子词变体仍应命中。
+	for _, q := range []string{"list_orders", "listOrders", "list"} {
+		r, err := Search(context.Background(), dbPath, root, q, SearchOptions{Mode: "keyword"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Results) == 0 || r.Results[0].Path != "orders.go" {
+			t.Fatalf("query %q should match orders.go: %+v", q, r.Results)
+		}
+	}
+	// 带空格的英文自然语言仍允许部分词命中。
+	r, err = Search(context.Background(), dbPath, root, "create order", SearchOptions{Mode: "keyword"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Results) == 0 {
+		t.Fatalf("natural language query should still allow partial matches: %+v", r.Results)
+	}
+}
