@@ -217,7 +217,7 @@ const TOOL_LABEL: Record<string, string> = {
   grep: "搜索", glob: "查找文件", bash: "运行命令", webfetch: "抓取网页", diagnose: "项目诊断", lsp: "LSP 查询", format: "自动格式化", task: "子智能体",
   skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP", recover: "断点恢复",
   websearch: "联网搜索", repomap: "代码地图", git_read: "Git 查询", git_write: "Git 操作", terminal: "后台终端",
-  goal_check: "目标验收检查",
+  goal_check: "目标验收检查", prompt_guard: "提示注入防护", security: "安全防护",
 }
 
 const CHANGE_LABEL: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除" }
@@ -1678,7 +1678,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                           <span className="agent-ev-name">{TOOL_LABEL[ev.name] || ev.name}</span>
                           <span className="agent-ev-sum">{ev.summary}</span>
                           <span className="agent-ev-state">
-                            {ev.status === "waiting" ? "等待确认" : ev.status === "approved" ? "已允许" : ev.status === "running" ? "执行中…" : ev.status === "error" ? (ev.name === "goal_check" ? "需继续" : "有问题") : ev.status === "denied" ? "已拒绝" : ev.status === "cancelled" ? "未执行" : "完成"}
+                            {ev.status === "waiting" ? "等待确认" : ev.status === "approved" ? "已允许" : ev.status === "running" ? "执行中…" : ev.status === "error" ? (ev.name === "goal_check" ? "需继续" : ev.name === "prompt_guard" ? "风险提示" : "有问题") : ev.status === "denied" ? "已拒绝" : ev.status === "cancelled" ? "未执行" : "完成"}
                           </span>
                         </div>
                         {ev.input && ev.status === "waiting" && <pre className="agent-ev-out">{ev.input}</pre>}
