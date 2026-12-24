@@ -10,6 +10,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [phase, setPhase] = useState<"connecting" | "online" | "offline">("connecting")
   const [msg, setMsg] = useState("")
+  const [ended, setEnded] = useState(false)
   const runningRef = useRef(!!running)
   useEffect(() => { runningRef.current = !!running }, [running])
 
@@ -193,6 +194,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
           source.close()
           if (es === source) es = null
           setPhase("offline")
+          setEnded(true)
           setMsg("")
           t.write(`\r\n\x1b[2m[终端已结束 · 退出码 ${code}]\x1b[0m\r\n`)
         })
@@ -253,12 +255,12 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
   return (
     <div className="pty-shell">
       <div ref={hostRef} className="pty-host" aria-label={`交互终端 ${id}`} />
-      {phase !== "online" && (
+      {!ended && phase !== "online" && (
         <div className={`pty-conn-line ${phase}`}>
-          <i /> {phase === "connecting" ? "正在连接终端…" : msg || "终端未连接"}
+          <i /> {phase === "connecting" ? "正在连接终端…" : msg || "终端连接已断开"}
         </div>
       )}
-      {phase === "online" && msg && <div className={`pty-conn-line offline`}><i /> {msg}</div>}
+      {!ended && phase === "online" && msg && <div className={`pty-conn-line offline`}><i /> {msg}</div>}
     </div>
   )
 }
