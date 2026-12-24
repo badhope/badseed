@@ -75,7 +75,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
     }
 
     const sendResize = () => {
-      if (disposed || ended || !term || !fit) return
+      if (disposed || ended || !runningRef.current || !term || !fit) return
       try { fit.fit() } catch { /* 容器暂不可见时忽略 */ }
       if (!term.cols || !term.rows || host.clientWidth === 0) return
       if (resizeTimer) window.clearTimeout(resizeTimer)
