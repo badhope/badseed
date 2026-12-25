@@ -28,7 +28,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.11.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.11.1`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowDown, ArrowUp, GitBranch, Play, Plus, Trash2 } from "lucide-react"
+import {
+  ArrowDown, ArrowRight, ArrowUp, Ban, CheckCircle2, Circle, Clock3, FileText, GitBranch,
+  Layers, ListChecks, Loader2, Play, Plus, ShieldCheck, SkipForward, Sparkles, Trash2, XCircle,
+} from "lucide-react"
 import { api } from "../api"
 import { Markdown } from "../components/Markdown"
 import { uiConfirm } from "../components/DialogHost"
@@ -51,12 +54,13 @@ type Run = { id: number; workflow_id: number; workflow_name: string; status: str
 type Editor = { id?: number; name: string; description: string; schedule: string; hour: number; minute: number; enabled: boolean; input_schema: string; max_parallel: number; steps: StepDef[] }
 type RunReply = { run?: Run }
 type DagPreview = { layers: StepDef[][]; error: string }
+type WorkflowTemplate = { key: string; title: string; tagline: string; meta: string; icon: typeof GitBranch; make: () => Editor }
 
 const MAX_STEPS = 12
 const MAX_PARALLEL = 8
 const STEP_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 
-const STATUS_TEXT: Record<string, string> = { queued: "排队中", running: "执行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已停止", pending: "待执行", approved: "已确认", runningStep: "执行中" }
+const STATUS_TEXT: Record<string, string> = { queued: "排队中", running: "执行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已停止", pending: "待执行", approved: "已确认" }
 const STEP_STATUS: Record<string, string> = { pending: "待执行", approved: "已确认", running: "执行中", done: "完成", error: "失败", cancelled: "已停止", skipped: "已跳过" }
 const SCHEDULE_TEXT: Record<string, string> = { none: "手动运行", daily: "每天", weekday: "工作日", weekly: "每周一" }
 
@@ -71,6 +75,69 @@ function emptyEditor(): Editor {
     steps: [{ id: "step-1", name: "收集与整理", prompt: "根据启动输入，先整理需要的资料与现状，输出一份清晰的要点清单。", depends_on: [] }],
   }
 }
+
+const TEMPLATES: WorkflowTemplate[] = [
+  {
+    key: "weekly-report",
+    title: "周报生产线",
+    tagline: "两路并行整理素材与风险，再合并成一份可直接发送的周报。",
+    meta: "并行分支 · 重试 · 输出 Schema",
+    icon: FileText,
+    make: () => ({
+      name: "周报生产线", description: "把本周的工作记录整理成一份结构清晰的周报", schedule: "weekly", hour: 17, minute: 0, enabled: false,
+      input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "本周主题" },\n    "notes": { "type": "string", "description": "零散的工作记录" }\n  },\n  "required": ["topic"]\n}',
+      max_parallel: 2,
+      steps: [
+        {
+          id: "gather", name: "整理素材", depends_on: [], retry: 1, timeout_seconds: 300,
+          prompt: '根据启动输入 {{input}}（JSON），整理本周完成事项、关键数据和待解决问题，只输出 JSON：{"summary":"一段摘要","highlights":["要点"]}。',
+          output_schema: '{"type":"object","properties":{"summary":{"type":"string"},"highlights":{"type":"array","items":{"type":"string"}}},"required":["summary"]}',
+        },
+        {
+          id: "check", name: "风险与待办", depends_on: [], timeout_seconds: 300,
+          prompt: "根据启动输入 {{input}}（JSON），检查其中的风险、遗漏和下周待办，输出清晰列表。",
+        },
+        {
+          id: "merge", name: "汇总成稿", depends_on: ["gather", "check"], retry: 1, timeout_seconds: 300,
+          prompt: "合并 {{steps.gather.output}} 与 {{steps.check.output}}，写成一份可直接发送的周报：先给摘要，再列重点进展、风险与下周计划。",
+        },
+      ],
+    }),
+  },
+  {
+    key: "review-publish",
+    title: "审稿定稿",
+    tagline: "先起草和审阅，关键一步停下来等你确认，再输出终稿。",
+    meta: "人工确认 · 串行步骤",
+    icon: ShieldCheck,
+    make: () => ({
+      name: "审稿定稿", description: "起草、审阅并在确认后输出终稿", schedule: "none", hour: 9, minute: 0, enabled: true,
+      input_schema: "", max_parallel: 2,
+      steps: [
+        { id: "draft", name: "起草初稿", prompt: "根据启动输入 {{input}} 写一份 600–900 字的初稿，观点清晰，并有具体例子。", depends_on: [], retry: 1, timeout_seconds: 300 },
+        { id: "review", name: "审阅意见", prompt: "审阅 {{steps.draft.output}}，列出事实风险、结构问题和可执行的修改建议。", depends_on: ["draft"], timeout_seconds: 300 },
+        { id: "final", name: "修订定稿", prompt: "根据审阅意见 {{steps.review.output}} 修订初稿，输出最终版本。", depends_on: ["review"], approval_before: true, retry: 1, timeout_seconds: 300 },
+      ],
+    }),
+  },
+  {
+    key: "daily-brief",
+    title: "每日简报",
+    tagline: "并行收集事实与观察角度，再合成一份 300 字以内的简报。",
+    meta: "每日定时（默认暂停）· 并行合并",
+    icon: ListChecks,
+    make: () => ({
+      name: "每日简报", description: "围绕一个主题整理当天的事实、观察与简报", schedule: "daily", hour: 8, minute: 30, enabled: false,
+      input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "今天想关注的主题" }\n  },\n  "required": ["topic"]\n}',
+      max_parallel: 2,
+      steps: [
+        { id: "facts", name: "收集事实", prompt: "围绕 {{input}} 整理 5–8 条关键事实，标注每条的时间与来源，不要编造。", depends_on: [], retry: 1, timeout_seconds: 300 },
+        { id: "angles", name: "提炼视角", prompt: "围绕 {{input}} 提出 3 个值得继续追踪的问题或观察角度。", depends_on: [], timeout_seconds: 300 },
+        { id: "brief", name: "生成简报", prompt: "把 {{steps.facts.output}} 与 {{steps.angles.output}} 合成一份 300 字以内的中文简报，先讲结论，再列事实与后续观察。", depends_on: ["facts", "angles"], timeout_seconds: 300 },
+      ],
+    }),
+  },
+]
 
 function runActive(r?: Run | null) {
   return !!r && ["queued", "running", "waiting"].includes(r.status)
@@ -100,6 +167,58 @@ function dedupe(list: string[]): string[] {
     out.push(item)
   }
   return out
+}
+
+function runStats(run: Run) {
+  const steps = run.steps || []
+  const total = steps.length
+  const done = steps.filter((s) => s.status === "done").length
+  const error = steps.filter((s) => s.status === "error").length
+  const skipped = steps.filter((s) => s.status === "skipped").length
+  const running = steps.filter((s) => s.status === "running").length
+  const finished = steps.filter((s) => ["done", "error", "skipped", "cancelled"].includes(s.status)).length
+  return { total, done, error, skipped, running, finished, pct: total > 0 ? Math.round((finished / total) * 100) : 0 }
+}
+
+function fmtDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return ""
+  const s = Math.round(seconds)
+  if (s < 60) return `${s} 秒`
+  const m = Math.floor(s / 60)
+  if (m < 60) return s % 60 ? `${m} 分 ${s % 60} 秒` : `${m} 分钟`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`
+}
+
+// 按 JSON Schema 的 properties / type / example 生成一份可编辑的输入示例，只在本地推导，不修改 Schema。
+function schemaExample(raw: string): string {
+  if (!raw.trim()) return ""
+  let schema: any
+  try { schema = JSON.parse(raw) } catch { return "" }
+  const pick = (s: any, key: string, depth: number): any => {
+    if (!s || typeof s !== "object" || depth > 4) return ""
+    if (s.example !== undefined) return s.example
+    if (s.default !== undefined) return s.default
+    if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0]
+    const type = Array.isArray(s.type) ? s.type.find((t: any) => t !== "null") : s.type
+    if (type === "object" || s.properties) {
+      const out: Record<string, any> = {}
+      for (const [k, v] of Object.entries(s.properties || {})) out[k] = pick(v, k, depth + 1)
+      return out
+    }
+    if (type === "array") return s.items ? [pick(s.items, key, depth + 1)] : []
+    if (type === "integer" || type === "number") return 1
+    if (type === "boolean") return true
+    if (type === "string") {
+      const desc = typeof s.description === "string" ? s.description.trim() : ""
+      if (desc) return `请填写${desc.slice(0, 24)}`
+      return key ? `示例${key}` : "示例文本"
+    }
+    return ""
+  }
+  const sample = pick(schema, "", 0)
+  if (typeof sample === "string" || sample === null) return ""
+  return JSON.stringify(sample, null, 2)
 }
 
 // 客户端预览分层并提前发现循环依赖，最终仍由服务端 Kahn 校验兜底。
@@ -147,6 +266,17 @@ function previewDAG(steps: StepDef[]): DagPreview {
   return { layers, error: "" }
 }
 
+function StepStateIcon({ status }: { status: string }) {
+  if (status === "done") return <CheckCircle2 size={13} />
+  if (status === "running") return <Loader2 size={13} />
+  if (status === "error") return <XCircle size={13} />
+  if (status === "cancelled") return <Ban size={13} />
+  if (status === "skipped") return <SkipForward size={13} />
+  if (status === "approved") return <CheckCircle2 size={13} />
+  if (status === "pending") return <Clock3 size={13} />
+  return <Circle size={13} />
+}
+
 export function Workflows() {
   const [workflows, setWorkflows] = useState<Workflow[]>([])
   const [runs, setRuns] = useState<Run[]>([])
@@ -167,7 +297,27 @@ export function Workflows() {
   const runSeq = useRef(0)
   const loadTaskSeq = useRef(0)
   const editorRef = useRef<HTMLDivElement | null>(null)
+  const editErrRef = useRef<HTMLDivElement | null>(null)
+  const baselineRef = useRef("")
+  const rootRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => { selectedRef.current = selected }, [selected])
+
+  // 工作流页自己管理底部留白，避免吸底保存条被通用页底 padding 顶起。
+  useEffect(() => {
+    const page = rootRef.current?.closest(".page")
+    if (!page) return
+    page.classList.add("wf-page")
+    return () => page.classList.remove("wf-page")
+  }, [])
+
+  // 新建流程没有已保存基线：已有名称或做过修改就算未保存；模板载入后也会提示未保存。
+  const editorDirty = !!editor && (editor.id ? baselineRef.current !== JSON.stringify(editor) : editor.name.trim() !== "" || baselineRef.current !== JSON.stringify(editor))
+  const runningCount = runs.filter((r) => r.status === "running" || r.status === "queued").length
+  const waitingCount = runs.filter((r) => r.status === "waiting").length
+
+  function focusEditError() {
+    window.requestAnimationFrame(() => editErrRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }))
+  }
 
   async function load(selectRunId?: number) {
     const seq = ++runSeq.current
@@ -212,16 +362,55 @@ export function Workflows() {
     return () => window.clearInterval(t)
   }, [selected?.id, selected?.status])
 
-  function openEditor(w?: Workflow) {
+  useEffect(() => { setOpenResult({}) }, [selected?.id])
+
+  function fromTemplate(t: WorkflowTemplate): Editor {
+    const base = t.make()
+    const used = new Set(workflows.map((w) => w.name))
+    if (!used.has(base.name)) return base
+    for (let i = 2; i < 100; i++) {
+      const name = `${base.name} ${i}`
+      if (!used.has(name)) return { ...base, name }
+    }
+    return base
+  }
+
+  function startEditing(next: Editor) {
+    baselineRef.current = JSON.stringify(next)
+    setEditor(next)
     setMsg(""); setEditErr(""); setIdDraft(null)
+    window.setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 30)
+  }
+
+  async function openEditor(w?: Workflow) {
+    if (editor && editorDirty) {
+      const ok = await uiConfirm({ title: "放弃当前未保存的修改？", description: "继续会把正在编辑的内容替换掉。", confirmText: "继续", danger: true })
+      if (!ok) return
+    }
     if (w) {
-      setEditor({
+      startEditing({
         id: w.id, name: w.name, description: w.description, schedule: w.schedule || "none", hour: w.hour, minute: w.minute,
         enabled: w.enabled, input_schema: w.input_schema || "", max_parallel: w.max_parallel || 4,
         steps: (w.steps || []).map((s) => ({ ...s, depends_on: [...(s.depends_on || [])] })),
       })
-    } else setEditor(emptyEditor())
-    setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 30)
+    } else startEditing(emptyEditor())
+  }
+
+  async function applyTemplate(t: WorkflowTemplate) {
+    if (editor && editorDirty) {
+      const ok = await uiConfirm({ title: "替换当前编辑内容？", description: `当前未保存的修改会被「${t.title}」模板覆盖。`, confirmText: "替换", danger: true })
+      if (!ok) return
+    }
+    startEditing(fromTemplate(t))
+  }
+
+  async function closeEditor() {
+    if (saving) return
+    if (editor && editorDirty) {
+      const ok = await uiConfirm({ title: "放弃未保存的修改？", description: "当前编辑内容尚未保存，关闭后会丢失。", confirmText: "放弃修改", danger: true })
+      if (!ok) return
+    }
+    setEditor(null); setIdDraft(null); setEditErr("")
   }
 
   function patchStep(i: number, patch: Partial<StepDef>) {
@@ -330,7 +519,7 @@ export function Workflows() {
     if (!editor || saving) return
     setEditErr("")
     const invalid = validateEditor(editor)
-    if (invalid) { setEditErr(invalid); return }
+    if (invalid) { setEditErr(invalid); focusEditError(); return }
     setSaving(true)
     try {
       const steps = editor.steps.map((s) => ({
@@ -358,11 +547,12 @@ export function Workflows() {
         await api("/api/workflows", { method: "POST", body })
         setMsg("已创建工作流")
       }
+      baselineRef.current = JSON.stringify(editor)
       setEditor(null)
       setIdDraft(null)
       await load()
     } catch (e: any) {
-      setEditErr(e?.message || "保存失败，请稍后重试")
+      setEditErr(e?.message || "保存失败，请稍后重试"); focusEditError()
     } finally { setSaving(false) }
   }
 
@@ -372,6 +562,7 @@ export function Workflows() {
       await api(`/api/workflows/${w.id}`, { method: "DELETE" })
       if (editor?.id === w.id) setEditor(null)
       if (selected?.workflow_id === w.id) setSelected(null)
+      if (runFor === w.id) setRunFor(null)
       setMsg("已删除工作流")
       await load()
     } catch (e: any) { setErr(e?.message || "删除失败") }
@@ -425,32 +616,61 @@ export function Workflows() {
   }
 
   const editorPreview = editor ? previewDAG(editor.steps) : null
-  const waitingIndex = selected ? (selected.waiting_step >= 0 ? selected.waiting_step : selected.current_step) : -1
+  const waitingIndex = selected ? (selected.waiting_step >= 0 ? selected.waiting_step : -1) : -1
   const waitingStep = selected && waitingIndex >= 0 ? selected.steps?.[waitingIndex] : undefined
+  const selectedStats = selected ? runStats(selected) : null
+  const selectedDuration = selected?.started_at && selected?.finished_at ? fmtDuration(selected.finished_at - selected.started_at) : ""
 
   return (
-    <div className="wf-wrap">
+    <div className="wf-wrap" ref={rootRef}>
       {msg && <div className="spec-notice" role="status">{msg}</div>}
       {err && <div className="spec-error spec-error-row" role="alert"><span>{err}</span><button type="button" className="btn small" onClick={() => { setErr(""); void load() }}>重试</button></div>}
 
-      <div className="wf-top card">
-        <div>
-          <h3>工作流编排</h3>
-          <p className="small muted">用依赖图编排智能体步骤：可以串行，也可以并行分支、按条件跳过、失败重试、单步超时和 JSON 结果校验；关键步骤能停下来等你确认。每一步都是一个独立上下文的工作区任务，出现在任务中心里，沿用现有工具、MCP、审批、通知与配额。</p>
+      <div className="card wf-hero">
+        <div className="wf-hero-main">
+          <span className="wf-hero-icon" aria-hidden="true"><GitBranch size={18} /></span>
+          <div>
+            <h3>工作流编排</h3>
+            <p className="small muted">把多步任务画成一张依赖图：并行、条件跳过、失败重试、超时中止和 JSON 校验；每一步沿用现有工具、审批、通知与配额。</p>
+          </div>
         </div>
-        <button type="button" className="btn primary small" onClick={() => openEditor()}><Plus size={15} /> 新建工作流</button>
+        <div className="wf-hero-side">
+          {!loading && (
+            <div className="wf-stats" aria-label="工作流概览">
+              <span className="wf-stat"><b>{workflows.length}</b> 条流程</span>
+              <span className={`wf-stat ${runningCount > 0 ? "live" : ""}`}><b>{runningCount}</b> 运行中</span>
+              <span className={`wf-stat ${waitingCount > 0 ? "warn" : ""}`}><b>{waitingCount}</b> 待确认</span>
+            </div>
+          )}
+          <button type="button" className="btn primary small" onClick={() => void openEditor()}><Plus size={15} /> 新建工作流</button>
+        </div>
       </div>
 
       {editor && (
         <section className="card wf-editor" ref={editorRef} aria-label={editor.id ? "编辑工作流" : "新建工作流"}>
-          <div className="market-editor-head">
+          <div className="market-editor-head wf-editor-head">
             <div>
-              <h3>{editor.id ? `编辑工作流「${editor.name || ""}」` : "新建工作流"}</h3>
-              <p className="small muted">任务说明里可用 <code>{"{{input}}"}</code> 取启动输入、<code>{"{{steps.步骤ID.output}}"}</code> 引用上游步骤结果；条件表达式可使用 <code>input</code>、<code>inputs</code>、<code>stepStatus("id")</code>、<code>stepOutput("id")</code>、<code>stepDone("id")</code>、<code>hasPrefix</code>、<code>lower</code>、<code>match</code> 等只读函数。</p>
+              <h3>{editor.id ? `编辑工作流「${editor.name || "未命名"}」` : "新建工作流"}</h3>
+              <p className="small muted">先给流程起个名字，再把步骤连起来。每一步结束后，结果会交给下游步骤，并出现在右侧的运行详情里。</p>
             </div>
-            <button type="button" className="x" onClick={() => { setEditor(null); setIdDraft(null) }} aria-label="关闭编辑器">✕</button>
+            <button type="button" className="x" disabled={saving} onClick={() => void closeEditor()} aria-label="关闭编辑器">✕</button>
           </div>
-          {editErr && <div className="spec-error" role="alert">{editErr}</div>}
+          {!editor.id && (
+            <div className="wf-template-strip">
+              <span><Sparkles size={13} /> 从模板开始</span>
+              {TEMPLATES.map((t) => (
+                <button type="button" key={t.key} className="chip" title={t.tagline} onClick={() => void applyTemplate(t)}>{t.title}</button>
+              ))}
+            </div>
+          )}
+          <details className="wf-help">
+            <summary>变量与条件写法</summary>
+            <div className="wf-help-grid">
+              <div><b>任务说明里</b><p>用 <code>{"{{input}}"}</code> 取启动输入，用 <code>{"{{steps.步骤ID.output}}"}</code> 引用上游步骤结果。</p></div>
+              <div><b>条件表达式</b><p>可使用 <code>input</code>、<code>inputs</code>、<code>stepStatus("id")</code>、<code>stepOutput("id")</code>、<code>stepDone("id")</code>、<code>hasPrefix</code>、<code>lower</code>、<code>match</code> 等只读函数。</p></div>
+            </div>
+          </details>
+          {editErr && <div className="spec-error" role="alert" ref={editErrRef}>{editErr}</div>}
           <div className="market-form-grid">
             <label className="market-field"><span>名称 <b>*</b></span><input className="input" maxLength={60} value={editor.name} placeholder="例如：周报生产线" onChange={(e) => setEditor({ ...editor, name: e.target.value })} /></label>
             <label className="market-field"><span>目标说明</span><input className="input" maxLength={500} value={editor.description} placeholder="这套流程最终要产出什么" onChange={(e) => setEditor({ ...editor, description: e.target.value })} /></label>
@@ -488,7 +708,7 @@ export function Workflows() {
                 <div className="wf-step-edit" key={i}>
                   <div className="wf-step-head">
                     <span className="wf-step-no">{i + 1}</span>
-                    <input className="input" maxLength={40} value={st.name} placeholder={`步骤 ${i + 1} 名称`} onChange={(e) => patchStep(i, { name: e.target.value })} aria-label={`第 ${i + 1} 步名称`} />
+                    <input className="input wf-step-name" maxLength={40} value={st.name} placeholder={`步骤 ${i + 1} 名称`} onChange={(e) => patchStep(i, { name: e.target.value })} aria-label={`第 ${i + 1} 步名称`} />
                     <label className="wf-step-idwrap"><span>ID</span>
                       <input
                         className="input"
@@ -552,12 +772,12 @@ export function Workflows() {
               )
             })}
             {editor.steps.length < MAX_STEPS && (
-              <button type="button" className="btn small" onClick={addStep}><Plus size={14} /> 加一步</button>
+              <button type="button" className="btn small wf-add-step" onClick={addStep}><Plus size={14} /> 加一步</button>
             )}
           </div>
 
           <div className="wf-dag-preview">
-            <div className="wf-dag-preview-head"><GitBranch size={14} /> <b>执行结构预览</b><small>同一层内的步骤会在并行度允许时同时运行</small></div>
+            <div className="wf-dag-preview-head"><Layers size={14} /> <b>执行结构预览</b><small>同一层内的步骤会在并行度允许时同时运行</small></div>
             {editorPreview?.error ? (
               <div className="agent-error">{editorPreview.error}</div>
             ) : (
@@ -580,9 +800,15 @@ export function Workflows() {
             )}
           </div>
 
-          <div className="market-editor-actions">
-            <button type="button" className="btn primary" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : "保存工作流"}</button>
-            <button type="button" className="btn" onClick={() => { setEditor(null); setIdDraft(null) }}>取消</button>
+          <div className={`wf-savebar ${editorDirty ? "is-dirty" : ""}`}>
+            <div className="wf-savebar-summary">
+              <span>{editor.steps.length} 步 · 最多 {editor.max_parallel} 步并行</span>
+              <small>{saving ? "正在保存…" : editorDirty ? "有未保存的修改" : editor.id ? "当前内容已同步" : "新工作流"}</small>
+            </div>
+            <div className="wf-savebar-btns">
+              <button type="button" className="btn primary" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : "保存工作流"}</button>
+              <button type="button" className="btn" disabled={saving} onClick={() => void closeEditor()}>取消</button>
+            </div>
           </div>
         </section>
       )}
@@ -594,14 +820,41 @@ export function Workflows() {
           <div className="wf-list-col">
             <div className="spec-section-title"><span>我的工作流</span><small>{workflows.length} 个</small></div>
             {workflows.length === 0 ? (
-              <div className="market-empty card">
-                <div><b>还没有工作流</b><p className="small muted">比如：先并行整理资料 → 等你确认 → 合并写最终稿；也可以按条件只跑其中一支。建好后点运行，每一步进度和结果都会留在这里。</p></div>
-                <button type="button" className="btn primary small" onClick={() => openEditor()}><Plus size={15} /> 新建工作流</button>
+              <div className="card wf-empty">
+                <div className="wf-empty-head">
+                  <span className="wf-empty-icon" aria-hidden="true"><GitBranch size={20} /></span>
+                  <div>
+                    <b>从一条流程开始</b>
+                    <p className="small muted">选一个模板起步，或从空白新建。建好后点「运行」，每一步的进度、尝试次数和结果都会留在这里。</p>
+                  </div>
+                </div>
+                <div className="wf-template-grid">
+                  {TEMPLATES.map((t) => {
+                    const Icon = t.icon
+                    return (
+                      <button type="button" className="wf-template" key={t.key} onClick={() => void applyTemplate(t)}>
+                        <span className="wf-template-top">
+                          <span className="wf-template-icon" aria-hidden="true"><Icon size={15} /></span>
+                          <b>{t.title}</b>
+                          <ArrowRight size={14} className="wf-template-arrow" />
+                        </span>
+                        <p>{t.tagline}</p>
+                        <small>{t.meta}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="wf-empty-foot">
+                  <button type="button" className="btn small" onClick={() => void openEditor()}><Plus size={15} /> 空白新建</button>
+                </div>
               </div>
             ) : workflows.map((w) => {
               const depLabel = (id: string) => w.steps.find((s) => s.id === id)?.name || id
+              const latest = runs.find((r) => r.workflow_id === w.id)
+              const activeCard = editor?.id === w.id || runFor === w.id || selected?.workflow_id === w.id
+              const inputSample = w.input_schema ? schemaExample(w.input_schema) : ""
               return (
-                <article className="card wf-card" key={w.id}>
+                <article className={`card wf-card ${activeCard ? "is-current" : ""}`} key={w.id}>
                   <div className="wf-card-head">
                     <div>
                       <h4>{w.name}</h4>
@@ -612,35 +865,55 @@ export function Workflows() {
                     </span>
                   </div>
                   <div className="wf-card-meta small muted">
-                    {w.steps.length} 步 · 最多并行 {w.max_parallel || 4} 步{w.input_schema ? " · 启动输入有 Schema" : ""}
+                    <span>{w.steps.length} 步 · 最多并行 {w.max_parallel || 4} 步{w.input_schema ? " · 启动输入有 Schema" : ""}</span>
+                    {latest && <span className={`wf-last-run ${latest.status}`}>最近 · {STATUS_TEXT[latest.status] || latest.status} · {fmtDateTime(latest.created_at)}</span>}
                   </div>
                   <div className="wf-card-steps">
-                    {(w.steps || []).map((s) => (
-                      <span className="wf-chip" key={s.id}>
-                        {s.approval_before ? "⏸ " : ""}{s.name || s.id}
-                        <small>{(s.depends_on || []).length > 0 ? `← ${(s.depends_on || []).map(depLabel).join(" / ")}` : "入口"}</small>
-                      </span>
-                    ))}
+                    {(w.steps || []).map((s) => {
+                      const roots = (s.depends_on || []).length === 0
+                      return (
+                        <span className={`wf-chip ${roots ? "entry" : ""}`} key={s.id}>
+                          {s.approval_before ? "⏸ " : ""}{s.name || s.id}
+                          <small>{roots ? "入口" : `← ${(s.depends_on || []).map(depLabel).join(" / ")}`}</small>
+                        </span>
+                      )
+                    })}
                   </div>
                   <div className="wf-card-actions">
                     <button type="button" className="btn primary small" onClick={() => { setRunFor(runFor === w.id ? null : w.id); setRunInput("") }}><Play size={14} /> 运行</button>
-                    <button type="button" className="btn small" onClick={() => openEditor(w)}>编辑</button>
+                    <button type="button" className="btn small" onClick={() => void openEditor(w)}>编辑</button>
                     {w.schedule !== "none" && <button type="button" className="btn small" onClick={() => void toggle(w)}>{w.enabled ? "暂停定时" : "恢复定时"}</button>}
-                    <button type="button" className="btn small" onClick={() => void remove(w)}><Trash2 size={14} /> 删除</button>
+                    <button type="button" className="btn small ghost wf-delete-btn" onClick={() => void remove(w)}><Trash2 size={14} /> 删除</button>
                   </div>
                   {runFor === w.id && (
                     <div className="wf-run-box">
-                      <label className="small"><b>启动输入</b><span className="muted">（可留空{w.input_schema ? "；本工作流配置了输入 Schema，需填合法 JSON" : "，对应步骤里的 {{input}}"}）</span></label>
-                      <textarea className="input" rows={2} maxLength={4000} value={runInput} placeholder={w.input_schema ? '例如：{"topic":"12 月第 3 周工作记录"}' : "这次要处理什么？例如：整理 12 月第 3 周的工作记录"} onChange={(e) => setRunInput(e.target.value)} autoFocus />
-                      {w.input_schema && (
-                        <details className="wf-schema-hint">
-                          <summary>查看输入 Schema</summary>
-                          <pre>{w.input_schema}</pre>
-                        </details>
-                      )}
+                      <div className="wf-run-box-head">
+                        <b>启动这次运行</b>
+                        <small className="muted">可留空{w.input_schema ? "；已配置输入 Schema，需填合法 JSON" : "，对应步骤里的 {{input}}"}</small>
+                      </div>
+                      <textarea
+                        className="input"
+                        rows={w.input_schema ? 4 : 2}
+                        maxLength={4000}
+                        value={runInput}
+                        placeholder={w.input_schema ? '例如：{"topic":"12 月第 3 周工作记录"}' : "这次要处理什么？例如：整理 12 月第 3 周的工作记录"}
+                        onChange={(e) => setRunInput(e.target.value)}
+                        onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void startRun(w) } }}
+                        autoFocus={typeof window === "undefined" || window.innerWidth > 720}
+                      />
+                      <div className="wf-run-tools">
+                        {w.input_schema && (
+                          <details className="wf-schema-hint">
+                            <summary>查看输入 Schema</summary>
+                            <pre>{w.input_schema}</pre>
+                          </details>
+                        )}
+                        {inputSample && <button type="button" className="btn small ghost" onClick={() => setRunInput(inputSample)} title="按 Schema 生成一份可编辑的 JSON 示例">填入示例</button>}
+                      </div>
                       <div className="wf-run-box-actions">
                         <button type="button" className="btn primary small" disabled={starting} onClick={() => void startRun(w)}>{starting ? "启动中…" : "开始运行"}</button>
                         <button type="button" className="btn small" onClick={() => setRunFor(null)}>取消</button>
+                        <span className="wf-kbd-hint">⌘ / Ctrl + Enter 启动</span>
                       </div>
                     </div>
                   )}
@@ -652,15 +925,28 @@ export function Workflows() {
           <div className="wf-detail-col">
             <div className="spec-section-title"><span>运行详情</span><small>{selected ? fmtDateTime(selected.created_at) : "选择一次运行查看"}</small></div>
             {!selected ? (
-              <div className="card sr-empty"><b>还没有运行记录</b><p className="small muted">启动一个工作流后，这里会按步骤显示状态、尝试次数、跳过原因、结果和需要你确认的地方。</p></div>
+              <div className="card wf-detail-empty">
+                <span className="wf-detail-empty-icon" aria-hidden="true"><Clock3 size={20} /></span>
+                <b>还没有运行记录</b>
+                <p className="small muted">启动一个工作流后，这里会按步骤显示状态、尝试次数、跳过原因、结果和需要你确认的地方。</p>
+              </div>
             ) : (
-              <section className="card wf-detail" aria-label="工作流运行详情">
+              <section className={`card wf-detail status-${selected.status}`} aria-label="工作流运行详情">
                 <div className="wf-detail-head">
                   <span className={`agent-status ${selected.status}`}>{STATUS_TEXT[selected.status] || selected.status}</span>
                   <b>{selected.workflow_name || "工作流"}</b>
                   {runActive(selected) && <span className="small muted sr-poll">自动刷新中…</span>}
                 </div>
                 {selected.input && <div className="small muted wf-input-note">启动输入：{selected.input}</div>}
+                {selectedStats && selectedStats.total > 0 && (
+                  <div className="wf-progress">
+                    <div className="wf-progress-track" role="progressbar" aria-label="步骤完成进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={selectedStats.pct}><i style={{ width: `${selectedStats.pct}%` }} /></div>
+                    <div className="wf-progress-meta small muted">
+                      <span><b>{selectedStats.done}/{selectedStats.total}</b> 步完成{selectedStats.running > 0 ? ` · ${selectedStats.running} 执行中` : ""}{selectedStats.skipped > 0 ? ` · ${selectedStats.skipped} 跳过` : ""}{selectedStats.error > 0 ? ` · ${selectedStats.error} 失败` : ""}</span>
+                      {selectedDuration && <span>用时 {selectedDuration}</span>}
+                    </div>
+                  </div>
+                )}
                 {selected.error && <div className="agent-error">{selected.error}</div>}
                 {selected.status === "waiting" && (
                   <div className="wf-approval">
@@ -668,25 +954,29 @@ export function Workflows() {
                     <button type="button" className="btn primary small" disabled={acting} onClick={() => void approve(selected)}>{acting ? "确认中…" : "确认并继续"}</button>
                   </div>
                 )}
-                {runActive(selected) && <div className="wf-detail-ops"><button type="button" className="btn small" disabled={acting} onClick={() => void cancelRun(selected)}>停止运行</button></div>}
+                {runActive(selected) && <div className="wf-detail-ops"><button type="button" className="btn small wf-stop-btn" disabled={acting} onClick={() => void cancelRun(selected)}>停止运行</button></div>}
                 <div className="wf-timeline">
                   {(selected.steps || []).map((st) => {
-                    const open = openResult[st.index] ?? ["done", "error", "running", "skipped"].includes(st.status)
+                    const isWaiting = selected.status === "waiting" && st.index === waitingIndex
+                    const open = openResult[st.index] ?? (isWaiting || ["done", "error", "running", "skipped"].includes(st.status))
                     return (
-                      <div className={`wf-step-result status-${st.status}`} key={st.index}>
-                        <button type="button" className="wf-step-result-head" onClick={() => setOpenResult({ ...openResult, [st.index]: !open })}>
+                      <div className={`wf-step-result status-${st.status} ${isWaiting ? "is-waiting" : ""}`} key={st.index}>
+                        <button type="button" className="wf-step-result-head" aria-expanded={open} onClick={() => setOpenResult({ ...openResult, [st.index]: !open })}>
                           <span className="wf-step-no">{st.index + 1}</span>
                           <b>{st.name}</b>
                           <code className="wf-step-id-badge">{st.id}</code>
                           {!!st.attempts && st.attempts > 1 && <span className="wf-step-attempts">第 {st.attempts} 次尝试</span>}
-                          <span className={`wf-step-state ${st.status}`}>{STEP_STATUS[st.status] || st.status}</span>
+                          <span className={`wf-step-state ${st.status}`}><StepStateIcon status={st.status} />{STEP_STATUS[st.status] || st.status}</span>
                           <span className="wf-step-toggle">{open ? "收起" : "展开"}</span>
                         </button>
                         {open && (
                           <div className="wf-step-result-body">
-                            {st.status === "pending" || st.status === "approved" ? <div className="small muted">还没有执行。</div> : null}
+                            {isWaiting && st.status !== "running" && <div className="small muted">等待你确认后才会继续执行。</div>}
+                            {st.status === "pending" && !isWaiting ? <div className="small muted">还没有执行。</div> : null}
+                            {st.status === "approved" && <div className="small muted">已确认，等待开始执行。</div>}
                             {st.status === "running" && <div className="small muted">{!!st.attempts && st.attempts > 1 ? `已尝试 ${st.attempts} 次，正在等待本次结果…` : "智能体正在执行这一步，完成后结果会自动交给下游步骤…"}</div>}
                             {st.status === "skipped" && <div className="small muted">已跳过：{st.skipped_reason || "未满足执行条件"}</div>}
+                            {st.status === "cancelled" && <div className="small muted">这一步已停止。</div>}
                             {st.status === "error" && <div className="agent-error">{st.error || "这一步失败了"}</div>}
                             {st.result && <div className="sr-markdown"><Markdown text={st.result} /></div>}
                           </div>
@@ -701,13 +991,19 @@ export function Workflows() {
             <div className="spec-section-title"><span>最近运行</span><small>{runs.length} 条</small></div>
             <div className="wf-run-list">
               {runs.length === 0 && <div className="spec-empty">还没有运行记录。</div>}
-              {runs.map((r) => (
-                <button type="button" key={r.id} className={`wf-run-item ${selected?.id === r.id ? "on" : ""}`} onClick={() => void loadRun(r.id)}>
-                  <span className={`agent-status ${r.status}`}>{STATUS_TEXT[r.status] || r.status}</span>
-                  <span className="wf-run-name">{r.workflow_name || "工作流"}</span>
-                  <span className="small muted">{fmtDateTime(r.created_at)}</span>
-                </button>
-              ))}
+              {runs.map((r) => {
+                const stats = runStats(r)
+                return (
+                  <button type="button" key={r.id} className={`wf-run-item ${selected?.id === r.id ? "on" : ""}`} title={`${r.workflow_name || "工作流"} · ${fmtDateTime(r.created_at)}`} onClick={() => void loadRun(r.id)}>
+                    <span className={`agent-status ${r.status}`}>{STATUS_TEXT[r.status] || r.status}</span>
+                    <span className="wf-run-name">{r.workflow_name || "工作流"}</span>
+                    <span className="wf-run-meta small muted">
+                      {stats.total > 0 && <span>完成 {stats.done}/{stats.total}</span>}
+                      <span>{fmtDateTime(r.created_at)}</span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         </div>

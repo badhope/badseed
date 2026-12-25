@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-25
-基线版本：`v1.11.0`
+基线版本：`v1.11.1`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -23,6 +23,8 @@
 - 2026-12-25：M2-3 LSP 能力补齐已完成（v1.7.0）：在既有 `internal/lsp` 客户端和 `.badseed/lsp.json` 上新增 workspace/symbol、documentSymbol、rename、codeAction 与批量 references，codeAction 支持 resolve、executeCommand 与反向 workspace/applyEdit，落盘前做工作区边界与回滚保护；诊断增加文件级缓存并支持强制刷新；无 LSP 时符号/大纲复用 `codeindex` 回退；`format` 优先 LSP edits；6 类语言服务器目录与安装指引接入 API 和助手页配置向导（含一键安装入口）；写类 LSP 操作纳入审批、Plan 只读、提示注入确认与断点恢复保护；真实 gopls / typescript-language-server 验证 Go/TS 跨文件重命名与代码操作。
 - 2026-12-25：M2-6 Git 与协作闭环已完成（v1.9.0）：在既有 Git 沙箱管线与仓库面板上新增 `fetch`（--prune）、`pull`（仅 --ff-only 快进，分叉明确提示）、`push`（普通推送，绝不 force；API 需 `confirm=true`，Agent 在自动/确认/策略放行/全部允许下都强制人工确认且不能记住允许）、`branch_diff`（merge-base 三点对比：领先/落后、提交、文件统计与差异）与确定性 PR/MR 草稿生成；`git_read` / `git_write` 与内置 Git 工作流技能同步扩展；远程 URL 自动剥离凭据并识别 GitHub / GitLab / Gitee / GitCode，连接器优先 `gh` / `glab` CLI 登录态，回退环境变量令牌 API（GH_TOKEN、GITLAB_TOKEN、GITEE_TOKEN、GITCODE_TOKEN 等），不在服务端保存或回显明文凭据，无凭据/非内置平台/断网策略下给出中文指引；HTTP 新增 `/api/workspace/git/remotes|compare|fetch|pull|push|pr-draft|pr` 并沿用多项目工作区上下文；前端仓库面板新增远程与协作区（远程选择、同步、推送二次确认、分支对比、草稿编辑/复制/凭据状态与创建草稿入口）；本地 bare 仓库与四家 provider 假服务/CLI 测试全部通过。
 - 2026-12-25：M2-7 文件与差异体验已完成（v1.10.0）：复用既有任务快照/差异/评论/版本体系，新增统一文件预览（大文本 256KB 截断、二进制十六进制摘要、图片尺寸与类型、流式 Range 下载）；任务改动支持 `GET /changes` 与 `POST /review` 按文件折叠、逐 hunk/整文件/批量接受与拒绝、SQLite 持久化接受状态、批量原子校验与 409 冲突提示；删除文件进入最近删除回收站并可恢复，同名冲突明确提示且不覆盖现有文件；前端产物面板新增最近删除区，任务卡升级多文件复核面板；工作区与 API 测试及真实浏览器桌面/390px 移动端 39 项冒烟全部通过。
+
+- 2026-12-25：工作流 UI/UX 打磨已完成（v1.11.1）：复用现有 React 组件、弹窗、lucide 图标与 DAG API，不新增执行器或第二套交互状态——新增概览条（流程/运行中/待确认）、三套起步模板（周报生产线/审稿定稿/每日简报，重名自动编号）、可折叠变量与条件说明、未保存改动检测与切换模板/关闭二次确认、保存校验定位、吸底保存条（步数/并行度/同步状态）；运行入口支持 Cmd/Ctrl+Enter 与按输入 Schema 生成可编辑 JSON 示例，运行详情新增进度条、完成/跳过/失败统计、用时、步骤状态图标与等待确认高亮展开，最近运行显示完成步数；修正工作流页底部留白，390px 下保存条固定底部、触控按钮 ≥44px、编辑器打开保留顶部安全距离、系统更新提示避开保存条；前端 `tsc` 与构建通过，真实浏览器完成桌面与 390px 移动端验收。
 
 - 2026-12-25：M3-1 工作流 DAG 已完成（v1.11.0）：在既有无状态工作流/任务内核/审批/通知/配额上扩展，条件用 `expr-lang/expr` 沙箱，输入/输出 Schema 用 `google/jsonschema-go`，不另建执行器；支持步骤依赖图、最大并行度、条件跳过、失败重试与间隔、单步超时、输入/输出 Schema、`{{steps.id.output}}` 引用、并行分支独立会话与失败隔离、审批等待在途分支、旧版顺序链兼容；前端新增 DAG 编辑器、依赖 chip、执行结构预览、跳过原因与尝试次数展示，桌面与 390px 移动端真实浏览器冒烟通过。
 
@@ -50,7 +52,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 1. 当前基线与优势
 
-| 维度 | 当前状态（v1.11.0） | 说明 |
+| 维度 | 当前状态（v1.11.1） | 说明 |
 |---|---|---|
 | 形态 | Go 单二进制 + SQLite + React SPA + PWA | 单机部署轻，已有 Docker Compose / systemd / Nginx 模板 |
 | 智能体 | 原生工具循环、Plan 只读、审批、目标验收员、8 种角色、read/write 子智能体 | 不能并行派发多个子智能体；子智能体同步阻塞 |
@@ -58,7 +60,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 工作区 | 每用户独立目录、bwrap 严格隔离、符号链接边界、快照/逐编辑版本/逐 hunk 回滚、worktree API、预览与站点发布；多项目独立目录与项目切换器（v1.8.0）；Git fetch/pull/push、分支对比、PR/MR 草稿与 provider 连接器（v1.9.0）；大文件/二进制/图片预览、多文件折叠复核与批量接受/拒绝、最近删除恢复（v1.10.0） | 多项目、Git 协作、文件与差异体验、网络策略、资源配额均已补齐 |
 | 上下文 | 模型摘要压缩 + 确定性回退、cl100k/o200k tokenizer、usage 计费、BYOK 健康冷却 | 缺语义检索、代码库索引 |
 | 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills、Agent Plugins 1.0 专项市场 | 缺远程插件商店、签名与权限清单 |
-| 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0） | 缺事件触发、运行观测恢复与模板生态（M3-2–M3-4） |
+| 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0；起步模板与进度/保存体验，v1.11.1） | 缺事件触发、运行观测恢复与模板生态（M3-2–M3-4） |
 | 记忆与资料 | 自动记忆提取、候选确认、合并、隐私模式；资料库关键词 + 同义词检索 | 缺 FTS5/向量索引、归档恢复、项目级记忆 |
 | 教学 | 改试卷助手：整卷标注、框选打分、复核、班级批改、错题集、家长分享、XLSX | 独有护城河，继续维护 |
 | 客户端 | 响应式 Web/PWA、Go SDK、badseed-cli、badseed-ops | CLI 能力不完整；缺 OpenAPI 契约与外部协议 |
