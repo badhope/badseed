@@ -1,7 +1,7 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-25  
-当前版本：`v1.10.0`
+当前版本：`v1.11.0`
 当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
 
 ## 一、当前阶段原则
@@ -19,6 +19,7 @@
 | 改 Git 协作 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestGit|TestPRConnector|TestWorkspaceGitCollab|TestParseRemoteLocation'`；覆盖本地 bare 远程 fetch/pull/push/分叉、分支对比与草稿、四家 provider 假服务、gh CLI、断网拦截、push/pr 强制确认与项目隔离 | 不访问真实 GitHub/GitLab/Gitee/GitCode，不保存真实令牌；不用线上仓库做测试 |
 | 构建/搜索代码索引 | CGO 编译 tree-sitter（需 gcc）；`CGO_ENABLED=1 go test ./internal/codeindex`（含 FTS5 关键词、中文分词与伪 embedder 混合检索测试）；1 万文件验收 `BADSEED_CI_PERF=1 ... -run TestLargeRepoPerformance`；LSP 改动跑 `go test ./internal/lsp ./internal/api -run 'TestLSP|TestFormat'`，真实服务器验收设 `BADSEED_REAL_LSP=1` 并保证 `gopls` / `typescript-language-server` 在 PATH | 不把 CGO 关掉，否则 tree-sitter 绑定无法编译；混合检索测试不访问真实模型，API 测试用本地假 `/embeddings` 服务；真实 LSP 测试默认跳过，不依赖线上环境 |
 | 改前端页面/交互 | `npm run build`；必要时做 390px 页面冒烟 | 不锁 E2E、不更新视觉基线 |
+| 改工作流 DAG | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（依赖图预览、ID 重命名、Schema 拒绝、跳过/重试展示、暂停定时保留新字段） | 不用线上主工作区写测试工作流；不依赖真实模型跑 UI 冒烟（本地运行态用种子数据验证，调度/重试由假模型集成测试覆盖） |
 | 改文件预览/差异复核/回收站 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestInspectFile|TestTrashFile|TestTaskFileReview|TestRevertTaskSelection|TestAgentTaskReview|TestWorkspaceFilePreviewStream' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（大文件截断/二进制 hex/图片尺寸/批量复核/冲突/回收站恢复） | 不写入线上主工作区，不把临时测试账号或数据提交进仓库 |
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |
 | 修 bug | 补一条能复现该 bug 的回归测试 | 不顺手扩成全量测试工程 |

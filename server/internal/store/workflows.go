@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// Workflow 是轻量顺序工作流：每一步复用工作区智能体任务，支持人工确认节点与每天/工作日/每周定时触发。
+// Workflow 是轻量工作流：步骤可以按依赖组成 DAG 并行执行，每一步复用工作区智能体任务，
+// 支持人工确认、条件分支、失败重试、超时与每天/工作日/每周定时触发。
 type Workflow struct {
 	ID          int64  `json:"id"`
 	UserID      int64  `json:"-"`
@@ -19,6 +20,8 @@ type Workflow struct {
 	Minute      int    `json:"minute"`
 	NextAt      int64  `json:"next_at"`
 	Enabled     bool   `json:"enabled"`
+	InputSchema string `json:"input_schema,omitempty"`
+	MaxParallel int    `json:"max_parallel"`
 	CreatedAt   int64  `json:"created_at"`
 	UpdatedAt   int64  `json:"updated_at"`
 }
@@ -54,7 +57,17 @@ CREATE TABLE IF NOT EXISTS workflow_runs(
   created_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0, finished_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user ON workflow_runs(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, id DESC);`)
-	return err
+	if err != nil {
+		return err
+	}
+	// 旧库平滑升级：DAG 工作流增加输入 Schema 与并行上限，旧工作流保持默认值（4 路并行、不限制输入格式）。
+	for _, q := range []string{
+		`ALTER TABLE workflows ADD COLUMN input_schema TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workflows ADD COLUMN max_parallel INTEGER NOT NULL DEFAULT 4`,
+	} {
+		_, _ = s.db.Exec(q)
+	}
+	return nil
 }
 
 func workflowNextAt(schedule string, hour, minute int, from time.Time) int64 {
@@ -64,33 +77,42 @@ func workflowNextAt(schedule string, hour, minute int, from time.Time) int64 {
 	return NextAIJobRun(schedule, hour, minute, from)
 }
 
-const workflowCols = `id, user_id, name, description, steps, schedule, hour, minute, next_at, enabled, created_at, updated_at`
+const workflowCols = `id, user_id, name, description, steps, schedule, hour, minute, next_at, enabled, IFNULL(input_schema,''), IFNULL(max_parallel,4), created_at, updated_at`
 
 func scanWorkflow(sc interface{ Scan(...any) error }) (Workflow, error) {
 	var w Workflow
 	var en int
-	err := sc.Scan(&w.ID, &w.UserID, &w.Name, &w.Description, &w.StepsJSON, &w.Schedule, &w.Hour, &w.Minute, &w.NextAt, &en, &w.CreatedAt, &w.UpdatedAt)
+	err := sc.Scan(&w.ID, &w.UserID, &w.Name, &w.Description, &w.StepsJSON, &w.Schedule, &w.Hour, &w.Minute, &w.NextAt, &en, &w.InputSchema, &w.MaxParallel, &w.CreatedAt, &w.UpdatedAt)
 	w.Enabled = en != 0
+	if w.MaxParallel <= 0 {
+		w.MaxParallel = 4
+	}
 	return w, err
 }
 
-func (s *Store) AddWorkflow(userID int64, name, description, stepsJSON, schedule string, hour, minute int) (Workflow, error) {
+func (s *Store) AddWorkflow(userID int64, name, description, stepsJSON, schedule string, hour, minute int, inputSchema string, maxParallel int) (Workflow, error) {
 	now := time.Now()
 	next := workflowNextAt(schedule, hour, minute, now)
-	res, err := s.db.Exec(`INSERT INTO workflows(user_id, name, description, steps, schedule, hour, minute, next_at, enabled, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?)`,
-		userID, name, description, stepsJSON, schedule, hour, minute, next, now.Unix(), now.Unix())
+	if maxParallel <= 0 {
+		maxParallel = 4
+	}
+	res, err := s.db.Exec(`INSERT INTO workflows(user_id, name, description, steps, schedule, hour, minute, next_at, enabled, input_schema, max_parallel, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)`,
+		userID, name, description, stepsJSON, schedule, hour, minute, next, inputSchema, maxParallel, now.Unix(), now.Unix())
 	if err != nil {
 		return Workflow{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Workflow{ID: id, UserID: userID, Name: name, Description: description, StepsJSON: stepsJSON, Schedule: schedule, Hour: hour, Minute: minute, NextAt: next, Enabled: true, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}, nil
+	return Workflow{ID: id, UserID: userID, Name: name, Description: description, StepsJSON: stepsJSON, Schedule: schedule, Hour: hour, Minute: minute, NextAt: next, Enabled: true, InputSchema: inputSchema, MaxParallel: maxParallel, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}, nil
 }
 
-func (s *Store) UpdateWorkflow(userID, id int64, name, description, stepsJSON, schedule string, hour, minute int) error {
+func (s *Store) UpdateWorkflow(userID, id int64, name, description, stepsJSON, schedule string, hour, minute int, inputSchema string, maxParallel int) error {
 	now := time.Now()
 	next := workflowNextAt(schedule, hour, minute, now)
-	res, err := s.db.Exec(`UPDATE workflows SET name=?, description=?, steps=?, schedule=?, hour=?, minute=?, next_at=?, updated_at=? WHERE id=? AND user_id=?`,
-		name, description, stepsJSON, schedule, hour, minute, next, now.Unix(), id, userID)
+	if maxParallel <= 0 {
+		maxParallel = 4
+	}
+	res, err := s.db.Exec(`UPDATE workflows SET name=?, description=?, steps=?, schedule=?, hour=?, minute=?, next_at=?, input_schema=?, max_parallel=?, updated_at=? WHERE id=? AND user_id=?`,
+		name, description, stepsJSON, schedule, hour, minute, next, inputSchema, maxParallel, now.Unix(), id, userID)
 	if err != nil {
 		return err
 	}
