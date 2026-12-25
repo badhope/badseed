@@ -1,7 +1,7 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-25  
-当前版本：`v1.8.0`
+当前版本：`v1.9.0`
 当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
 
 ## 一、当前阶段原则
@@ -16,6 +16,7 @@
 | 场景 | 执行内容 | 不执行 |
 | --- | --- | --- |
 | 改后端逻辑 | 对应包单测 + `go vet`；新逻辑补小单测 | 不追全量覆盖率 |
+| 改 Git 协作 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestGit|TestPRConnector|TestWorkspaceGitCollab|TestParseRemoteLocation'`；覆盖本地 bare 远程 fetch/pull/push/分叉、分支对比与草稿、四家 provider 假服务、gh CLI、断网拦截、push/pr 强制确认与项目隔离 | 不访问真实 GitHub/GitLab/Gitee/GitCode，不保存真实令牌；不用线上仓库做测试 |
 | 构建/搜索代码索引 | CGO 编译 tree-sitter（需 gcc）；`CGO_ENABLED=1 go test ./internal/codeindex`（含 FTS5 关键词、中文分词与伪 embedder 混合检索测试）；1 万文件验收 `BADSEED_CI_PERF=1 ... -run TestLargeRepoPerformance`；LSP 改动跑 `go test ./internal/lsp ./internal/api -run 'TestLSP|TestFormat'`，真实服务器验收设 `BADSEED_REAL_LSP=1` 并保证 `gopls` / `typescript-language-server` 在 PATH | 不把 CGO 关掉，否则 tree-sitter 绑定无法编译；混合检索测试不访问真实模型，API 测试用本地假 `/embeddings` 服务；真实 LSP 测试默认跳过，不依赖线上环境 |
 | 改前端页面/交互 | `npm run build`；必要时做 390px 页面冒烟 | 不锁 E2E、不更新视觉基线 |
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |

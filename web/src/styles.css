@@ -2145,6 +2145,26 @@ button.kb-link:hover { background: var(--bg-soft); }
 .repo-btn-row{display:flex;flex-wrap:wrap;gap:5px}
 .repo-msg{padding:6px 8px;border-radius:8px;background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--text);word-break:break-word}
 .repo-lsp{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.repo-collab { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.repo-collab-title { font-size: 12.5px; font-weight: 600; }
+.repo-collab-select { flex: 1 1 180px; min-width: 0; height: 30px; font-size: 12px; padding: 0 8px; }
+.repo-collab-branch { flex: 1 1 130px; min-width: 0; height: 30px; font-size: 12px; padding: 0 8px; }
+.repo-collab-msg { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); word-break: break-word; line-height: 1.5; }
+.repo-collab-msg a { color: var(--accent); text-decoration: none; font-weight: 550; }
+.repo-collab-msg a:hover { text-decoration: underline; }
+.repo-compare, .repo-draft { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--bg-soft); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.repo-compare-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; line-height: 1.45; }
+.repo-compare-list code { font-size: 11px; color: var(--muted); }
+.repo-compare-files { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto; }
+.repo-compare-file { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-width: 0; font-size: 11.5px; }
+.repo-compare-file .repo-file-path { flex: 1 1 auto; min-width: 0; }
+.repo-compare-file .small { flex: 0 0 auto; white-space: nowrap; }
+.repo-compare-diff summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.repo-compare-diff pre { margin: 6px 0 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--panel); max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.45; white-space: pre; }
+.repo-draft-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.repo-draft .input { font-size: 12px; }
+.repo-draft-body { resize: vertical; min-height: 120px; line-height: 1.55; padding: 7px 8px; font-family: inherit; }
+.repo-guide { padding: 7px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, #b45309 28%, var(--line)); background: color-mix(in srgb, #b45309 7%, transparent); color: var(--text); line-height: 1.55; word-break: break-word; }
 .lsp-chip{font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
 .lsp-chip.on{color:#166534;border-color:color-mix(in srgb,#166534 35%,var(--line));background:color-mix(in srgb,#166534 8%,transparent)}
 .term-tip{margin:-2px 0 0}

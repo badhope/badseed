@@ -66,8 +66,8 @@ func GitRun(ctx context.Context, root string, timeout time.Duration, args ...str
 	if !GitAvailable() {
 		return ExecResult{ExitCode: 127, Output: "当前环境没有安装 git"}
 	}
-	if timeout <= 0 || timeout > 60*time.Second {
-		timeout = 60 * time.Second
+	if timeout <= 0 || timeout > 180*time.Second {
+		timeout = 180 * time.Second
 	}
 	cmd := gitPrefix() + gitQuoted(args)
 	extra := []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_PAGER=cat"}

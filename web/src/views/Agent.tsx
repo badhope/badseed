@@ -221,6 +221,79 @@ type SandboxStatus = {
 }
 type RuntimeInfo = { git: GitRepoState; worktrees?: GitWorktree[]; terminals: TerminalInfo[]; sandbox: boolean; sandbox_policy?: { network?: string }; resources?: SandboxStatus; browser?: { enabled: boolean; available: boolean; command?: string; error?: string }; lsp: { tools: LSPTool[] } }
 
+type GitRemoteInfo = {
+  name: string
+  url: string
+  push_url?: string
+  host?: string
+  owner?: string
+  repo?: string
+  project_path?: string
+  provider: string
+  web_url?: string
+}
+
+type GitProviderInfo = {
+  provider: string
+  host?: string
+  owner?: string
+  repo?: string
+  remote?: string
+  remote_url?: string
+  web_url?: string
+  cli?: string
+  cli_installed?: boolean
+  cli_authenticated?: boolean
+  token_env?: string
+  available?: boolean
+  method?: string
+  guidance?: string
+}
+
+type GitCommitInfo = { hash: string; subject: string; author: string; date: string }
+type GitFileStat = { path: string; additions: number; deletions: number; binary?: boolean }
+
+type GitCompareInfo = {
+  base: string
+  head: string
+  base_ref: string
+  head_ref: string
+  merge_base?: string
+  ahead: number
+  behind: number
+  commits: GitCommitInfo[]
+  files: GitFileStat[]
+  additions: number
+  deletions: number
+  diff?: string
+  diff_truncated?: boolean
+  files_truncated?: boolean
+  message?: string
+}
+
+type GitPRDraftInfo = {
+  title: string
+  body: string
+  base: string
+  head: string
+  remote?: string
+  provider: GitProviderInfo
+  compare: GitCompareInfo
+}
+
+function gitProviderLabel(provider?: string): string {
+  switch (provider) {
+    case "github": return "GitHub"
+    case "gitlab": return "GitLab"
+    case "gitee": return "Gitee"
+    case "gitcode": return "GitCode"
+    case "local": return "本地"
+    case "none": return "未配置远程"
+    case "unknown": return "其他平台"
+    default: return provider || "未知"
+  }
+}
+
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中", running: "运行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已取消",
 }
@@ -419,6 +492,19 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [taskDiffBusy, setTaskDiffBusy] = useState(false)
   const [taskDiffErr, setTaskDiffErr] = useState("")
   const [logText, setLogText] = useState("")
+  const [gitRemotes, setGitRemotes] = useState<GitRemoteInfo[]>([])
+  const [gitRemoteName, setGitRemoteName] = useState("origin")
+  const [gitBase, setGitBase] = useState("main")
+  const [gitHead, setGitHead] = useState("")
+  const [gitCompare, setGitCompare] = useState<GitCompareInfo | null>(null)
+  const [gitCompareBusy, setGitCompareBusy] = useState(false)
+  const [gitDraft, setGitDraft] = useState<GitPRDraftInfo | null>(null)
+  const [gitDraftTitle, setGitDraftTitle] = useState("")
+  const [gitDraftBody, setGitDraftBody] = useState("")
+  const [gitDraftBusy, setGitDraftBusy] = useState(false)
+  const [gitPRBusy, setGitPRBusy] = useState(false)
+  const [gitPRUrl, setGitPRUrl] = useState("")
+  const [gitCollabMsg, setGitCollabMsg] = useState("")
   const [termCmd, setTermCmd] = useState("")
   const [termOut, setTermOut] = useState<Record<string, string>>({})
   const [livePort, setLivePort] = useState<number | null>(null)
@@ -780,8 +866,12 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setFiles([]); setWorkspaceSkills([])
     setPreview(null); setPreviewFile(null); setPreviewWide(false); setPicking(false); setLivePort(null)
     setTaskDiff(null); setTaskDiffErr("")
+    setGitRemotes([]); setGitRemoteName("origin"); setGitBase("main"); setGitHead("")
+    setGitCompare(null); setGitDraft(null); setGitDraftTitle(""); setGitDraftBody("")
+    setGitPRUrl(""); setGitCollabMsg("")
     void loadFiles(true)
     void loadRuntime()
+    void loadGitRemotes()
   }, [activeProjectId])
 
   // 工作区任务描述草稿：长任务写一半刷新 / 误关页面后自动恢复。
@@ -1284,13 +1374,130 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setDropBusy(false)
   }
 
+  async function loadGitRemotes() {
+    try {
+      const d = await api<{ remotes: GitRemoteInfo[] }>("/api/workspace/git/remotes")
+      const list = d.remotes || []
+      setGitRemotes(list)
+      if (list.length === 0) setGitRemoteName("origin")
+      else if (!list.some((r) => r.name === gitRemoteName)) setGitRemoteName(list[0].name)
+    } catch {
+      setGitRemotes([])
+    }
+  }
+
+  async function loadGitCompare() {
+    if (gitCompareBusy) return
+    setGitCompareBusy(true)
+    setGitCollabMsg("")
+    try {
+      const qs = new URLSearchParams()
+      if (gitBase.trim()) qs.set("base", gitBase.trim())
+      if (gitHead.trim()) qs.set("head", gitHead.trim())
+      if (gitRemoteName) qs.set("remote", gitRemoteName)
+      const d = await api<GitCompareInfo>(`/api/workspace/git/compare?${qs.toString()}`)
+      setGitCompare(d)
+    } catch (e: any) {
+      setGitCompare(null)
+      setGitCollabMsg(e?.message || "分支对比失败")
+    } finally {
+      setGitCompareBusy(false)
+    }
+  }
+
+  async function generateGitDraft() {
+    if (gitDraftBusy) return
+    setGitDraftBusy(true)
+    setGitCollabMsg("")
+    setGitPRUrl("")
+    try {
+      const d = await api<GitPRDraftInfo>("/api/workspace/git/pr-draft", {
+        method: "POST",
+        body: JSON.stringify({ base: gitBase.trim(), head: gitHead.trim(), remote: gitRemoteName }),
+      })
+      setGitDraft(d)
+      setGitDraftTitle(d.title || "")
+      setGitDraftBody(d.body || "")
+      if (d.compare) setGitCompare(d.compare)
+    } catch (e: any) {
+      setGitDraft(null)
+      setGitCollabMsg(e?.message || "生成 PR/MR 草稿失败")
+    } finally {
+      setGitDraftBusy(false)
+    }
+  }
+
+  async function runGitRemoteAction(action: "fetch" | "pull" | "push") {
+    if (rtBusy || !rt?.git.is_repo) return
+    if (action === "push") {
+      const branch = rt.git.branch || "当前分支"
+      const ok = await uiConfirm({
+        title: `推送 ${branch} 到 ${gitRemoteName}？`,
+        description: `将把 ${branch} 普通推送到远程 ${gitRemoteName}（不会强制推送）。推送会更新远程仓库，请确认后继续。`,
+        confirmText: "确认推送",
+      })
+      if (!ok) return
+    }
+    setRtBusy(true)
+    setRtMsg("")
+    setGitCollabMsg("")
+    try {
+      const body: any = { remote: gitRemoteName }
+      if (action === "push") body.confirm = true
+      const d = await api<{ message?: string; ok?: boolean }>(`/api/workspace/git/${action}`, { method: "POST", body: JSON.stringify(body) })
+      setRtMsg(d.message || "操作成功")
+      await Promise.all([loadRuntime(), loadFiles(true), loadGitRemotes()])
+    } catch (e: any) {
+      setRtMsg(e?.message || "远程操作失败")
+    } finally {
+      setRtBusy(false)
+    }
+  }
+
+  async function createGitPR() {
+    if (!gitDraft || gitPRBusy || !gitDraft.provider.available) return
+    const ok = await uiConfirm({
+      title: `创建草稿 PR/MR？`,
+      description: `会在 ${gitProviderLabel(gitDraft.provider.provider)} 上从 ${gitDraft.head} 合并到 ${gitDraft.base} 创建草稿，请确认该分支已经推送到远程。创建前会再次由你确认，不会自动合并或发布。`,
+      confirmText: "创建草稿",
+    })
+    if (!ok) return
+    setGitPRBusy(true)
+    setGitCollabMsg("")
+    setGitPRUrl("")
+    try {
+      const d = await api<{ ok: boolean; created: boolean; message?: string; url?: string }>("/api/workspace/git/pr", {
+        method: "POST",
+        body: JSON.stringify({ base: gitDraft.base, head: gitDraft.head, remote: gitDraft.remote, title: gitDraftTitle.trim(), body: gitDraftBody.trim(), confirm: true }),
+      })
+      setGitCollabMsg(d.message || "已创建草稿 PR/MR")
+      setGitPRUrl(d.url || "")
+    } catch (e: any) {
+      setGitCollabMsg(e?.message || "创建草稿 PR/MR 失败")
+    } finally {
+      setGitPRBusy(false)
+    }
+  }
+
+  async function copyGitDraft() {
+    const text = `${gitDraftTitle.trim()}\n\n${gitDraftBody.trim()}`.trim()
+    const ok = await copyText(text)
+    setGitCollabMsg(ok ? "已复制 PR/MR 草稿标题与正文" : "复制失败，请手动选中文本复制")
+  }
+
+  async function copyGitPRLink() {
+    if (!gitPRUrl) return
+    const ok = await copyText(gitPRUrl)
+    setGitCollabMsg(ok ? "已复制 PR/MR 链接" : "复制失败，请手动复制链接")
+  }
+
   async function openSideTab(tab: "files" | "preview" | "git" | "terminal") {
     setSideTab(tab)
     setRtMsg("")
     setMobileExecOpen(false)
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches) setMobilePanelOpen(true)
     if (tab === "files" || tab === "preview") return
-    if (tab === "git") await Promise.all([loadRuntime(), loadSites()])
+    if (tab === "git") await Promise.all([loadRuntime(), loadSites(), loadGitRemotes()])
     else await loadRuntime()
   }
 
@@ -1302,6 +1509,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       setRtMsg(d.message || okMsg)
       await loadRuntime()
       await loadFiles(true)
+      if (sideTab === "git") void loadGitRemotes()
     } catch (e: any) {
       setRtMsg(e?.message || "操作失败")
     } finally {
@@ -2030,7 +2238,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   else if (preview?.kind === "live") setLiveTick((t) => t + 1)
                   else void loadFiles(true)
                 }
-                else if (sideTab === "git") void Promise.all([loadRuntime(), loadSites()])
+                else if (sideTab === "git") void Promise.all([loadRuntime(), loadSites(), loadGitRemotes()])
                 else void loadRuntime()
               }} title="刷新" aria-label="刷新产物或仓库"><IconRefresh size={13} /></button>
             </div>
@@ -2218,6 +2426,129 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   </div>
                   <button className="btn small ghost" onClick={() => void loadGitLog()}>{logText ? "收起提交记录" : "查看提交记录"}</button>
                   {logText && <pre className="repo-log">{logText}</pre>}
+                  <div className="repo-collab">
+                    <div className="repo-collab-title">远程与协作</div>
+                    {gitRemotes.length === 0 ? (
+                      <div className="small muted">还没有配置远程仓库。可在终端执行 <code>git remote add origin &lt;仓库地址&gt;</code> 后刷新；仍可生成并复制 PR/MR 草稿。</div>
+                    ) : (
+                      <div className="repo-btn-row">
+                        <select
+                          className="input repo-collab-select"
+                          value={gitRemoteName}
+                          onChange={(e) => { setGitRemoteName(e.target.value); setGitCompare(null); setGitDraft(null); setGitPRUrl(""); setGitCollabMsg("") }}
+                          aria-label="远程仓库"
+                        >
+                          {gitRemotes.map((r) => (
+                            <option key={r.name} value={r.name}>{r.name} · {gitProviderLabel(r.provider)}{r.host ? ` · ${r.host}` : ""}</option>
+                          ))}
+                        </select>
+                        <button className="btn small" disabled={rtBusy} onClick={() => void runGitRemoteAction("fetch")} title="获取远程引用并清理已删除的远程分支，不修改工作区文件">获取更新</button>
+                        <button className="btn small" disabled={rtBusy} onClick={() => void runGitRemoteAction("pull")} title="只做快进拉取，分叉时不会自动合并">拉取（快进）</button>
+                        <button className="btn small" disabled={rtBusy} onClick={() => void runGitRemoteAction("push")} title="推送前会二次确认，不会强制推送">推送…</button>
+                      </div>
+                    )}
+                    {gitCollabMsg && (
+                      <div className="small repo-collab-msg">
+                        {gitCollabMsg}
+                        {gitPRUrl && <a href={gitPRUrl} target="_blank" rel="noopener noreferrer"> 打开 PR/MR</a>}
+                      </div>
+                    )}
+                    <div className="repo-btn-row">
+                      <input
+                        className="input repo-collab-branch"
+                        value={gitBase}
+                        onChange={(e) => { setGitBase(e.target.value); setGitCompare(null); setGitDraft(null); setGitPRUrl("") }}
+                        placeholder="基线分支（留空自动检测，如 main）"
+                        aria-label="对比基线分支"
+                      />
+                      <input
+                        className="input repo-collab-branch"
+                        value={gitHead}
+                        onChange={(e) => { setGitHead(e.target.value); setGitCompare(null); setGitDraft(null); setGitPRUrl("") }}
+                        placeholder="对比分支（留空=当前分支）"
+                        aria-label="对比分支"
+                      />
+                    </div>
+                    <div className="repo-btn-row">
+                      <button className="btn small" disabled={gitCompareBusy || rtBusy} onClick={() => void loadGitCompare()}>{gitCompareBusy ? "对比中…" : "对比分支"}</button>
+                      <button className="btn small" disabled={gitDraftBusy || rtBusy} onClick={() => void generateGitDraft()}>{gitDraftBusy ? "生成中…" : "生成 PR/MR 草稿"}</button>
+                      {gitPRUrl && <button className="btn ghost small" onClick={() => void copyGitPRLink()}>复制 PR 链接</button>}
+                    </div>
+                    {gitCompare && (
+                      <div className="repo-compare">
+                        <div className="small"><b>{gitCompare.base_ref}</b> ← <b>{gitCompare.head_ref}</b> · 领先 {gitCompare.ahead}、落后 {gitCompare.behind} · {gitCompare.files.length} 个文件（+{gitCompare.additions} / -{gitCompare.deletions}）</div>
+                        {gitCompare.commits.length > 0 && (
+                          <ul className="repo-compare-list">
+                            {gitCompare.commits.slice(0, 8).map((c) => (
+                              <li key={c.hash}><code>{c.hash}</code> {c.subject}</li>
+                            ))}
+                            {gitCompare.commits.length > 8 && <li className="muted">…等共 {gitCompare.commits.length} 个提交</li>}
+                          </ul>
+                        )}
+                        {gitCompare.files.length > 0 && (
+                          <div className="repo-compare-files">
+                            {gitCompare.files.slice(0, 16).map((f) => (
+                              <div key={f.path} className="repo-compare-file">
+                                <span className="repo-file-path">{f.path}</span>
+                                <span className="small muted">{f.binary ? "二进制" : `+${f.additions} / -${f.deletions}`}</span>
+                              </div>
+                            ))}
+                            {gitCompare.files.length > 16 && <div className="small muted">…还有 {gitCompare.files.length - 16} 个文件</div>}
+                          </div>
+                        )}
+                        {gitCompare.diff && (
+                          <details className="repo-compare-diff">
+                            <summary>查看分支差异</summary>
+                            <pre>{gitCompare.diff}</pre>
+                          </details>
+                        )}
+                      </div>
+                    )}
+                    {gitDraft && (
+                      <div className="repo-draft">
+                        <div className="small repo-draft-head">
+                          <span className={`badge${gitDraft.provider.available ? " accent" : ""}`}>{gitProviderLabel(gitDraft.provider.provider)}</span>
+                          <span className="muted">
+                            {gitDraft.provider.available
+                              ? `凭据已就绪（${gitDraft.provider.method === "cli" ? `${gitDraft.provider.cli || "CLI"} CLI` : `环境变量 ${gitDraft.provider.token_env || "令牌"}`}）`
+                              : "未检测到凭据，可先复制草稿"}
+                          </span>
+                        </div>
+                        <input
+                          className="input"
+                          value={gitDraftTitle}
+                          onChange={(e) => setGitDraftTitle(e.target.value)}
+                          placeholder="PR/MR 标题"
+                          aria-label="PR/MR 标题"
+                        />
+                        <textarea
+                          className="input repo-draft-body"
+                          rows={7}
+                          value={gitDraftBody}
+                          onChange={(e) => setGitDraftBody(e.target.value)}
+                          placeholder="PR/MR 正文"
+                          aria-label="PR/MR 正文"
+                        />
+                        {!gitDraft.provider.available && gitDraft.provider.guidance && (
+                          <div className="small repo-guide">{gitDraft.provider.guidance}</div>
+                        )}
+                        <div className="repo-btn-row">
+                          <button className="btn small" disabled={!gitDraftTitle.trim() && !gitDraftBody.trim()} onClick={() => void copyGitDraft()}>复制草稿</button>
+                          <button
+                            className="btn small primary"
+                            disabled={gitPRBusy || !gitDraft.provider.available || !gitDraftTitle.trim() || !!gitPRUrl}
+                            onClick={() => void createGitPR()}
+                            title={!gitDraft.provider.available ? "需要先配置 provider 凭据" : "创建草稿 PR/MR 前会再次确认"}
+                          >
+                            {gitPRUrl ? "已创建草稿 PR/MR" : gitPRBusy ? "创建中…" : "创建草稿 PR/MR"}
+                          </button>
+                        </div>
+                        {!gitDraft.provider.available && (
+                          <div className="small muted">配置凭据并重启服务后，刷新本页并重新生成草稿即可一键创建；创建前请先用「推送」把分支推到远程。</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div className="repo-lsp">
                     <span className="small muted">语言服务器：</span>
                     {(rt.lsp?.tools || []).map((t) => t.installed ? (

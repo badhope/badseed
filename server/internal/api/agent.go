@@ -310,8 +310,8 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "task", "description": "把子任务委派给子智能体，支持同步/后台执行与任务管理。action=run（默认）：同步执行并返回结论；background=true 时改为后台启动、立即返回子任务 ID，可在同一轮并行启动多个。action=status：查看某个 id 的进度，或省略 id 列出全部子智能体。action=join：等待 id/ids 完成并取回结果（可一次聚合多个）。action=cancel：取消 id/ids。action=list：列出当前任务全部子智能体。mode=read 只读调研，mode=write 可读写工作区文件（不能执行 shell 或 Git 写入，与主任务共用工作区，并行写文件需划分互不重叠的文件范围）。", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"run", "status", "join", "cancel", "list"}, "description": "操作类型，默认 run；查询/等待/取消/列表时可省略 prompt"}, "description": str("一句话说明这次子任务的目的（run 时用）"), "prompt": str("交给子智能体的完整问题与需要查看/修改的范围（run 时必填）"), "mode": map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "read 只读调研（默认）；write 可修改工作区文件"}, "model": str("可选，指定子智能体使用的模型 ID（见系统提示的可用子智能体模型）；留空沿用当前模型"), "background": boolp("仅 action=run 时有效：true 表示后台启动并立即返回子任务 ID"), "id": str("子智能体任务 ID（action=status/join/cancel 时用）"), "ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选，一次传入多个子智能体任务 ID（action=join/cancel 时合并等待或取消）"}, "max_rounds": num("可选，该子智能体最多工具轮次，默认只读 8 / 可写 12，上限 24"), "timeout_seconds": num("可选，该子智能体最长运行秒数，默认只读 180 / 可写 300，上限 900")})}},
 		{Type: "function", Function: map[string]any{"name": "repomap", "description": "基于代码索引生成升级版代码地图（自动增量更新）：项目概览、模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，可按关键词与子目录过滤；适合先了解项目再深入读文件", "parameters": obj(map[string]any{"query": str("可选，关键词；填了就看匹配的文件和行"), "path": str("可选，只分析某个子目录")})}},
 		{Type: "function", Function: map[string]any{"name": "codeindex", "description": "基于 tree-sitter 的增量代码索引与代码搜索（Go / TypeScript / TSX / JavaScript / Python）：build 增量构建（按文件 hash 只解析变化的文件，索引持久化在服务端 SQLite，重启不丢）；status 查看索引状态；symbols 按名称与路径前缀查符号定义；refs 查调用与类型引用位置；imports 查 import 依赖；search 用自然语言或关键词搜索代码，返回文件、行号、符号与代码片段（默认本地 FTS5 关键词，用户开启 BYOK embedding 后自动混合向量检索）；embed 用用户自己的 embedding 模型补齐待向量化代码块。适合在大型项目里快速找定义、调用点、模块关系和“某功能在哪实现”", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"build", "status", "symbols", "refs", "imports", "search", "embed"}, "description": "操作类型：build 构建/增量更新，status 状态，symbols 查符号，refs 查引用，imports 查依赖，search 搜索代码（自然语言/关键词），embed 生成代码向量"}, "query": str("search 时的自然语言问题或关键词（如“登录限流在哪”、loginRateLimit）；symbols 时按符号名关键词过滤；refs 时可作为名称别名；imports 时可作为模块关键词别名"), "name": str("refs 时要查引用的符号名（如函数/方法名）"), "path": str("可选，限定某个文件或目录前缀（symbols / refs / imports / search 用）"), "module": str("imports 时要查的模块名关键词"), "mode": map[string]any{"type": "string", "enum": []string{"auto", "keyword", "hybrid"}, "description": "search 时可选：auto 默认（配置了 embedding 就混合，否则关键词）、keyword 强制本地关键词、hybrid 尝试混合检索"}, "limit": num("可选，返回条数上限；symbols 默认 40，refs 默认 60，imports 默认 80，search 默认 8（最大 30），embed 默认 64（最大 512）"), "max_files": num("build 时可选，最大扫描文件数，默认 20000，最大 100000"), "force": boolp("build 时可选，true 表示忽略已有 hash 全部重新解析，默认 false（增量）")})}},
-		{Type: "function", Function: map[string]any{"name": "git_read", "description": "只读查看工作区 Git 信息：status（默认）、diff、log、branch_list、worktree_list", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diff", "log", "branch_list", "worktree_list"}}, "path": str("可选，diff 只看某个文件"), "staged": map[string]any{"type": "boolean", "description": "可选，diff 是否看已暂存内容"}, "limit": num("可选，log 条数，默认 10")})}},
-		{Type: "function", Function: map[string]any{"name": "git_write", "description": "修改 Git 仓库：init、commit、branch_create、branch_switch、worktree_add、worktree_remove", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"init", "commit", "branch_create", "branch_switch", "worktree_add", "worktree_remove"}}, "message": str("commit 时的提交说明"), "name": str("分支名或工作树名称"), "create": map[string]any{"type": "boolean", "description": "branch_switch 时不存在则创建"}})}},
+		{Type: "function", Function: map[string]any{"name": "git_read", "description": "只读查看工作区 Git 信息与协作状态：status（默认）、diff、log、branch_list、worktree_list、branch_diff（对比两个分支的提交/文件/差异）、remote_list（远程仓库与 provider 识别）、pr_draft（生成可复制的 PR/MR 草稿及凭据指引，不会创建）", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diff", "log", "branch_list", "worktree_list", "branch_diff", "remote_list", "pr_draft"}}, "path": str("可选，diff 只看某个文件"), "staged": map[string]any{"type": "boolean", "description": "可选，diff 是否看已暂存内容"}, "limit": num("可选，log 条数，默认 10"), "base": str("可选，branch_diff / pr_draft 的基线分支，留空自动检测 main/master 或 origin/main"), "head": str("可选，branch_diff / pr_draft 的对比分支，留空为当前分支"), "remote": str("可选，远程名，默认 origin"), "title": str("可选，pr_draft 自定义标题"), "body": str("可选，pr_draft 自定义正文")})}},
+		{Type: "function", Function: map[string]any{"name": "git_write", "description": "修改 Git 仓库与协作：init、commit、branch_create、branch_switch、worktree_add、worktree_remove、fetch（获取远程引用）、pull（仅快进拉取）、push（普通推送，必须人工确认，不能绕过确认或被自动记住允许）、pr_create（通过 gh/glab 或 provider API 创建草稿 PR/MR，必须人工确认）", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"init", "commit", "branch_create", "branch_switch", "worktree_add", "worktree_remove", "fetch", "pull", "push", "pr_create"}}, "message": str("commit 时的提交说明"), "name": str("分支名或工作树名称"), "create": map[string]any{"type": "boolean", "description": "branch_switch 时不存在则创建"}, "remote": str("可选，远程名，默认 origin"), "branch": str("可选，fetch/pull/push 的分支名，留空用当前分支或上游分支"), "set_upstream": map[string]any{"type": "boolean", "description": "push 时是否设置上游跟踪，默认 true"}, "base": str("可选，pr_create 的基线分支，留空自动检测"), "head": str("可选，pr_create 的源分支，留空为当前分支"), "title": str("可选，pr_create 的 PR/MR 标题"), "body": str("可选，pr_create 的 PR/MR 正文")})}},
 		{Type: "function", Function: map[string]any{"name": "terminal", "description": "后台长任务（dev server / watch / 长构建）：start 启动并立即返回 id，output 读日志（offset=-1 看最新），stop 停止，list 列出", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"start", "output", "stop", "list"}}, "command": str("start 时要执行的 shell 命令"), "id": str("后台任务 id，如 t1"), "offset": num("可选，output 的字节偏移；-1 表示读末尾最新输出")}, "action")}},
 		{Type: "function", Function: map[string]any{"name": "skill", "description": "读取工作区里某个技能的完整说明（skills/<名字>/SKILL.md）", "parameters": obj(map[string]any{"name": str("技能名字（系统提示里列出的名字）")}, "name")}},
 	}
@@ -691,8 +691,60 @@ func runGitReadTool(root, action string, args map[string]any) agentToolOutcome {
 			b.WriteString("\n")
 		}
 		return agentToolOutcome{Summary: "Git 工作树", Output: strings.TrimRight(b.String(), "\n")}
+	case "branch_diff":
+		cmp, err := workspace.GitCompareBranches(root, argStr(args, "base"), argStr(args, "head"), argStr(args, "remote"))
+		if err != nil {
+			return agentToolOutcome{Summary: "Git 分支对比", Output: err.Error(), IsError: true}
+		}
+		return agentToolOutcome{Summary: "Git 分支对比", Output: truncRunes(workspace.FormatBranchCompare(cmp), 16000)}
+	case "remote_list":
+		remotes, err := workspace.GitRemotes(root)
+		if err != nil {
+			return agentToolOutcome{Summary: "Git 远程", Output: err.Error(), IsError: true}
+		}
+		if len(remotes) == 0 {
+			return agentToolOutcome{Summary: "Git 远程", Output: "当前仓库还没有配置远程仓库。可在终端执行 git remote add origin <仓库地址>。"}
+		}
+		var b strings.Builder
+		for _, r := range remotes {
+			fmt.Fprintf(&b, "%s  %s  provider=%s", r.Name, r.URL, r.Provider)
+			if r.Owner != "" || r.Repo != "" {
+				fmt.Fprintf(&b, "  repo=%s/%s", r.Owner, r.Repo)
+			}
+			if r.WebURL != "" {
+				fmt.Fprintf(&b, "  web=%s", r.WebURL)
+			}
+			b.WriteString("\n")
+		}
+		status, _ := workspace.GitConnectorStatus(root, argStr(args, "remote"))
+		if status.Guidance != "" {
+			fmt.Fprintf(&b, "连接器：%s（%s）\n配置指引：%s\n", status.Provider, map[bool]string{true: "已就绪", false: "未就绪"}[status.Available], status.Guidance)
+		} else if status.Available {
+			fmt.Fprintf(&b, "连接器：%s 已就绪（方式：%s）\n", status.Provider, status.Method)
+		}
+		return agentToolOutcome{Summary: "Git 远程", Output: truncRunes(strings.TrimRight(b.String(), "\n"), 12000)}
+	case "pr_draft":
+		draft, err := workspace.GeneratePRDraft(root, workspace.GitPRDraftOptions{
+			Base: argStr(args, "base"), Head: argStr(args, "head"), Remote: argStr(args, "remote"),
+			Title: argStr(args, "title"), Body: argStr(args, "body"),
+		})
+		if err != nil {
+			return agentToolOutcome{Summary: "Git PR 草稿", Output: err.Error(), IsError: true}
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "标题：%s\n\n正文：\n%s\n\n分支：%s ← %s（领先 %d，落后 %d）\n连接器：%s", draft.Title, draft.Body, draft.Head, draft.Base, draft.Compare.Ahead, draft.Compare.Behind, draft.Provider.Provider)
+		if draft.Provider.Available {
+			fmt.Fprintf(&b, "（已就绪，方式：%s）\n", draft.Provider.Method)
+		} else {
+			b.WriteString("（未就绪）\n")
+			if draft.Provider.Guidance != "" {
+				b.WriteString("配置指引：" + draft.Provider.Guidance + "\n")
+			}
+		}
+		b.WriteString("提示：该工具只生成草稿，不会创建 PR/MR；需要创建时可由用户确认后使用 git_write action=pr_create。")
+		return agentToolOutcome{Summary: "Git PR 草稿", Output: truncRunes(b.String(), 16000)}
 	default:
-		return agentToolOutcome{Summary: "Git 查询", Output: "未知 action：" + action + "（支持 status / diff / log / branch_list / worktree_list）", IsError: true}
+		return agentToolOutcome{Summary: "Git 查询", Output: "未知 action：" + action + "（支持 status / diff / log / branch_list / worktree_list / branch_diff / remote_list / pr_draft）", IsError: true}
 	}
 }
 
@@ -734,8 +786,55 @@ func runGitWriteTool(ctx context.Context, root, action string, args map[string]a
 			return agentToolOutcome{Summary: "移除工作树", Output: err.Error(), IsError: true}
 		}
 		return agentToolOutcome{Summary: "移除工作树", Output: msg}
+	case "fetch":
+		res, err := workspace.GitFetch(ctx, root, argStr(args, "remote"))
+		if err != nil {
+			return agentToolOutcome{Summary: "获取远程更新", Output: err.Error(), IsError: true}
+		}
+		out := res.Message
+		if res.Output != "" {
+			out += "\n" + res.Output
+		}
+		return agentToolOutcome{Summary: "获取远程更新", Output: truncRunes(out, 12000)}
+	case "pull":
+		res, err := workspace.GitPull(ctx, root, argStr(args, "remote"), argStr(args, "branch"))
+		if err != nil {
+			return agentToolOutcome{Summary: "拉取远程更新", Output: err.Error(), IsError: true}
+		}
+		out := res.Message
+		if res.Output != "" {
+			out += "\n" + res.Output
+		}
+		return agentToolOutcome{Summary: "拉取远程更新", Output: truncRunes(out, 12000)}
+	case "push":
+		setUpstream := true
+		if _, ok := args["set_upstream"]; ok {
+			setUpstream = argBool(args, "set_upstream")
+		}
+		res, err := workspace.GitPush(ctx, root, argStr(args, "remote"), argStr(args, "branch"), setUpstream)
+		if err != nil {
+			return agentToolOutcome{Summary: "推送分支", Output: err.Error(), IsError: true}
+		}
+		out := res.Message
+		if res.Output != "" {
+			out += "\n" + res.Output
+		}
+		return agentToolOutcome{Summary: "推送分支", Output: truncRunes(out, 12000)}
+	case "pr_create":
+		res, err := workspace.GitCreateDraftPR(ctx, root, workspace.GitPRDraftOptions{
+			Base: argStr(args, "base"), Head: argStr(args, "head"), Remote: argStr(args, "remote"),
+			Title: argStr(args, "title"), Body: argStr(args, "body"),
+		})
+		if err != nil {
+			return agentToolOutcome{Summary: "创建草稿 PR/MR", Output: err.Error(), IsError: true}
+		}
+		out := res.Message
+		if res.URL != "" {
+			out += "\n链接：" + res.URL
+		}
+		return agentToolOutcome{Summary: "创建草稿 PR/MR", Output: truncRunes(out, 4000)}
 	default:
-		return agentToolOutcome{Summary: "Git 写入", Output: "未知 action：" + action + "（支持 init / commit / branch_create / branch_switch / worktree_add / worktree_remove）", IsError: true}
+		return agentToolOutcome{Summary: "Git 写入", Output: "未知 action：" + action + "（支持 init / commit / branch_create / branch_switch / worktree_add / worktree_remove / fetch / pull / push / pr_create）", IsError: true}
 	}
 }
 
@@ -924,9 +1023,24 @@ func agentToolSummary(name string, args map[string]any) string {
 		if act == "" {
 			act = "status"
 		}
+		switch act {
+		case "branch_diff":
+			return "Git 分支对比"
+		case "remote_list":
+			return "Git 远程仓库"
+		case "pr_draft":
+			return "Git PR 草稿"
+		}
 		return "Git " + act
 	case "git_write":
-		return "Git " + argStr(args, "action")
+		act := argStr(args, "action")
+		switch act {
+		case "push":
+			return "Git 推送 · " + strings.TrimSpace(argStr(args, "remote")+" "+argStr(args, "branch"))
+		case "pr_create":
+			return "创建草稿 PR/MR · " + strings.TrimSpace(argStr(args, "base")+" ← "+argStr(args, "head"))
+		}
+		return "Git " + act
 	case "terminal":
 		act := argStr(args, "action")
 		if act == "" {
@@ -1225,9 +1339,25 @@ func policyToolCommand(name string, args map[string]any) string {
 	return ""
 }
 
+// toolAlwaysNeedsApproval 标识无论自动/确认模式、也不论是否“全部允许”都必须人工确认的外向操作。
+// push 会改动远程仓库，pr_create 会在代码托管平台创建公开协作条目，二者都不能被自动模式或记忆允许绕过。
+func toolAlwaysNeedsApproval(name string, args map[string]any) bool {
+	if name != "git_write" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(argStr(args, "action"))) {
+	case "push", "pr_create":
+		return true
+	}
+	return false
+}
+
 // toolNeedsApprovalForArgs 在工具名之外再检查参数：确认模式下 task(mode=write) 会改动工作区，
-// 不能因为 task 平时是只读调研工具就绕过确认。
+// 不能因为 task 平时是只读调研工具就绕过确认；push/pr_create 在任何模式下都必须确认。
 func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
+	if toolAlwaysNeedsApproval(name, args) {
+		return true
+	}
 	if toolNeedsApproval(mode, name) {
 		return true
 	}
@@ -1964,10 +2094,11 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		stopped := false
 		var evID int64
 		needApproval := toolNeedsApprovalForArgs(task.PermissionMode, name, args)
-		if policyAllow {
+		forceApproval := toolAlwaysNeedsApproval(name, args)
+		if policyAllow && !forceApproval {
 			needApproval = false
 		}
-		if needApproval && allowedTools[name] && !policyAsk {
+		if needApproval && allowedTools[name] && !policyAsk && !forceApproval {
 			needApproval = false
 		}
 		if policyAsk {
@@ -1978,13 +2109,24 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			// 不信任内容已经污染上下文：本次高风险动作必须由用户看过摘要后确认，不能被“记住允许”或自动模式绕过。
 			needApproval = true
 		}
+		if forceApproval {
+			// 推送与创建 PR/MR 是外向操作：自动模式、策略放行、已记住允许都不能绕过人工确认。
+			needApproval = true
+		}
 		if needApproval {
 			waitSummary := summary
+			var notes []string
 			if policyAsk {
-				waitSummary = summary + "（策略需确认：" + truncRunes(policyDecision.Rule, 80) + "）"
+				notes = append(notes, "策略需确认："+truncRunes(policyDecision.Rule, 80))
 			}
 			if injectionHold {
-				waitSummary = summary + "（外部内容含疑似提示注入，需人工确认）"
+				notes = append(notes, "外部内容含疑似提示注入，需人工确认")
+			}
+			if forceApproval {
+				notes = append(notes, "推送/创建 PR 必须人工确认，不能自动允许")
+			}
+			if len(notes) > 0 {
+				waitSummary = summary + "（" + strings.Join(notes, "；") + "）"
 			}
 			evID, _ = a.st.AddAgentEventWaiting(task.ID, "tool", name, waitSummary, truncRunes(argRaw, 2000))
 			if evID > 0 {
@@ -1994,8 +2136,8 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 					if policyAsk {
 						// 策略命中的危险命令只记住这一条精确命令，不放宽整个工具。
 						policyRemembered[policyCmd] = true
-					} else if !injectionHold {
-						// 疑似注入污染下不允许“全部允许”，下次高风险动作仍需确认。
+					} else if !injectionHold && !forceApproval {
+						// 疑似注入污染或强制确认的外向操作不允许“全部允许”，下次仍需确认。
 						allowedTools[name] = true
 					}
 				}

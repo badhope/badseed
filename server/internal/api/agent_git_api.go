@@ -193,6 +193,158 @@ func (a *API) handleWorkspaceGitWorktree(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, 200, map[string]any{"ok": true, "worktree": wt})
 }
 
+// handleWorkspaceGitRemotes 列出远程仓库与 provider 识别结果（URL 中不包含凭据）。
+func (a *API) handleWorkspaceGitRemotes(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	remotes, err := workspace.GitRemotes(root)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"remotes": remotes})
+}
+
+// handleWorkspaceGitCompare 对比两个分支的提交、文件统计与差异（三点 merge-base）。
+func (a *API) handleWorkspaceGitCompare(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	cmp, err := workspace.GitCompareBranches(root, q.Get("base"), q.Get("head"), q.Get("remote"))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, cmp)
+}
+
+// handleWorkspaceGitFetch 获取远程引用（--prune），不修改工作区文件。
+func (a *API) handleWorkspaceGitFetch(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		Remote string `json:"remote"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	res, err := workspace.GitFetch(r.Context(), root, body.Remote)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "message": res.Message, "result": res})
+}
+
+// handleWorkspaceGitPull 只做快进拉取。
+func (a *API) handleWorkspaceGitPull(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		Remote string `json:"remote"`
+		Branch string `json:"branch"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	res, err := workspace.GitPull(r.Context(), root, body.Remote, body.Branch)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "message": res.Message, "result": res})
+}
+
+// handleWorkspaceGitPush 执行普通推送；必须由用户显式确认（confirm=true），API 不接受自动确认。
+func (a *API) handleWorkspaceGitPush(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		Remote      string `json:"remote"`
+		Branch      string `json:"branch"`
+		SetUpstream *bool  `json:"set_upstream"`
+		Confirm     bool   `json:"confirm"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	if !body.Confirm {
+		writeErr(w, 400, "推送会更新远程仓库，必须显式确认（confirm=true）后才能执行")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	setUpstream := true
+	if body.SetUpstream != nil {
+		setUpstream = *body.SetUpstream
+	}
+	res, err := workspace.GitPush(r.Context(), root, body.Remote, body.Branch, setUpstream)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "message": res.Message, "result": res})
+}
+
+// handleWorkspaceGitPRDraft 生成 PR/MR 草稿文本与 provider 状态；不调用外部写接口。
+func (a *API) handleWorkspaceGitPRDraft(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body workspace.GitPRDraftOptions
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	draft, err := workspace.GeneratePRDraft(root, body)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, draft)
+}
+
+// handleWorkspaceGitPRCreate 通过 provider CLI/API 创建草稿 PR/MR；无凭据时返回配置指引。
+func (a *API) handleWorkspaceGitPRCreate(w http.ResponseWriter, r *http.Request, u store.User) {
+	var body struct {
+		workspace.GitPRDraftOptions
+		Confirm bool `json:"confirm"`
+	}
+	if err := decodeBodyJSON(r, &body); err != nil {
+		writeErr(w, 400, "请求格式不正确")
+		return
+	}
+	if !body.Confirm {
+		writeErr(w, 400, "创建草稿 PR/MR 会在代码托管平台写入内容，必须显式确认（confirm=true）")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	res, err := workspace.GitCreateDraftPR(r.Context(), root, body.GitPRDraftOptions)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "created": res.Created, "message": res.Message, "url": res.URL,
+		"number": res.Number, "provider": res.Provider, "method": res.Method, "result": res,
+	})
+}
+
 func (a *API) handleWorkspaceTerminalsList(w http.ResponseWriter, r *http.Request, u store.User) {
 	root, ok := a.requestWorkspaceRoot(w, r, u)
 	if !ok {
