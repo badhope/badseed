@@ -12,6 +12,7 @@
   <img alt="React" src="https://img.shields.io/badge/React-18-149ECA?style=flat-square&logo=react&logoColor=white" />
   <a href="https://github.com/badhope/badseed/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/badhope/badseed?style=flat-square&color=1c3a2e" /></a>
   <a href="https://github.com/badhope/badseed/issues"><img alt="Issues" src="https://img.shields.io/badge/PRs-welcome-c7502e?style=flat-square" /></a>
+  <a href="https://starbridge.badhope.top/p/badhope/badseed"><img alt="StarBridge 星桥 · 本站帮点" src="https://starbridge.badhope.top/badge/2.svg" /></a>
 </p>
 
 <p align="center">
