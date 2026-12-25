@@ -198,7 +198,7 @@ func resolveLSPServer(root, ext string) (LSPServerConfig, error) {
 				continue
 			}
 			if _, err := exec.LookPath(sc.Command); err != nil {
-				return LSPServerConfig{}, fmt.Errorf("已为 %s 配置语言服务器 %s（命令 %s），但当前环境找不到该命令；请安装或修改 .badseed/lsp.json", ext, n, sc.Command)
+				return LSPServerConfig{}, fmt.Errorf("已为 %s 配置语言服务器 %s（命令 %s），但当前环境找不到该命令。安装方式：%s；或修改 .badseed/lsp.json 里的命令", ext, n, sc.Command, lspInstallGuideForExt(ext))
 			}
 			return sc, nil
 		}
@@ -208,7 +208,7 @@ func resolveLSPServer(root, ext string) (LSPServerConfig, error) {
 			return sc, nil
 		}
 	}
-	return LSPServerConfig{}, fmt.Errorf("当前环境没有可用于 %s 的语言服务器；可在设置或 POST /api/workspace/lsp/install 一键安装对应语言服务器（gopls / typescript-language-server / pyright / clangd / rust-analyzer），或在 .badseed/lsp.json 里配置自定义命令（也可先用 diagnose 做轻量检查）", ext)
+	return LSPServerConfig{}, fmt.Errorf("当前环境没有可用于 %s 的语言服务器。安装方式：%s；也可在设置 → 语言服务器里一键安装，或在 .badseed/lsp.json 配置自定义命令；临时可先用 diagnose 或 codeindex 做轻量检查", ext, lspInstallGuideForExt(ext))
 }
 
 func (a *API) handleGetLSP(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -219,13 +219,7 @@ func (a *API) handleGetLSP(w http.ResponseWriter, r *http.Request, u store.User)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	detected := []string{}
-	for _, cmdName := range []string{"gopls", "typescript-language-server", "pyright-langserver", "pylsp", "clangd", "rust-analyzer", "vscode-json-language-server"} {
-		if _, err := exec.LookPath(cmdName); err == nil {
-			detected = append(detected, cmdName)
-		}
-	}
-	writeJSON(w, 200, map[string]any{"config": cfg, "detected": detected})
+	writeJSON(w, 200, map[string]any{"config": cfg, "detected": lspDetectedCommands(), "catalog": lspCatalog()})
 }
 
 func (a *API) handlePutLSP(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -286,53 +280,95 @@ func formatLocations(root string, locs []lsp.Location, limit int) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// runWorkspaceLSP 执行只读的 LSP 查询：diagnostics / hover / definition / references / completion。
-func runWorkspaceLSP(ctx context.Context, root string, args map[string]any) agentToolOutcome {
+// lspActionWrites 判断 lsp 工具本次调用是否会修改工作区文件（需要确认，且不能在只读规划模式执行）。
+func lspActionWrites(args map[string]any) bool {
+	action := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
+	switch action {
+	case "rename":
+		return true
+	case "code_action", "codeaction", "code-action":
+		return argBool(args, "apply")
+	}
+	return false
+}
+
+// runWorkspaceLSP 执行 LSP 代码查询与编辑：status / diagnostics / hover / definition / references（支持批量）/
+// completion / workspace_symbol / document_symbols / rename / code_action。
+func runWorkspaceLSP(ctx context.Context, root, dataDir string, args map[string]any) agentToolOutcome {
 	action := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
 	if action == "" {
 		action = "diagnostics"
 	}
 	switch action {
+	case "workspace_symbols", "workspace/symbol", "workspace-symbol":
+		action = "workspace_symbol"
+	case "document_symbol", "documentsymbol", "documentsymbols", "outline":
+		action = "document_symbols"
+	case "codeaction", "code-action":
+		action = "code_action"
+	}
+	switch action {
 	case "status":
-		inst := []string{}
-		missing := []string{}
-		for _, cmdName := range []string{"gopls", "typescript-language-server", "pyright-langserver", "pylsp", "clangd", "rust-analyzer", "vscode-json-language-server"} {
-			if _, err := exec.LookPath(cmdName); err == nil {
-				inst = append(inst, cmdName)
+		inst, missing := []string{}, []string{}
+		for _, e := range lspCatalog() {
+			if e.Installed {
+				inst = append(inst, e.Command)
 			} else {
-				missing = append(missing, cmdName)
+				missing = append(missing, e.Command)
 			}
 		}
-		return agentToolOutcome{Summary: "LSP 状态", Output: "已安装语言服务器：" + strings.Join(inst, ", ") + "\n未安装：" + strings.Join(missing, ", ") + "\n支持 Go / TypeScript / JavaScript / Python / C / C++ / Rust / JSON；也可在 .badseed/lsp.json 配置自定义命令。"}
-	case "diagnostics", "hover", "definition", "references", "completion":
+		installed := "（无）"
+		if len(inst) > 0 {
+			installed = strings.Join(inst, ", ")
+		}
+		missingText := "（无）"
+		if len(missing) > 0 {
+			missingText = strings.Join(missing, ", ")
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "已安装语言服务器：%s\n未安装：%s\n诊断缓存：%d 个文件（TTL 10 分钟，refresh=true 可强制刷新）\n", installed, missingText, lspDiagCacheCount(root))
+		if len(missing) > 0 {
+			b.WriteString("未安装服务器的安装指引：\n" + lspAllInstallGuides() + "\n")
+		}
+		b.WriteString("支持 Go / TypeScript / JavaScript / Python / C / C++ / Rust / JSON；也可在 .badseed/lsp.json 配置自定义命令，或在设置 → 语言服务器里一键安装。")
+		return agentToolOutcome{Summary: "LSP 状态", Output: b.String()}
+	case "workspace_symbol":
+		return runLSPWorkspaceSymbol(ctx, root, dataDir, args)
+	case "document_symbols":
+		return runLSPDocumentSymbols(ctx, root, dataDir, args)
+	case "rename":
+		return runLSPRename(ctx, root, args)
+	case "code_action":
+		return runLSPCodeAction(ctx, root, args)
+	case "references":
+		if qs := lspReferenceQueries(args); len(qs) > 0 {
+			return runLSPBatchReferences(ctx, root, qs)
+		}
+	case "diagnostics", "hover", "definition", "completion":
 	default:
-		return agentToolOutcome{Summary: "LSP 查询", Output: "action 只能是 status / diagnostics / hover / definition / references / completion", IsError: true}
+		return agentToolOutcome{Summary: "LSP", Output: "action 只能是 status / diagnostics / hover / definition / references / completion / workspace_symbol / document_symbols / rename / code_action", IsError: true}
 	}
 	path := strings.TrimSpace(argStr(args, "path"))
 	if path == "" {
 		return agentToolOutcome{Summary: "LSP 查询", Output: "缺少 path", IsError: true}
 	}
-	full, clean, err := workspace.Resolve(root, path)
+	full, clean, raw, err := lspResolveReadableFile(root, path)
 	if err != nil {
 		return agentToolOutcome{Summary: "LSP · " + path, Output: err.Error(), IsError: true}
-	}
-	if workspace.IsReservedPath(clean) {
-		return agentToolOutcome{Summary: "LSP · " + path, Output: ".badseed 是系统保留目录", IsError: true}
-	}
-	st, err := os.Stat(full)
-	if err != nil || st.IsDir() {
-		return agentToolOutcome{Summary: "LSP · " + clean, Output: "文件不存在或不是普通文件", IsError: true}
-	}
-	if st.Size() > 1<<20 {
-		return agentToolOutcome{Summary: "LSP · " + clean, Output: "文件超过 1MB，不适合单次 LSP 查询", IsError: true}
-	}
-	raw, err := os.ReadFile(full)
-	if err != nil {
-		return agentToolOutcome{Summary: "LSP · " + clean, Output: err.Error(), IsError: true}
 	}
 	sc, err := resolveLSPServer(root, strings.ToLower(filepath.Ext(clean)))
 	if err != nil {
 		return agentToolOutcome{Summary: "LSP · " + clean, Output: err.Error(), IsError: true}
+	}
+	serverSig := sc.Command + "\x00" + strings.Join(sc.Args, "\x00")
+	var statMTime, statSize int64
+	if st, serr := os.Stat(full); serr == nil {
+		statMTime, statSize = st.ModTime().UnixNano(), st.Size()
+	}
+	if action == "diagnostics" && !argBool(args, "refresh") {
+		if diags, ok := lookupLSPDiagCache(root, clean, serverSig, statMTime, statSize, time.Now()); ok {
+			return formatDiagnosticsOutcome(clean, diags, true)
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -344,34 +380,18 @@ func runWorkspaceLSP(ctx context.Context, root string, args map[string]any) agen
 	if err := client.Open(cctx, full, sc.LanguageID, string(raw)); err != nil {
 		return agentToolOutcome{Summary: "LSP · " + clean, Output: err.Error(), IsError: true}
 	}
+	if action == "definition" || action == "references" || action == "hover" {
+		primeTypeScriptProject(cctx, client, root, clean, sc)
+	}
 	line, col := clampLineCol(args)
 	pos := lsp.Position{Line: line, Character: col}
 	switch action {
 	case "diagnostics":
-		wctx, wcancel := context.WithTimeout(cctx, 4*time.Second)
-		diags := client.WaitDiagnostics(wctx, full, 2500*time.Millisecond)
-		if len(diags) == 0 {
-			if pulled, ok := client.RequestDiagnostics(wctx, full); ok {
-				diags = pulled
-			}
+		diags, confirmed := collectLSPDiagnostics(cctx, client, full)
+		if confirmed && statMTime != 0 {
+			storeLSPDiagCache(root, clean, serverSig, statMTime, statSize, diags, time.Now())
 		}
-		wcancel()
-		if len(diags) == 0 {
-			return agentToolOutcome{Summary: "LSP 诊断 " + clean, Output: "LSP 诊断没有发现问题"}
-		}
-		var b strings.Builder
-		for i, d := range diags {
-			if i >= 100 {
-				fmt.Fprintf(&b, "…（共 %d 条，已截断）\n", len(diags))
-				break
-			}
-			src := ""
-			if d.Source != "" {
-				src = " (" + d.Source + ")"
-			}
-			fmt.Fprintf(&b, "%s:%d:%d: %s：%s%s\n", clean, d.Range.Start.Line+1, d.Range.Start.Character+1, lsp.SeverityLabel(d.Severity), d.Message, src)
-		}
-		return agentToolOutcome{Summary: fmt.Sprintf("LSP 诊断 %s（%d 条）", clean, len(diags)), Output: strings.TrimRight(b.String(), "\n"), IsError: true}
+		return formatDiagnosticsOutcome(clean, diags, false)
 	case "hover":
 		text, err := client.Hover(cctx, full, pos)
 		if err != nil {
@@ -383,12 +403,14 @@ func runWorkspaceLSP(ctx context.Context, root string, args map[string]any) agen
 		if err != nil {
 			return agentToolOutcome{Summary: "LSP 定义 " + clean, Output: err.Error(), IsError: true}
 		}
+		locs = lsp.SortLocations(locs)
 		return agentToolOutcome{Summary: "LSP 跳转定义 " + clean, Output: formatLocations(root, locs, 30)}
 	case "references":
 		locs, err := client.References(cctx, full, pos)
 		if err != nil {
 			return agentToolOutcome{Summary: "LSP 引用 " + clean, Output: err.Error(), IsError: true}
 		}
+		locs = lsp.SortLocations(locs)
 		return agentToolOutcome{Summary: fmt.Sprintf("LSP 引用 %s（%d 处）", clean, len(locs)), Output: formatLocations(root, locs, 60)}
 	case "completion":
 		items, err := client.Completion(cctx, full, pos)

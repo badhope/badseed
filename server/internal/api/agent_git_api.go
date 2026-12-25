@@ -30,27 +30,10 @@ func decodeBodyJSON(r *http.Request, dst any) error {
 }
 
 func lspToolStatus() map[string]any {
-	tools := []struct {
-		Key  string   `json:"key"`
-		Name string   `json:"name"`
-		Bins []string `json:"bins"`
-	}{
-		{"go", "Go (gopls)", []string{"gopls"}},
-		{"typescript", "TypeScript / JavaScript", []string{"typescript-language-server"}},
-		{"python", "Python (pyright)", []string{"pyright-langserver", "pyright-langserver.py"}},
-		{"cpp", "C / C++ (clangd)", []string{"clangd"}},
-		{"rust", "Rust (rust-analyzer)", []string{"rust-analyzer"}},
-	}
-	out := make([]map[string]any, 0, len(tools))
-	for _, t := range tools {
-		found := ""
-		for _, b := range t.Bins {
-			if p, err := exec.LookPath(b); err == nil {
-				found = p
-				break
-			}
-		}
-		out = append(out, map[string]any{"key": t.Key, "name": t.Name, "installed": found != "", "path": found})
+	catalog := lspCatalog()
+	out := make([]map[string]any, 0, len(catalog))
+	for _, e := range catalog {
+		out = append(out, map[string]any{"key": e.Key, "name": e.Name, "installed": e.Installed, "path": e.Path})
 	}
 	return map[string]any{"tools": out}
 }
@@ -407,6 +390,7 @@ func (a *API) handleWorkspaceTerminalStop(w http.ResponseWriter, r *http.Request
 type lspInstallPlan struct {
 	check string
 	steps [][]string
+	hint  string
 }
 
 // lspInstallPlans 按当前机器的包管理器生成白名单语言服务器的安装步骤（支持 Debian 系 apt-get 与 RHEL/OpenCloudOS 系 dnf）。
@@ -445,13 +429,18 @@ func lspInstallPlans() map[string]lspInstallPlan {
 	if has("npm") {
 		tsSteps = append(tsSteps, []string{"npm", "install", "-g", "typescript", "typescript-language-server"})
 	}
+	jsonSteps := [][]string{}
+	if has("npm") {
+		jsonSteps = append(jsonSteps, []string{"npm", "install", "-g", "vscode-langservers-extracted"})
+	}
 	return map[string]lspInstallPlan{
-		"go":         {"gopls", goSteps},
-		"typescript": {"typescript-language-server", tsSteps},
-		"python":     {"pyright-langserver", pythonSteps},
-		"cpp":        {"clangd", cppSteps},
-		"c":          {"clangd", cppSteps},
-		"rust":       {"rust-analyzer", rustSteps},
+		"go":         {"gopls", goSteps, lspInstallHintByKey("go")},
+		"typescript": {"typescript-language-server", tsSteps, lspInstallHintByKey("typescript")},
+		"python":     {"pyright-langserver", pythonSteps, lspInstallHintByKey("python")},
+		"cpp":        {"clangd", cppSteps, lspInstallHintByKey("cpp")},
+		"c":          {"clangd", cppSteps, lspInstallHintByKey("cpp")},
+		"rust":       {"rust-analyzer", rustSteps, lspInstallHintByKey("rust")},
+		"json":       {"vscode-json-language-server", jsonSteps, lspInstallHintByKey("json")},
 	}
 }
 
@@ -511,9 +500,13 @@ func (a *API) handleWorkspaceLSPInstall(w http.ResponseWriter, r *http.Request, 
 	}
 	if !installed {
 		if lastErr == "" {
-			lastErr = "安装后仍未找到 " + p.check
+			lastErr = "安装后仍未找到 " + p.check + "（可能安装目录不在服务 PATH 中）"
 		}
-		writeJSON(w, 200, map[string]any{"ok": false, "installed": false, "message": "安装未完成：" + lastErr, "output": msg})
+		message := "安装未完成：" + lastErr
+		if p.hint != "" {
+			message += "。手动安装方式：" + p.hint
+		}
+		writeJSON(w, 200, map[string]any{"ok": false, "installed": false, "message": message, "output": msg})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "installed": true, "message": p.check + " 安装完成", "output": msg})

@@ -70,6 +70,13 @@ type Client struct {
 	capDef  bool
 	capRef  bool
 	capComp bool
+	capWSym bool
+	capDoc  bool
+	capRen  bool
+	capAct  bool
+
+	applyEditMu sync.RWMutex
+	applyEdit   func(params json.RawMessage) (bool, string)
 }
 
 // pipeRWC 把子进程分离的 stdin / stdout 管道合成 jsonrpc2 需要的单一读写流。
@@ -188,10 +195,26 @@ func Start(ctx context.Context, command string, args []string, root string) (*Cl
 				"completion": map[string]any{
 					"completionItem": map[string]any{"snippetSupport": false},
 				},
-				"formatting": map[string]any{},
-				"diagnostic": map[string]any{},
+				"formatting":     map[string]any{},
+				"diagnostic":     map[string]any{},
+				"documentSymbol": map[string]any{"hierarchicalDocumentSymbolSupport": true},
+				"rename":         map[string]any{"prepareSupport": true},
+				"codeAction": map[string]any{
+					"codeActionLiteralSupport": map[string]any{
+						"codeActionKind": map[string]any{"valueSet": []string{"quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"}},
+					},
+					"isPreferredSupport": true,
+					"dataSupport":        true,
+					"resolveSupport":     map[string]any{"properties": []string{"edit"}},
+				},
 			},
-			"workspace": map[string]any{"workspaceFolders": true},
+			"workspace": map[string]any{
+				"workspaceFolders": true,
+				"symbol":           map[string]any{},
+				"applyEdit":        true,
+				"workspaceEdit":    map[string]any{"documentChanges": true},
+				"configuration":    true,
+			},
 		},
 	}
 	res, err := c.Request(ctx, "initialize", params)
@@ -207,6 +230,10 @@ func Start(ctx context.Context, command string, args []string, root string) (*Cl
 			CompletionProvider any `json:"completionProvider"`
 			DocumentFormatting any `json:"documentFormattingProvider"`
 			DiagnosticProvider any `json:"diagnosticProvider"`
+			WorkspaceSymbol    any `json:"workspaceSymbolProvider"`
+			DocumentSymbol     any `json:"documentSymbolProvider"`
+			RenameProvider     any `json:"renameProvider"`
+			CodeActionProvider any `json:"codeActionProvider"`
 		} `json:"capabilities"`
 	}
 	_ = json.Unmarshal(res, &initRes)
@@ -216,6 +243,10 @@ func Start(ctx context.Context, command string, args []string, root string) (*Cl
 	c.capComp = initRes.Capabilities.CompletionProvider != nil
 	c.capFmt = initRes.Capabilities.DocumentFormatting != nil
 	c.capDiag = initRes.Capabilities.DiagnosticProvider != nil
+	c.capWSym = initRes.Capabilities.WorkspaceSymbol != nil
+	c.capDoc = initRes.Capabilities.DocumentSymbol != nil
+	c.capRen = initRes.Capabilities.RenameProvider != nil
+	c.capAct = initRes.Capabilities.CodeActionProvider != nil
 	_ = c.Notify("initialized", map[string]any{})
 	return c, nil
 }
@@ -241,7 +272,26 @@ func (c *Client) handleIncoming(_ context.Context, req *jsonrpc2.Request) (any, 
 		}
 		return nil, nil
 	case "workspace/configuration":
-		return []any{}, nil
+		var p struct {
+			Items []any `json:"items"`
+		}
+		_ = json.Unmarshal(req.Params(), &p)
+		return make([]any, len(p.Items)), nil
+	case "workspace/applyEdit":
+		var p struct {
+			Edit json.RawMessage `json:"edit"`
+		}
+		if json.Unmarshal(req.Params(), &p) != nil {
+			return map[string]any{"applied": false, "failureReason": "applyEdit 参数格式不正确"}, nil
+		}
+		c.applyEditMu.RLock()
+		h := c.applyEdit
+		c.applyEditMu.RUnlock()
+		if h == nil {
+			return map[string]any{"applied": false, "failureReason": "当前客户端未启用自动应用编辑"}, nil
+		}
+		ok, reason := h(p.Edit)
+		return map[string]any{"applied": ok, "failureReason": reason}, nil
 	case "client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create":
 		if req.IsCall() {
 			return nil, nil
@@ -294,8 +344,20 @@ func (c *Client) Open(ctx context.Context, absPath, languageID, text string) err
 
 // WaitDiagnostics 等待服务端推送该文件的诊断；超时则返回当前已有结果。
 func (c *Client) WaitDiagnostics(ctx context.Context, absPath string, wait time.Duration) []Diagnostic {
+	out, _ := c.WaitDiagnosticsResult(ctx, absPath, wait)
+	return out
+}
+
+// WaitDiagnosticsResult 与 WaitDiagnostics 相同，但同时返回服务端是否确实推送过该文件的诊断（包括推送空列表）。
+// 已推送的结果会立即返回，不再空等整个等待窗口；第二个返回值可用于避免把超时误当成“没有诊断”。
+func (c *Client) WaitDiagnosticsResult(ctx context.Context, absPath string, wait time.Duration) ([]Diagnostic, bool) {
 	uri := FileURI(absPath)
 	c.diagMu.Lock()
+	if d, ok := c.diags[uri]; ok {
+		out := append([]Diagnostic(nil), d...)
+		c.diagMu.Unlock()
+		return out, true
+	}
 	ch, exists := c.diagCh[uri]
 	if !exists {
 		ch = make(chan struct{})
@@ -310,9 +372,10 @@ func (c *Client) WaitDiagnostics(ctx context.Context, absPath string, wait time.
 	case <-ctx.Done():
 	}
 	c.diagMu.Lock()
-	out := append([]Diagnostic(nil), c.diags[uri]...)
+	out, ok := c.diags[uri]
+	out = append([]Diagnostic(nil), out...)
 	c.diagMu.Unlock()
-	return out
+	return out, ok
 }
 
 // RequestDiagnostics 优先使用 pull diagnostics（textDocument/diagnostic），失败则返回空。

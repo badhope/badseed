@@ -91,15 +91,15 @@ while True:
 	_ = os.WriteFile(filepath.Join(root, ".badseed", "lsp.json"), []byte(`{"servers":{"fake":{"command":"`+python+`","args":["`+scriptPath+`"],"language_id":"plaintext","extensions":[".txt"]}}}`), 0o644)
 	_ = os.WriteFile(filepath.Join(root, "main.txt"), []byte("hello\n"), 0o644)
 	ctx := context.Background()
-	diag := runWorkspaceLSP(ctx, root, map[string]any{"action": "diagnostics", "path": "main.txt"})
+	diag := runWorkspaceLSP(ctx, root, "", map[string]any{"action": "diagnostics", "path": "main.txt"})
 	if !diag.IsError || !strings.Contains(diag.Output, "warning") && !strings.Contains(diag.Output, "警告") || !strings.Contains(diag.Output, "fake diagnostic") {
 		t.Fatalf("lsp diagnostics unexpected: %+v", diag)
 	}
-	hov := runWorkspaceLSP(ctx, root, map[string]any{"action": "hover", "path": "main.txt", "line": 1, "column": 2})
+	hov := runWorkspaceLSP(ctx, root, "", map[string]any{"action": "hover", "path": "main.txt", "line": 1, "column": 2})
 	if hov.IsError || !strings.Contains(hov.Output, "hover info") {
 		t.Fatalf("lsp hover unexpected: %+v", hov)
 	}
-	def := runWorkspaceLSP(ctx, root, map[string]any{"action": "definition", "path": "main.txt", "line": 1, "column": 1})
+	def := runWorkspaceLSP(ctx, root, "", map[string]any{"action": "definition", "path": "main.txt", "line": 1, "column": 1})
 	if def.IsError || !strings.Contains(def.Output, "def.txt:3:5") {
 		t.Fatalf("lsp definition unexpected: %+v", def)
 	}

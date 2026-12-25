@@ -205,7 +205,7 @@ func TestSpecialtyPluginContract(t *testing.T) {
 	if !seen["exam-grader"] {
 		t.Fatalf("exam-grader manifest missing")
 	}
-	out := runWorkspaceLSP(context.Background(), t.TempDir(), map[string]any{"action": "status"})
+	out := runWorkspaceLSP(context.Background(), t.TempDir(), "", map[string]any{"action": "status"})
 	if out.IsError || !strings.Contains(out.Output, "已安装语言服务器") {
 		t.Fatalf("lsp status failed: %+v", out)
 	}

@@ -150,6 +150,8 @@ func injectionHighRiskTool(name string, isMCP bool, args map[string]any) bool {
 		return true
 	case "task":
 		return argStr(args, "mode") == "write"
+	case "lsp":
+		return lspActionWrites(args)
 	}
 	return false
 }

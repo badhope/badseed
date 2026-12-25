@@ -140,6 +140,12 @@ func agentToolCallReplaySafe(name, arguments string) bool {
 			}
 		}
 	}
+	if name == "lsp" {
+		var args map[string]any
+		if json.Unmarshal([]byte(arguments), &args) == nil && lspActionWrites(args) {
+			return false
+		}
+	}
 	return true
 }
 

@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.6.0（2026-12-25）
+版本：v1.7.0（2026-12-25）
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -23,7 +23,7 @@
 | 模型与供应商 | 平台多渠道池与回退、用户自定义模型、模型健康探测（额度 / 鉴权 / 限流）、上下文与视觉属性、按模型单价计费 |
 | 会话与消息 | SSE 流式输出、停止、错误重试、版本回退、分支、置顶 / 归档 / 标签、全历史搜索、批量管理、分享、导出、对比 |
 | 上下文 | 系统与助手提示词、工具白名单、`AGENTS.md`、资料库 RAG、个人资料与相关记忆、附件 OCR、长上下文自动压缩与超长重试 |
-| 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；`task` 支持同步/后台并行子智能体、独立模型与轮数/超时预算、`status/join/cancel/list` 与父子任务树；参数校验、输出截断、超时、只读与写操作审批分级；工作区沙箱网络（允许 / 白名单代理 / 断网）与 cgroup v2 CPU、内存、PID、命令超时、磁盘配额治理；工具输出统一标记为不可信数据并隔离提示注入，疑似注入后高风险操作强制人工确认；单任务 Token / 金额 / 轮数 / 时长预算与超限停止、模型非法工具调用与空响应自动重试及中文报错；国内主流 OpenAI 兼容厂商接入预设；LSP 查询与自动格式化；基于 tree-sitter 的增量代码索引 `codeindex`（Go/TS/TSX/JS/Python 的符号、调用/类型引用、import，按文件 hash 增量，独立 SQLite 持久化，忽略规则与 2 万文件上限）与索引驱动的 `repomap`（模块摘要、入口文件、测试映射、热点调用/依赖、文件符号地图）；代码语义搜索 `codeindex search`（默认本地 SQLite FTS5 + 中英文分词，支持自然语言/关键词并返回文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，BYOK、隐私优先、可关闭，关闭或失败自动退回关键词） |
+| 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；`task` 支持同步/后台并行子智能体、独立模型与轮数/超时预算、`status/join/cancel/list` 与父子任务树；参数校验、输出截断、超时、只读与写操作审批分级；工作区沙箱网络（允许 / 白名单代理 / 断网）与 cgroup v2 CPU、内存、PID、命令超时、磁盘配额治理；工具输出统一标记为不可信数据并隔离提示注入，疑似注入后高风险操作强制人工确认；单任务 Token / 金额 / 轮数 / 时长预算与超限停止、模型非法工具调用与空响应自动重试及中文报错；国内主流 OpenAI 兼容厂商接入预设；LSP 查询与自动格式化（诊断缓存、workspace/document symbols、跨文件 rename、codeAction 预览/应用、批量 references，配置向导与安装指引；`format` 优先 LSP edits，LSP 不可用时符号/大纲回退 codeindex）；基于 tree-sitter 的增量代码索引 `codeindex`（Go/TS/TSX/JS/Python 的符号、调用/类型引用、import，按文件 hash 增量，独立 SQLite 持久化，忽略规则与 2 万文件上限）与索引驱动的 `repomap`（模块摘要、入口文件、测试映射、热点调用/依赖、文件符号地图）；代码语义搜索 `codeindex search`（默认本地 SQLite FTS5 + 中英文分词，支持自然语言/关键词并返回文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，BYOK、隐私优先、可关闭，关闭或失败自动退回关键词） |
 | 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派与后台并行（任务树、聚合、取消、独立预算）、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
 | 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；工作区根目录与项目约定文件 |
 | 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除、全量清空、隐私模式 |
@@ -33,13 +33,13 @@
 
 ## 4. 对照 OpenCode 的边界
 
-本地 v0.0.98 已对齐：模型与供应商抽象、会话与分享、工具调用、MCP、`AGENTS.md`、Skills、上下文压缩、权限审批（自动 / 确认 / 先规划只读）、子智能体委派、`todowrite`、`apply_patch`、`diagnose`、工作区快照回滚、长任务后台运行、`glob`、`webfetch`（SSRF 防护）、工作区 Skills 可视化管理、完整 LSP 查询与自动格式化、Python 工作区插件 SDK、逐编辑版本历史、多端外壳与客户端 SDK（PWA、API 令牌、Go SDK、CLI）。
+本地 v0.0.98 已对齐：模型与供应商抽象、会话与分享、工具调用、MCP、`AGENTS.md`、Skills、上下文压缩、权限审批（自动 / 确认 / 先规划只读）、子智能体委派、`todowrite`、`apply_patch`、`diagnose`、工作区快照回滚、长任务后台运行、`glob`、`webfetch`（SSRF 防护）、工作区 Skills 可视化管理、完整 LSP 查询、重构（rename / codeAction）与自动格式化、Python 工作区插件 SDK、逐编辑版本历史、多端外壳与客户端 SDK（PWA、API 令牌、Go SDK、CLI）。
 
 产品形态上的主动取舍（不是能力缺口）：
 
 - 终端形态：提供 `badseed-cli` 无头客户端与 Go SDK，不另做全屏 TUI；交互主入口为 Web / PWA。
 - 版本与分支：用逐编辑版本历史 + 任务基线 + 逐文件快照覆盖回退需求，不把个人工作区变成 Git 客户端，不提供 Git worktree 管理 UI。
-- LSP 语言服务器本体由运行环境安装；未安装时 `lsp` 给出安装提示，`format` 回退内置 JSON / gofmt / ruff / black / prettier / 基础整理。
+- LSP 语言服务器本体由运行环境安装；未安装时 `lsp`、`GET /api/lsp` catalog 与助手页配置向导给出对应语言的手动安装命令与一键安装入口，`workspace_symbol` / `document_symbols` 自动回退 codeindex，`format` 回退内置 JSON / gofmt / ruff / black / prettier / 基础整理。
 - 插件运行时采用 Python（宿主 `python3`，15 秒超时），不引入 Node/JS 运行时与 JS 进程内事件总线。
 - Plan 只读模式跳过 MCP 初始化；需要 MCP 时切回自动或确认模式。
 

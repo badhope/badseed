@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-25  
-基线版本：`v1.6.0`  
+基线版本：`v1.7.0`  
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -19,6 +19,8 @@
 
 - 2026-12-25：M2-2 语义代码搜索已完成（v1.6.0）：在增量索引上新增代码块与 SQLite FTS5 全文索引，自实现中英文分词（camelCase/snake_case/路径 + 中文单字/二元组），关键词检索完全本地；新增 `codeindex search`（自然语言/关键词，结果带文件、行号、符号与片段）与 `embed`（用户自带 OpenAI 兼容 `/embeddings` 分批生成向量）；用户级 BYOK 设置默认关闭，开启后做关键词 + 向量混合检索，关闭、未生成向量或上游失败自动退回关键词；旧索引首次打开自动补建代码块；前端设置页新增「代码语义搜索」区；1 万文件首次索引约 3.5 秒、增量约 0.17 秒。
 
+- 2026-12-25：M2-3 LSP 能力补齐已完成（v1.7.0）：在既有 `internal/lsp` 客户端和 `.badseed/lsp.json` 上新增 workspace/symbol、documentSymbol、rename、codeAction 与批量 references，codeAction 支持 resolve、executeCommand 与反向 workspace/applyEdit，落盘前做工作区边界与回滚保护；诊断增加文件级缓存并支持强制刷新；无 LSP 时符号/大纲复用 `codeindex` 回退；`format` 优先 LSP edits；6 类语言服务器目录与安装指引接入 API 和助手页配置向导（含一键安装入口）；写类 LSP 操作纳入审批、Plan 只读、提示注入确认与断点恢复保护；真实 gopls / typescript-language-server 验证 Go/TS 跨文件重命名与代码操作。
+
 ## 0. 结论先行
 
 Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对话与工作区智能体、bwrap 严格沙箱、bash AST 策略、MCP 官方 Go SDK、Skills / hooks / Python 插件、工作流、改试卷、记忆、资料库、PWA 离线、Go SDK、badseed-cli、备份恢复与线上运维都有真实实现，不是空壳。
@@ -27,7 +29,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 1. **真实浏览器操作与视觉验收**：没有内置浏览器 / 截图 / 点击 / DOM 检查工具。
 2. **长任务运行治理**：多智能体并行（v1.4.4）、持久队列/步骤级断点恢复（v1.4.5）、交互式 PTY 终端（v1.4.6）、沙箱网络/资源治理（v1.4.7）、提示注入/工具输出隔离（v1.4.8）与任务预算/模型兼容（v1.4.9）已补齐；仍缺更强提示注入隔离与子智能体级细粒度预算联动等。
-3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）与语义代码搜索（v1.6.0）已补齐；仍缺 LSP 全量能力（workspace symbols / rename / code actions，M2-3）。
+3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）、语义代码搜索（v1.6.0）与 LSP 全量能力（workspace symbols、documentSymbol、rename、codeAction、批量 references、诊断缓存与配置向导，v1.7.0）已补齐；仍缺远程工作区（后置 M9）与更深的多文件重构编排。
 4. **工作流编排深度**：现有顺序工作流够用，但缺并行、条件分支、失败重试、超时、Webhook/事件触发与模板生态。
 5. **记忆与知识库检索**：仍是分词 + 同义词评分，缺 SQLite FTS5 / 向量混合检索、索引管理、归档/回收站、来源追溯。
 6. **插件生态分发与治理**：有 Agent Plugins 1.0 专项市场，但缺远程目录、版本更新、校验签名、权限清单与插件 UI 承载规范。
@@ -65,7 +67,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 |---|---|---|---|
 | 智能体编排 | 子智能体并行/后台、任务树、多角色协作、app-server 事件协议 | ● 单主循环 + 同步子智能体 + Plan + 目标验收 | ○ 并行/后台子智能体、任务树、取消/合并、预算控制（P1） |
 | 真实操作环境 | 浏览器自动化 / CUA / Playwright MCP、截图验证、DOM 操作 | ◐ 只有 webfetch / websearch | ○ 内置浏览器工具与截图产物（P1，最高优先） |
-| 代码理解 | tree-sitter / LSP 索引、语义搜索、workspace symbols、rename、code action | ◐ 正则 repomap + 基础 LSP 查询 | ○ 增量索引、语义检索、LSP 全能力（P1） |
+| 代码理解 | tree-sitter / LSP 索引、语义搜索、workspace symbols、rename、code action | ✅ 增量索引、语义检索、repomap 与 LSP 全能力（v1.7.0） | ○ 远程工作区（M9）、更深的多文件重构编排 |
 | 终端体验 | 交互式 PTY、TUI / Web 终端、任务恢复 | ◐ terminal 后台日志 + 输入接口，无完整 PTY/xterm 体验 | ○ PTY + xterm.js、会话持久化（P1） |
 | 任务可靠 | thread-store、断点恢复、后台任务队列、多实例事件总线 | ◐ SQLite 任务状态、事件总线、任务中心、失败“接着做” | ○ 持久队列、步骤级 checkpoint、自动恢复（P0/P1） |
 | 工作流 | 多步骤/条件/并行/定时/人工确认/运行回看 | ◐ 顺序步骤 + 人工确认 + 定时 | ○ DAG、并行、分支、重试、超时、Webhook/事件触发（P1） |
@@ -116,7 +118,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 |---|---|---|---|---|
 | M2-1 ✅ | 增量代码索引（v1.5.0 已完成） | 已用官方 tree-sitter 绑定解析 Go / TS / TSX / JS / Python；按文件 mtime/size/hash 增量更新符号、调用与类型引用、import；独立 SQLite 持久化，支持分层 `.gitignore`、忽略目录、大小/数量上限与语法错误容错；提供 `codeindex` 工具与 HTTP API | tree-sitter go-tree-sitter + 官方语法模块，无正则语言解析 | 1 万文件实测首次索引约 1.9 秒、增量约 0.18 秒；重启后状态保留 |
 | M2-2 ✅ | 语义代码搜索（v1.6.0 已完成） | 代码块 + SQLite FTS5 关键词检索（中文单字/二元组 + ASCII camelCase/snake_case/路径拆词，本地零联网），结果带文件/行号/区间/符号/片段；可选用户自带 embedding 模型（复用已保存模型来源的 OpenAI 兼容 `/embeddings`，默认关闭、BYOK）做向量 + 关键词混合检索，关闭/未向量化/失败自动退回关键词；`codeindex search` / `embed` 工具与设置页配置、测试、分批生成向量；向量为归一化 float32 BLOB 存独立索引库；旧索引自动补建代码块 | 复用 modernc SQLite FTS5（已验证支持 MATCH/bm25）与现有 BYOK 模型存储/SSRF 防护客户端；不引入额外向量库依赖 | `TestKeywordSearchChineseAndEnglish` 覆盖“登录限流在哪”返回 `auth/login.go` 行号与中文片段；关闭 embedding 仍可关键词检索；`TestHybridSearchByokEmbeddingLifecycle` 用伪 embedding 验证排序、回退与模型切换；API 测试用本地假 `/embeddings` 服务验证 BYOK/关闭不联网/失败回退；1 万文件首次约 3.5 秒、增量约 0.17 秒 |
-| M2-3 | LSP 能力补齐 | 增加 workspace/symbol、documentSymbol、rename、codeAction、references 批量、诊断缓存；`format` 优先 LSP 返回 edits；LSP 配置向导 | 已有 `go.lsp.dev/jsonrpc2`；复用 `.badseed/lsp.json` | rename/codeAction 在真实 Go/TS 项目可用；未安装 server 时有明确安装指引 |
+| M2-3 ✅ | LSP 能力补齐（v1.7.0 已完成） | 在既有 `internal/lsp` 与 `.badseed/lsp.json` 上新增 `workspace_symbol`、`document_symbols`、`rename`（prepareRename + 跨文件 WorkspaceEdit）、`code_action`（预览 / apply，支持 resolve、executeCommand 与反向 workspace/applyEdit，落盘边界校验与失败回滚）、批量 `references`（最多 30 位置、连接复用、排序去重）、诊断缓存（TTL 10 分钟、`refresh=true` 强制刷新）；`format` 优先 LSP edits；无 LSP 时复用 `codeindex` 回退符号/大纲；6 类服务器目录、手动安装指引、一键安装入口与助手页配置向导（已安装状态、填入推荐配置、高级 JSON）；写入型 LSP 调用纳入审批 / Plan 只读 / 提示注入确认 / 断点恢复保护 | 复用 `go.lsp.dev/jsonrpc2`、既有 LSP 客户端与 `.badseed/lsp.json`、`codeindex`；不新建第二套 LSP 或索引 | 真实 gopls 与 typescript-language-server 验证 Go/TS 跨文件 rename、组织 import 与新建文件 codeAction；未安装 server 时 API / 工具返回明确安装命令；`go vet`、全量 `go test`、前端 tsc 与构建通过 |
 | M2-4 ✅ | repomap 升级（v1.5.0 已完成） | 旧正则 `repomap` 已删除；改为自动增量更新索引后生成代码地图，含模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，支持关键词（含正文命中）与子目录过滤 | 复用 M2-1 `codeindex` 索引 | 1 万文件索引后稳定生成；可按关键词/目录过滤；单次构建增量约 0.18 秒 |
 | M2-5 | 多项目工作区 | 用户可创建/切换多个项目目录，每个项目独立 `AGENTS.md`、策略、索引、依赖与产物；工作区 UI 项目切换器 | 复用 projects 表与 workspace.Root | 同一账号两个项目并行任务互不串文件；切换项目状态不混 |
 | M2-6 | Git 与协作闭环 | 补齐 fetch/pull/push（push 必须确认）、分支对比、PR/MR 草稿生成；优先通过 provider CLI/API（gh/glab 或 GitCode/Gitee API）做连接器，不在服务端保存明文密码 | 现有 git 工具 + 外部 CLI/API | 可查看分支差异、生成 PR 描述并推送；无凭据时给配置指引 |

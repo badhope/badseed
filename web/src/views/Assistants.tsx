@@ -28,6 +28,12 @@ type SandboxStatus = {
   proxy: { available: boolean; socat: boolean; reason?: string }
 }
 type SandboxResp = { policy: SandboxPolicy; defaults?: SandboxPolicy; presets?: string[]; status: SandboxStatus }
+type LSPCatalogEntry = {
+  key: string; name: string; server_name: string; command: string; args: string[]
+  language_id: string; extensions: string[]; installed: boolean; path?: string
+  installable: boolean; install_hint: string
+  config: { command: string; args?: string[]; language_id?: string; extensions?: string[] }
+}
 
 const HOOK_EVENTS: [string, string][] = [
   ["task.start", "任务开始"],
@@ -86,9 +92,12 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
   const [sandboxSaving, setSandboxSaving] = useState(false)
   const [lspText, setLspText] = useState('{\n  "servers": {}\n}')
   const [lspDetected, setLspDetected] = useState<string[]>([])
+  const [lspCatalog, setLspCatalog] = useState<LSPCatalogEntry[]>([])
   const [lspErr, setLspErr] = useState("")
+  const [lspNotice, setLspNotice] = useState("")
   const [lspSaved, setLspSaved] = useState(false)
   const [lspSaving, setLspSaving] = useState(false)
+  const [lspBusyKey, setLspBusyKey] = useState("")
 
   async function load() {
     try {
@@ -127,11 +136,7 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       setSandboxStatus(d.status || null)
       setSandboxSaved(false)
     } catch { /* 沙箱策略加载失败不阻塞助手页 */ }
-    try {
-      const d = await api<{ config: unknown; detected: string[] }>("/api/lsp")
-      setLspText(JSON.stringify(d.config || { servers: {} }, null, 2))
-      setLspDetected(d.detected || [])
-    } catch { /* LSP 配置加载失败不阻塞助手页 */ }
+    await refreshLSP(true)
   }
   useEffect(() => { void load() }, [])
 
@@ -237,8 +242,17 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
     finally { setSandboxSaving(false) }
   }
 
+  async function refreshLSP(resetText = false) {
+    try {
+      const d = await api<{ config: unknown; detected: string[]; catalog?: LSPCatalogEntry[] }>("/api/lsp")
+      if (resetText) setLspText(JSON.stringify(d.config || { servers: {} }, null, 2))
+      setLspDetected(d.detected || [])
+      setLspCatalog(d.catalog || [])
+    } catch { /* LSP 配置加载失败不阻塞助手页 */ }
+  }
+
   async function saveLSP() {
-    setLspErr(""); setLspSaved(false)
+    setLspErr(""); setLspNotice(""); setLspSaved(false)
     let parsed: any
     try { parsed = JSON.parse(lspText || "{}") } catch { return setLspErr("JSON 格式不正确，请检查逗号、引号和括号") }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return setLspErr("配置需要是一个 JSON 对象，例如 {\"servers\": {}}")
@@ -248,8 +262,51 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       const d = await api<{ config: unknown }>("/api/lsp", { method: "PUT", body: JSON.stringify({ config: parsed }) })
       setLspText(JSON.stringify(d.config || parsed, null, 2))
       setLspSaved(true)
+      setLspNotice("配置已保存，下次 LSP 调用生效")
+      await refreshLSP(false)
     } catch (e: any) { setLspErr(e.message || "保存语言服务器配置失败") }
     finally { setLspSaving(false) }
+  }
+
+  async function installLSP(key: string) {
+    if (lspBusyKey) return
+    setLspBusyKey(key); setLspErr(""); setLspNotice("")
+    try {
+      const d = await api<{ ok?: boolean; installed?: boolean; message?: string; output?: string }>("/api/workspace/lsp/install", { method: "POST", body: JSON.stringify({ language: key }) })
+      if (d.ok === false || d.installed === false) {
+        setLspErr(d.message || "安装未完成，请按手动安装提示操作")
+      } else {
+        setLspNotice(d.message || "安装完成")
+      }
+      await refreshLSP(false)
+    } catch (e: any) { setLspErr(e?.message || "安装失败，请按卡片中的手动安装提示操作") }
+    finally { setLspBusyKey("") }
+  }
+
+  function fillInstalledLSP() {
+    setLspErr(""); setLspNotice("")
+    const installed = lspCatalog.filter((e) => e.installed)
+    if (installed.length === 0) {
+      setLspErr("当前还没有已安装的语言服务器，请先一键安装，或按卡片中的手动安装提示操作")
+      return
+    }
+    let parsed: any = { servers: {} }
+    try {
+      const cur = JSON.parse(lspText || "{}")
+      if (cur && typeof cur === "object" && !Array.isArray(cur)) parsed = cur
+    } catch { /* 文本不是合法 JSON 时直接用推荐配置替换 */ }
+    if (!parsed.servers || typeof parsed.servers !== "object" || Array.isArray(parsed.servers)) parsed.servers = {}
+    for (const e of installed) {
+      parsed.servers[e.server_name] = {
+        command: e.config?.command || e.command,
+        args: e.config?.args || e.args || [],
+        language_id: e.config?.language_id || e.language_id,
+        extensions: e.config?.extensions || e.extensions || [],
+      }
+    }
+    setLspText(JSON.stringify(parsed, null, 2))
+    setLspSaved(false)
+    setLspNotice(`已填入 ${installed.length} 个已安装语言服务器的推荐配置，点击「保存 LSP 配置」后生效`)
   }
 
   function patchDraft(p: Partial<Draft>) {
@@ -544,19 +601,51 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
           </div>
         )}
 
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4 }}>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4, flexWrap: "wrap", gap: 8 }}>
           <h3 style={{ margin: 0 }}>语言服务器（LSP）</h3>
           <span className="small muted">{lspDetected.length > 0 ? `已检测到：${lspDetected.join("、")}` : "当前环境未检测到语言服务器"}</span>
         </div>
-        <p className="small muted" style={{ margin: "0 0 10px" }}>
-          配置后，智能体的 <code>lsp</code> 工具可做诊断、悬停、跳转定义、查找引用与代码补全，<code>format</code> 工具也会优先使用它格式化。未配置时会自动探测已安装的 gopls / typescript-language-server / pyright-langserver / clangd / rust-analyzer，未安装时 <code>format</code> 自动退回内置格式化与基础整理。
+        <p className="small muted" style={{ margin: "0 0 10px", lineHeight: 1.7 }}>
+          安装语言服务器后，智能体的 <code>lsp</code> 工具可以做诊断（带缓存）、悬停、跳转定义、引用（支持批量）、补全、工作区符号搜索、文档大纲、语义重命名与代码操作；<code>format</code> 也会优先使用它返回的 edits 格式化。已安装的服务器会自动探测，无需手动配置；需要固定参数时再写入配置。
         </p>
-        {lspErr && <div className="error-bar">{lspErr}</div>}
-        <textarea className="input" style={{ width: "100%", minHeight: 130, lineHeight: 1.6, resize: "vertical", fontFamily: "var(--mono)", fontSize: 12.5 }} spellCheck={false} value={lspText} onChange={(e) => { setLspText(e.target.value); setLspSaved(false) }} placeholder={'{\n  "servers": {\n    "gopls": { "command": "gopls", "args": ["serve"], "extensions": [".go"] }\n  }\n}'} />
-        <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
+        {lspCatalog.length > 0 && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, marginBottom: 12 }}>
+            {lspCatalog.map((e) => (
+              <div key={e.key} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: "12px 14px", background: e.installed ? "var(--bg-soft)" : "var(--panel)", display: "grid", gap: 6, alignContent: "start" }}>
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>{e.name}</strong>
+                  <span className="small" style={{ color: e.installed ? "var(--ok)" : "var(--danger)", whiteSpace: "nowrap" }}>{e.installed ? "已安装" : "未安装"}</span>
+                </div>
+                <div className="small muted" style={{ lineHeight: 1.6 }}>
+                  命令：<code>{e.command}</code>{e.extensions?.length ? ` · 支持 ${e.extensions.join(" ")}` : ""}
+                </div>
+                {e.installed ? (
+                  <div className="small muted" style={{ wordBreak: "break-all" }} title={e.path}>{e.path}</div>
+                ) : (
+                  <>
+                    <div className="small muted" style={{ lineHeight: 1.6 }}>手动安装：<code style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{e.install_hint}</code></div>
+                    <div>
+                      <button type="button" className="btn ghost small" disabled={!!lspBusyKey || !e.installable} onClick={() => void installLSP(e.key)} title={e.installable ? `一键安装 ${e.name}` : "当前机器缺少对应的包管理器，请按手动安装提示操作"}>
+                        {lspBusyKey === e.key ? "安装中…" : e.installable ? "一键安装" : "需手动安装"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 8 }}>
+          <button type="button" className="btn ghost small" onClick={fillInstalledLSP}>填入已安装项配置</button>
           <button className="btn primary small" disabled={lspSaving} onClick={() => void saveLSP()}>{lspSaving ? "保存中…" : "保存 LSP 配置"}</button>
           {lspSaved && <span className="small" style={{ color: "var(--ok)" }}>已保存，下次工具调用生效</span>}
         </div>
+        {lspErr && <div className="error-bar" style={{ marginBottom: 8 }}>{lspErr}</div>}
+        {lspNotice && <div className="small" style={{ color: "var(--ok)", marginBottom: 8 }}>{lspNotice}</div>}
+        <details style={{ marginTop: 4 }}>
+          <summary className="small muted" style={{ cursor: "pointer", marginBottom: 8 }}>高级：直接编辑 .badseed/lsp.json</summary>
+          <textarea className="input" style={{ width: "100%", minHeight: 130, lineHeight: 1.6, resize: "vertical", fontFamily: "var(--mono)", fontSize: 12.5 }} spellCheck={false} value={lspText} onChange={(e) => { setLspText(e.target.value); setLspSaved(false); setLspNotice("") }} placeholder={'{\n  "servers": {\n    "gopls": { "command": "gopls", "args": ["serve"], "extensions": [".go"] }\n  }\n}'} />
+        </details>
       </div>
     </div>
   )

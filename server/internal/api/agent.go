@@ -44,7 +44,7 @@ const agentSystemPrompt = `你是 Badseed 工作区里的智能体，在自己�
 - edit：把文件中的一段原文精确替换为新内容
 - apply_patch：用 Codex 风格补丁一次新增 / 修改 / 删除 / 移动多个文件（*** Begin Patch … *** End Patch）
 - todowrite：维护当前任务的待办清单（不修改文件）；3 步以上的任务先用它列计划，完成一步就更新一次状态，每次传完整清单
-- lsp：通过语言服务器做只读代码查询（diagnostics 诊断 / hover 悬停 / definition 跳转定义 / references 引用 / completion 补全）；需安装语言服务器或在 .badseed/lsp.json 配置
+- lsp：通过语言服务器做代码查询与编辑：status 查看已安装服务器与安装指引；diagnostics 诊断（带缓存，refresh=true 刷新）；hover 悬停；definition 跳转定义；references 引用（可用 queries 一次批量查多个位置）；completion 补全；workspace_symbol 全工作区符号搜索（可用 language 指定语言）；document_symbols 文件大纲；rename 语义重命名（会修改多个文件，需用户确认）；code_action 列出/应用代码操作（apply=true 应用，需用户确认）；需安装语言服务器或在 .badseed/lsp.json 配置，未安装时会给出明确安装指引
 - format：自动格式化工作区里的文件或目录（优先 LSP，其次 gofmt / prettier / ruff / black，JSON 用内置格式化；没有专用格式化器时做基础整理）
 - grep：在工作区里按正则搜索文本
 - glob：按通配符查找文件，支持 **（如 **/*.go、src/**/*.ts）
@@ -289,7 +289,23 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "websearch", "description": "联网搜索公开网页，返回标题、链接与摘要；适合先找资料和来源，再用 webfetch 读取完整内容", "parameters": obj(map[string]any{"query": str("搜索关键词，尽量具体"), "limit": num("可选，返回几条结果，默认 5，最大 10")}, "query")}},
 		{Type: "function", Function: map[string]any{"name": "webfetch", "description": "抓取公网 http/https 网页或文本内容，返回可读正文（自动去掉 HTML 标签，拒绝内网地址）", "parameters": obj(map[string]any{"url": str("要抓取的公开网址，http:// 或 https:// 开头")}, "url")}},
 		{Type: "function", Function: map[string]any{"name": "diagnose", "description": "项目诊断（只读）：按工作区文件类型运行 Go vet、TypeScript 类型检查、Python 语法检查与 JSON 解析检查，返回问题列表", "parameters": obj(map[string]any{"path": str("可选，只检查某个子目录或文件")})}},
-		{Type: "function", Function: map[string]any{"name": "lsp", "description": "通过语言服务器（LSP）做只读代码查询：status 查看可用语言服务器、diagnostics 语法/类型诊断、hover 悬停说明、definition 跳转定义、references 查找引用、completion 代码补全；未安装语言服务器时先用 diagnose", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diagnostics", "hover", "definition", "references", "completion"}, "description": "查询类型，默认 diagnostics"}, "path": str("文件相对路径（status 可省略）"), "line": num("可选，行号，从 1 开始（hover / definition / references / completion 用）"), "column": num("可选，列号，从 1 开始")})}},
+		{Type: "function", Function: map[string]any{"name": "lsp", "description": "通过语言服务器（LSP）做代码查询与编辑：status 查看已安装服务器与安装指引；diagnostics 语法/类型诊断（按文件 mtime+大小缓存，refresh=true 强制刷新）；hover 悬停说明；definition 跳转定义；references 查找引用（传 queries 数组可一次批量查多个位置）；completion 补全；workspace_symbol 全工作区符号搜索（query，可选 language、path）；document_symbols 文件文档大纲；rename 语义重命名（path/line/column/new_name，会跨文件修改，需要用户确认）；code_action 列出/应用代码操作（path/line/column，apply=false 只预览，apply=true 应用选中的 index 或 title，需要用户确认）。未安装语言服务器时会返回明确的安装指引，可先用 diagnose / codeindex", "parameters": obj(map[string]any{
+			"action":     map[string]any{"type": "string", "enum": []string{"status", "diagnostics", "hover", "definition", "references", "completion", "workspace_symbol", "document_symbols", "rename", "code_action"}, "description": "操作类型：status 状态与安装指引、diagnostics 诊断、hover 悬停、definition 跳转定义、references 引用（支持批量）、completion 补全、workspace_symbol 工作区符号、document_symbols 文档大纲、rename 重命名、code_action 代码操作；默认 diagnostics"},
+			"path":       str("文件相对路径（status / workspace_symbol 可省略）；references 批量时由 queries 内各项指定"),
+			"line":       num("可选，行号，从 1 开始（hover / definition / references / completion / rename / code_action 用）"),
+			"column":     num("可选，列号，从 1 开始"),
+			"end_line":   num("可选，code_action 选区结束行（不填则自动取光标所在标识符）"),
+			"end_column": num("可选，code_action 选区结束列"),
+			"new_name":   str("rename 时的新名称"),
+			"query":      str("workspace_symbol 时的符号名关键词（可留空列出全部）"),
+			"language":   map[string]any{"type": "string", "description": "workspace_symbol 可选，指定用哪种语言服务器：go / typescript / python / cpp / rust / json；不填按工作区文件分布自动选择"},
+			"queries":    map[string]any{"type": "array", "description": "references 批量查询：每项为 {path, line, column}，一次最多 30 个位置", "items": obj(map[string]any{"path": str("文件相对路径"), "line": num("行号，从 1 开始"), "column": num("列号，从 1 开始")}, "path", "line", "column")},
+			"index":      num("code_action 且 apply=true 时要应用的操作序号（从 1 开始，默认 1）"),
+			"title":      str("code_action 且 apply=true 时按标题（精确或包含）选择要应用的操作，优先于 index"),
+			"apply":      boolp("code_action 时是否应用选中的操作；默认 false 只列出可用操作"),
+			"refresh":    boolp("diagnostics 时 true 表示跳过缓存强制刷新，默认 false"),
+			"limit":      num("可选，返回数量上限；workspace_symbol 默认 40 最大 100，document_symbols 默认 120"),
+		})}},
 		{Type: "function", Function: map[string]any{"name": "format", "description": "自动格式化工作区里的一个文件或目录（优先用语言服务器，其次 gofmt / prettier / ruff / black，JSON 用内置格式化，其余做基础整理）", "parameters": obj(map[string]any{"path": str("文件或目录相对路径，默认整个工作区 .")})}},
 		{Type: "function", Function: map[string]any{"name": "task", "description": "把子任务委派给子智能体，支持同步/后台执行与任务管理。action=run（默认）：同步执行并返回结论；background=true 时改为后台启动、立即返回子任务 ID，可在同一轮并行启动多个。action=status：查看某个 id 的进度，或省略 id 列出全部子智能体。action=join：等待 id/ids 完成并取回结果（可一次聚合多个）。action=cancel：取消 id/ids。action=list：列出当前任务全部子智能体。mode=read 只读调研，mode=write 可读写工作区文件（不能执行 shell 或 Git 写入，与主任务共用工作区，并行写文件需划分互不重叠的文件范围）。", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"run", "status", "join", "cancel", "list"}, "description": "操作类型，默认 run；查询/等待/取消/列表时可省略 prompt"}, "description": str("一句话说明这次子任务的目的（run 时用）"), "prompt": str("交给子智能体的完整问题与需要查看/修改的范围（run 时必填）"), "mode": map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "read 只读调研（默认）；write 可修改工作区文件"}, "model": str("可选，指定子智能体使用的模型 ID（见系统提示的可用子智能体模型）；留空沿用当前模型"), "background": boolp("仅 action=run 时有效：true 表示后台启动并立即返回子任务 ID"), "id": str("子智能体任务 ID（action=status/join/cancel 时用）"), "ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选，一次传入多个子智能体任务 ID（action=join/cancel 时合并等待或取消）"}, "max_rounds": num("可选，该子智能体最多工具轮次，默认只读 8 / 可写 12，上限 24"), "timeout_seconds": num("可选，该子智能体最长运行秒数，默认只读 180 / 可写 300，上限 900")})}},
 		{Type: "function", Function: map[string]any{"name": "repomap", "description": "基于代码索引生成升级版代码地图（自动增量更新）：项目概览、模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，可按关键词与子目录过滤；适合先了解项目再深入读文件", "parameters": obj(map[string]any{"query": str("可选，关键词；填了就看匹配的文件和行"), "path": str("可选，只分析某个子目录")})}},
@@ -545,7 +561,7 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 	case "diagnose":
 		return runWorkspaceDiagnose(ctx, root, args)
 	case "lsp":
-		return runWorkspaceLSP(ctx, root, args)
+		return runWorkspaceLSP(ctx, root, a.cfg.DataDir, args)
 	case "format":
 		return runWorkspaceFormat(ctx, root, args)
 	case "repomap":
@@ -1215,7 +1231,14 @@ func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
 	if toolNeedsApproval(mode, name) {
 		return true
 	}
-	return mode == "confirm" && name == "task" && argStr(args, "mode") == "write"
+	if mode != "confirm" {
+		return false
+	}
+	if name == "task" && argStr(args, "mode") == "write" {
+		return true
+	}
+	// lsp 平时是只读查询，但 rename / code_action(apply=true) 会跨文件改写工作区，必须确认。
+	return name == "lsp" && lspActionWrites(args)
 }
 
 func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool) []map[string]any {
@@ -1896,7 +1919,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			summary = agentToolSummary(name, args)
 		}
 
-		if planOnly && (!planReadOnlyTools[name] || (name == "task" && argStr(args, "mode") == "write")) {
+		if planOnly && (!planReadOnlyTools[name] || (name == "task" && argStr(args, "mode") == "write") || (name == "lsp" && lspActionWrites(args))) {
 			blockMsg := "当前是「先规划」只读模式，不能执行 " + name + " 或改动工作区。请使用只读工具继续调查，或把执行步骤写进计划交给用户确认。"
 			if evID, eerr := a.st.AddAgentEvent(task.ID, "tool", name, summary+"（已阻止）", truncRunes(argRaw, 2000)); eerr == nil && evID > 0 {
 				_ = a.st.FinishAgentEvent(evID, blockMsg, "error")
