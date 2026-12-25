@@ -1,7 +1,7 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-25  
-当前版本：`v1.12.0`
+当前版本：`v1.13.0`
 当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
 
 ## 一、当前阶段原则
@@ -21,6 +21,7 @@
 | 改前端页面/交互 | `npm run build`；必要时做 390px 页面冒烟 | 不锁 E2E、不更新视觉基线 |
 | 改工作流 DAG | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（依赖图预览、ID 重命名、Schema 拒绝、跳过/重试展示、暂停定时保留新字段） | 不用线上主工作区写测试工作流；不依赖真实模型跑 UI 冒烟（本地运行态用种子数据验证，调度/重试由假模型集成测试覆盖） |
 | 改工作流触发器与调度 | `CGO_ENABLED=1 go test ./internal/workdays ./internal/store -run 'TestChinaOfficialCalendar|TestNextWorkflowRunTimezoneAndWorkday' -count=1`、`go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（触发面板、Webhook 签名与重复回调幂等、轮换、运行来源展示） | 不请求真实外部 Webhook/监控地址，不写入线上主工作区；节假日数据只来自内嵌官方年度安排，不猜未公布年份调休 |
+| 改工作流运行观测/重跑/历史导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（步骤日志与多次尝试、Token/费用统计、沿用上次与失败分支重跑、历史筛选与导出 CSV） | 不依赖真实模型跑 UI 冒烟（重跑集成由假模型测试覆盖），不写入线上主工作区 |
 | 改文件预览/差异复核/回收站 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestInspectFile|TestTrashFile|TestTaskFileReview|TestRevertTaskSelection|TestAgentTaskReview|TestWorkspaceFilePreviewStream' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（大文件截断/二进制 hex/图片尺寸/批量复核/冲突/回收站恢复） | 不写入线上主工作区，不把临时测试账号或数据提交进仓库 |
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |
 | 修 bug | 补一条能复现该 bug 的回归测试 | 不顺手扩成全量测试工程 |

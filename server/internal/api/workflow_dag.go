@@ -592,14 +592,19 @@ func validateWorkflowOutput(rawSchema string, resolved *jsonschema.Resolved, res
 // ---------- DAG 执行 ----------
 
 type workflowAttemptEvent struct {
-	Index      int
-	Attempt    int
-	Final      bool
-	Cancelled  bool
-	Task       store.AgentTask
-	Err        error
-	StartedAt  int64
-	FinishedAt int64
+	Index            int
+	Attempt          int
+	Final            bool
+	Cancelled        bool
+	Task             store.AgentTask
+	Err              error
+	StartedAt        int64
+	FinishedAt       int64
+	DurationMs       int64
+	Model            string
+	PromptTokens     int
+	CompletionTokens int
+	CostMicro        int64
 }
 
 func (a *API) releaseWorkflowActiveRun(runID int64, released *bool) {
@@ -616,8 +621,14 @@ func (a *API) runWorkflowStepWorker(u store.User, wf store.Workflow, run store.W
 	maxAttempts := 1 + st.Retry
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		started := time.Now().Unix()
+		startedMs := time.Now().UnixMilli()
 		task, err := a.runWorkflowStepTask(u, am, run, st.Name, prompt, mode, runID, st.TimeoutSeconds)
+		finishedMs := time.Now().UnixMilli()
 		finished := time.Now().Unix()
+		if finishedMs < startedMs {
+			finishedMs = startedMs
+		}
+		durationMs := finishedMs - startedMs
 		cancelled := false
 		var failure error
 		if err != nil {
@@ -640,9 +651,44 @@ func (a *API) runWorkflowStepWorker(u store.User, wf store.Workflow, run store.W
 			}
 		}
 		final := cancelled || failure == nil || attempt >= maxAttempts
+		// 每次尝试记录独立步骤日志：Token 取任务 usage 事件（BYOK 也可见），费用取平台用量账本。
+		promptTokens, completionTokens := workflowTaskEventUsage(task)
+		ledgerPrompt, ledgerCompletion, costMicro := 0, 0, int64(0)
+		if strings.TrimSpace(task.SessionID) != "" {
+			ledgerPrompt, ledgerCompletion, costMicro, _ = a.st.SessionUsage(u.ID, task.SessionID)
+		}
+		if promptTokens == 0 && completionTokens == 0 {
+			promptTokens, completionTokens = ledgerPrompt, ledgerCompletion
+		}
+		modelLabel := strings.TrimSpace(task.ModelName)
+		if modelLabel == "" {
+			modelLabel = strings.TrimSpace(task.Model)
+		}
+		if modelLabel == "" {
+			modelLabel = strings.TrimSpace(am.Name)
+		}
+		logStatus := "done"
+		logErr := ""
+		if cancelled {
+			logStatus = "cancelled"
+			logErr = "运行已停止"
+			if failure != nil {
+				logErr = failure.Error()
+			}
+		} else if failure != nil {
+			logStatus = "error"
+			logErr = failure.Error()
+		}
+		_, _ = a.st.AddWorkflowStepLog(store.WorkflowStepLog{
+			RunID: runID, WorkflowID: wf.ID, UserID: u.ID, StepIndex: idx, StepID: st.ID, Attempt: attempt,
+			Status: logStatus, TaskID: task.ID, SessionID: task.SessionID, Model: modelLabel,
+			PromptTokens: promptTokens, CompletionTokens: completionTokens, CostMicro: costMicro,
+			StartedAt: started, FinishedAt: finished, DurationMs: durationMs, Error: logErr,
+		})
 		events <- workflowAttemptEvent{
 			Index: idx, Attempt: attempt, Final: final, Cancelled: cancelled,
 			Task: task, Err: failure, StartedAt: started, FinishedAt: finished,
+			DurationMs: durationMs, Model: modelLabel, PromptTokens: promptTokens, CompletionTokens: completionTokens, CostMicro: costMicro,
 		}
 		if final || cancelled {
 			return
@@ -652,14 +698,14 @@ func (a *API) runWorkflowStepWorker(u store.User, wf store.Workflow, run store.W
 			deadline := time.Now().Add(time.Duration(st.RetryDelaySeconds) * time.Second)
 			for time.Now().Before(deadline) {
 				if cur, gerr := a.st.GetWorkflowRun(u.ID, runID); gerr != nil || cur.Status == "cancelled" {
-					events <- workflowAttemptEvent{Index: idx, Attempt: attempt, Final: true, Cancelled: true, Task: task, StartedAt: started, FinishedAt: time.Now().Unix()}
+					events <- workflowAttemptEvent{Index: idx, Attempt: attempt, Final: true, Cancelled: true, Task: task, StartedAt: started, FinishedAt: time.Now().Unix(), DurationMs: durationMs, Model: modelLabel, PromptTokens: promptTokens, CompletionTokens: completionTokens, CostMicro: costMicro}
 					return
 				}
 				time.Sleep(200 * time.Millisecond)
 			}
 		}
 		if cur, gerr := a.st.GetWorkflowRun(u.ID, runID); gerr != nil || cur.Status == "cancelled" {
-			events <- workflowAttemptEvent{Index: idx, Attempt: attempt, Final: true, Cancelled: true, Task: task, StartedAt: started, FinishedAt: time.Now().Unix()}
+			events <- workflowAttemptEvent{Index: idx, Attempt: attempt, Final: true, Cancelled: true, Task: task, StartedAt: started, FinishedAt: time.Now().Unix(), DurationMs: durationMs, Model: modelLabel, PromptTokens: promptTokens, CompletionTokens: completionTokens, CostMicro: costMicro}
 			return
 		}
 	}
@@ -680,6 +726,8 @@ func (a *API) executeWorkflowDAG(u store.User, wf store.Workflow, runID int64) {
 	if err != nil || run.Status == "cancelled" || run.Status == "done" || run.Status == "error" {
 		return
 	}
+	// 运行时使用本次运行创建时的工作流快照，之后编辑流程不会改变等待确认/重跑中的执行语义。
+	wf = workflowWithRunSnapshot(wf, run)
 	steps, err := parseWorkflowSteps(wf.StepsJSON)
 	if err != nil || len(steps) == 0 {
 		msg := "工作流步骤损坏，请重新编辑保存"
@@ -707,6 +755,7 @@ func (a *API) executeWorkflowDAG(u store.User, wf store.Workflow, runID int64) {
 			results[i].Status = "error"
 			results[i].Error = "输出 Schema 无效：" + serr.Error()
 			results[i].FinishedAt = now
+			a.recordWorkflowLog(u.ID, wf.ID, runID, i, steps[i], 0, "error", "", 0, 0, 0, now, now, 0, results[i].Error, "")
 			msg := fmt.Sprintf("第 %d 步「%s」失败：%s", i+1, steps[i].Name, results[i].Error)
 			a.releaseWorkflowActiveRun(runID, &released)
 			_ = a.st.UpdateWorkflowRun(runID, "error", i, -1, marshalWorkflowResults(results), msg, startedAt, now)
@@ -761,23 +810,29 @@ func (a *API) executeWorkflowDAG(u store.User, wf store.Workflow, runID int64) {
 				env := buildWorkflowConditionEnv(wf, run.Input, results)
 				ok, evalErr := evalWorkflowCondition(steps[i].When, env)
 				if evalErr != nil {
+					now := time.Now().Unix()
 					results[i].Status = "error"
 					results[i].Error = "条件表达式求值失败：" + evalErr.Error()
-					results[i].FinishedAt = time.Now().Unix()
+					results[i].FinishedAt = now
+					a.recordWorkflowLog(u.ID, wf.ID, runID, i, steps[i], 0, "error", "", 0, 0, 0, now, now, 0, results[i].Error, "")
 					changed = true
 					continue
 				}
 				if !ok {
+					now := time.Now().Unix()
 					results[i].Status = "skipped"
 					results[i].SkippedReason = "运行条件不满足"
-					results[i].FinishedAt = time.Now().Unix()
+					results[i].FinishedAt = now
+					a.recordWorkflowLog(u.ID, wf.ID, runID, i, steps[i], 0, "skipped", "", 0, 0, 0, now, now, 0, "", results[i].SkippedReason)
 					changed = true
 					continue
 				}
 			} else if reason := workflowBlockedDependency(steps[i], results); reason != "" {
+				now := time.Now().Unix()
 				results[i].Status = "skipped"
 				results[i].SkippedReason = reason
-				results[i].FinishedAt = time.Now().Unix()
+				results[i].FinishedAt = now
+				a.recordWorkflowLog(u.ID, wf.ID, runID, i, steps[i], 0, "skipped", "", 0, 0, 0, now, now, 0, "", reason)
 				changed = true
 				continue
 			}
@@ -877,8 +932,16 @@ func (a *API) executeWorkflowDAG(u store.User, wf store.Workflow, runID int64) {
 		if ev.StartedAt > 0 && r.StartedAt == 0 {
 			r.StartedAt = ev.StartedAt
 		}
-		if ev.Attempt > r.Attempts {
+		newAttempt := ev.Attempt > r.Attempts
+		if newAttempt {
 			r.Attempts = ev.Attempt
+			r.DurationMs += ev.DurationMs
+			r.PromptTokens += ev.PromptTokens
+			r.CompletionTokens += ev.CompletionTokens
+			r.CostMicro += ev.CostMicro
+		}
+		if ev.Model != "" {
+			r.Model = ev.Model
 		}
 		if ev.Task.ID != "" {
 			r.TaskID = ev.Task.ID

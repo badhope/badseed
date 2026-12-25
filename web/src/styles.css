@@ -3912,6 +3912,51 @@ body.soft-keyboard-open .agent-layout { overscroll-behavior: contain; }
 .wf-run-meta { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .wf-run-meta > span:first-child { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 72%, transparent); color: var(--ink-2); font-size: 10.5px; }
 
+.wf-retry-note { margin-bottom: 8px; line-height: 1.6; }
+.wf-link-btn { display: inline; padding: 0 2px; border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 550; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.wf-link-btn:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
+.wf-run-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 7px; margin: 10px 0 4px; }
+.wf-run-stats > div { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: color-mix(in srgb, var(--bg-soft) 72%, var(--panel)); }
+.wf-run-stats small { color: var(--sub); font-size: 11px; line-height: 1.4; }
+.wf-run-stats b { color: var(--ink-2); font-size: 12.5px; font-weight: 560; line-height: 1.45; overflow-wrap: anywhere; }
+.wf-detail-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0; }
+.wf-retry-hint { line-height: 1.5; }
+.wf-reused-badge { flex: none; padding: 2px 7px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: 11px; white-space: nowrap; }
+.wf-reused-note { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; padding: 7px 9px; border-radius: 9px; background: color-mix(in srgb, var(--ok-soft) 55%, var(--panel)); color: var(--ink-2); font-size: 12.5px; line-height: 1.55; }
+.wf-reused-note svg { flex: none; margin-top: 2px; color: var(--ok); }
+.wf-step-metrics { display: flex; align-items: baseline; gap: 5px 12px; flex-wrap: wrap; margin-bottom: 8px; padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-soft); color: var(--sub); font-size: 12px; line-height: 1.5; }
+.wf-step-metrics b { color: var(--ink-2); font-weight: 550; }
+.wf-step-logs { display: grid; gap: 7px; margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line-soft); }
+.wf-step-logs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.wf-step-logs-head b { font-size: 12.5px; color: var(--ink-2); }
+.wf-step-logs-head small { color: var(--sub); font-size: 11.5px; }
+.wf-log-row { display: grid; gap: 5px; padding: 8px 9px; border: 1px solid var(--line-soft); border-radius: 10px; background: color-mix(in srgb, var(--bg-soft) 55%, var(--panel)); font-size: 12px; }
+.wf-log-row.status-error { border-color: color-mix(in srgb, var(--danger) 26%, var(--line-soft)); }
+.wf-log-row.status-cancelled { border-color: color-mix(in srgb, var(--danger) 20%, var(--line-soft)); }
+.wf-log-row.status-skipped { border-style: dashed; }
+.wf-log-top { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.wf-log-top b { flex: 1 1 auto; min-width: 0; color: var(--ink-2); font-size: 12.5px; font-weight: 560; overflow-wrap: anywhere; }
+.wf-log-state { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: var(--bg-soft); color: var(--sub); font-size: 11px; white-space: nowrap; }
+.wf-log-state.done { background: var(--ok-soft); color: var(--ok); }
+.wf-log-state.error, .wf-log-state.cancelled { background: var(--danger-soft); color: var(--danger); }
+.wf-log-state.skipped { background: var(--bg-soft); color: var(--sub); }
+.wf-log-time { flex: none; color: var(--sub); font-size: 11px; white-space: nowrap; }
+.wf-log-meta { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; color: var(--sub); font-size: 11.5px; line-height: 1.5; }
+.wf-log-err { margin-top: 0; padding: 6px 8px; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.wf-log-reason { line-height: 1.55; overflow-wrap: anywhere; }
+.wf-logs-loading { margin-top: 8px; }
+.wf-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 10px; flex-wrap: wrap; margin: 22px 0 9px; }
+.spec-section-title.wf-history-title { margin: 0; }
+.wf-history-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wf-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 12px; background: color-mix(in srgb, var(--bg-soft) 72%, var(--panel)); }
+.wf-filter-field { display: grid; gap: 4px; min-width: 0; color: var(--sub); font-size: 11px; line-height: 1.4; }
+.wf-filter-q { grid-column: 1 / -1; }
+.wf-filter-field .input { width: 100%; min-width: 0; font-size: 12.5px; }
+.wf-search-box { position: relative; display: flex; align-items: center; min-width: 0; }
+.wf-search-box > svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--sub); pointer-events: none; }
+.wf-search-box .input { padding-left: 31px; }
+.wf-run-meta > span.wf-run-source { padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; }
+
 @media (max-width: 880px) {
   .wf-grid { grid-template-columns: minmax(0, 1fr); }
   .wf-adv-grid { grid-template-columns: minmax(0, 1fr); }
@@ -3948,6 +3993,14 @@ body.soft-keyboard-open .agent-layout { overscroll-behavior: contain; }
   .wf-savebar-btns .btn { flex: 1; justify-content: center; min-height: 44px; }
   .wf-run-item { flex-wrap: wrap; }
   .wf-run-meta { margin-left: auto; }
+  .wf-run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wf-detail-ops .btn { min-height: 44px; }
+  .wf-history-actions { width: 100%; }
+  .wf-history-actions .btn { flex: 1 1 auto; justify-content: center; min-height: 44px; }
+  .wf-filters { grid-template-columns: minmax(0, 1fr); padding: 10px 9px; }
+  .wf-filter-q { grid-column: auto; }
+  .wf-filter-field .input { min-height: 44px; font-size: 13.5px; }
+  .wf-search-box > svg { left: 12px; }
   .wf-kbd-hint { display: none; }
   .wf-schema-hint summary { min-height: 44px; }
   .wf-trigger-box { padding: 11px 10px; }

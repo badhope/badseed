@@ -306,6 +306,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/workflows/{id}/webhook/rotate", a.loginOnly(a.handleWorkflowWebhookRotate))
 	a.mux.HandleFunc("GET /api/workflow-runs", a.loginOnly(a.handleWorkflowRunsList))
 	a.mux.HandleFunc("GET /api/workflow-runs/{id}", a.loginOnly(a.handleWorkflowRunGet))
+	a.mux.HandleFunc("GET /api/workflow-runs/{id}/logs", a.loginOnly(a.handleWorkflowRunLogs))
+	a.mux.HandleFunc("POST /api/workflow-runs/{id}/retry", a.loginOnly(a.handleWorkflowRunRetry))
 	a.mux.HandleFunc("POST /api/workflow-runs/{id}/approve", a.loginOnly(a.handleWorkflowRunApprove))
 	a.mux.HandleFunc("POST /api/workflow-runs/{id}/cancel", a.loginOnly(a.handleWorkflowRunCancel))
 	a.mux.HandleFunc("GET /api/specialties/exam-grader/meta", a.auth(a.handleExamMeta))

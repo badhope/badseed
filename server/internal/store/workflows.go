@@ -36,22 +36,24 @@ type Workflow struct {
 
 // WorkflowRun 是一次工作流执行；StepsJSON 保存每一步的状态、结果与任务 ID。
 type WorkflowRun struct {
-	ID            int64  `json:"id"`
-	WorkflowID    int64  `json:"workflow_id"`
-	UserID        int64  `json:"-"`
-	Status        string `json:"status"` // queued | running | waiting | done | error | cancelled
-	Input         string `json:"input"`
-	CurrentStep   int    `json:"current_step"`
-	WaitingStep   int    `json:"waiting_step"` // -1 表示没有待确认步骤
-	StepsJSON     string `json:"-"`
-	SessionID     string `json:"session_id"`
-	Error         string `json:"error"`
-	CreatedAt     int64  `json:"created_at"`
-	StartedAt     int64  `json:"started_at"`
-	FinishedAt    int64  `json:"finished_at"`
-	TriggerSource string `json:"trigger_source"`
-	TriggerLabel  string `json:"trigger_label,omitempty"`
-	WorkflowName  string `json:"workflow_name,omitempty"`
+	ID               int64  `json:"id"`
+	WorkflowID       int64  `json:"workflow_id"`
+	UserID           int64  `json:"-"`
+	Status           string `json:"status"` // queued | running | waiting | done | error | cancelled
+	Input            string `json:"input"`
+	CurrentStep      int    `json:"current_step"`
+	WaitingStep      int    `json:"waiting_step"` // -1 表示没有待确认步骤
+	StepsJSON        string `json:"-"`
+	SessionID        string `json:"session_id"`
+	Error            string `json:"error"`
+	CreatedAt        int64  `json:"created_at"`
+	StartedAt        int64  `json:"started_at"`
+	FinishedAt       int64  `json:"finished_at"`
+	TriggerSource    string `json:"trigger_source"`
+	TriggerLabel     string `json:"trigger_label,omitempty"`
+	RetryOf          int64  `json:"retry_of,omitempty"`
+	WorkflowSnapshot string `json:"-"`
+	WorkflowName     string `json:"workflow_name,omitempty"`
 }
 
 func (s *Store) migrateWorkflows() error {
@@ -69,7 +71,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs(
   input TEXT NOT NULL DEFAULT '', current_step INTEGER NOT NULL DEFAULT 0, waiting_step INTEGER NOT NULL DEFAULT -1,
   steps TEXT NOT NULL DEFAULT '[]', session_id TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0, finished_at INTEGER NOT NULL DEFAULT 0,
-  trigger_source TEXT NOT NULL DEFAULT 'manual', trigger_label TEXT NOT NULL DEFAULT '');
+  trigger_source TEXT NOT NULL DEFAULT 'manual', trigger_label TEXT NOT NULL DEFAULT '',
+  retry_of INTEGER NOT NULL DEFAULT 0, workflow_snapshot TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user ON workflow_runs(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, id DESC);
 CREATE TABLE IF NOT EXISTS workflow_trigger_events(
@@ -79,7 +82,15 @@ CREATE TABLE IF NOT EXISTS workflow_trigger_events(
   created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_trigger_dedupe ON workflow_trigger_events(workflow_id, source, dedupe_key);
 CREATE INDEX IF NOT EXISTS idx_workflow_trigger_wf ON workflow_trigger_events(workflow_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_workflow_trigger_created ON workflow_trigger_events(created_at);`)
+CREATE INDEX IF NOT EXISTS idx_workflow_trigger_created ON workflow_trigger_events(created_at);
+CREATE TABLE IF NOT EXISTS workflow_step_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL, workflow_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  step_index INTEGER NOT NULL, step_id TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+  task_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, cost_micro INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL DEFAULT 0, finished_at INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_workflow_step_logs_run ON workflow_step_logs(run_id, step_index, id);`)
 	if err != nil {
 		return err
 	}
@@ -95,6 +106,8 @@ CREATE INDEX IF NOT EXISTS idx_workflow_trigger_created ON workflow_trigger_even
 		`ALTER TABLE workflows ADD COLUMN trigger_on_task_done INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE workflow_runs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'`,
 		`ALTER TABLE workflow_runs ADD COLUMN trigger_label TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workflow_runs ADD COLUMN retry_of INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workflow_runs ADD COLUMN workflow_snapshot TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, _ = s.db.Exec(q)
 	}
@@ -227,6 +240,7 @@ func (s *Store) DeleteWorkflow(userID, id int64) error {
 		return err
 	}
 	_, _ = tx.Exec(`DELETE FROM workflow_trigger_events WHERE workflow_id=? AND user_id=?`, id, userID)
+	_, _ = tx.Exec(`DELETE FROM workflow_step_logs WHERE workflow_id=? AND user_id=?`, id, userID)
 	return tx.Commit()
 }
 
@@ -277,29 +291,29 @@ func (s *Store) AdvanceWorkflow(id int64, nextAt int64) {
 	_, _ = s.db.Exec(`UPDATE workflows SET next_at=?, updated_at=? WHERE id=?`, nextAt, time.Now().Unix(), id)
 }
 
-const workflowRunCols = `r.id, r.workflow_id, r.user_id, r.status, r.input, r.current_step, r.waiting_step, r.steps, r.session_id, r.error, r.created_at, r.started_at, r.finished_at, IFNULL(r.trigger_source,'manual'), IFNULL(r.trigger_label,''), IFNULL(w.name,'')`
+const workflowRunCols = `r.id, r.workflow_id, r.user_id, r.status, r.input, r.current_step, r.waiting_step, r.steps, r.session_id, r.error, r.created_at, r.started_at, r.finished_at, IFNULL(r.trigger_source,'manual'), IFNULL(r.trigger_label,''), IFNULL(r.retry_of,0), IFNULL(r.workflow_snapshot,''), IFNULL(w.name,'')`
 
 func scanWorkflowRun(sc interface{ Scan(...any) error }) (WorkflowRun, error) {
 	var r WorkflowRun
-	err := sc.Scan(&r.ID, &r.WorkflowID, &r.UserID, &r.Status, &r.Input, &r.CurrentStep, &r.WaitingStep, &r.StepsJSON, &r.SessionID, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TriggerSource, &r.TriggerLabel, &r.WorkflowName)
+	err := sc.Scan(&r.ID, &r.WorkflowID, &r.UserID, &r.Status, &r.Input, &r.CurrentStep, &r.WaitingStep, &r.StepsJSON, &r.SessionID, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TriggerSource, &r.TriggerLabel, &r.RetryOf, &r.WorkflowSnapshot, &r.WorkflowName)
 	if strings.TrimSpace(r.TriggerSource) == "" {
 		r.TriggerSource = "manual"
 	}
 	return r, err
 }
 
-func (s *Store) CreateWorkflowRun(userID, workflowID int64, input, sessionID, triggerSource, triggerLabel string) (WorkflowRun, error) {
+func (s *Store) CreateWorkflowRun(userID, workflowID int64, input, sessionID, triggerSource, triggerLabel string, retryOf int64, snapshot string) (WorkflowRun, error) {
 	now := time.Now().Unix()
 	if strings.TrimSpace(triggerSource) == "" {
 		triggerSource = "manual"
 	}
-	res, err := s.db.Exec(`INSERT INTO workflow_runs(workflow_id, user_id, status, input, session_id, steps, created_at, trigger_source, trigger_label) VALUES(?,?,?,?,?,?,?,?,?)`,
-		workflowID, userID, "queued", input, sessionID, "[]", now, triggerSource, triggerLabel)
+	res, err := s.db.Exec(`INSERT INTO workflow_runs(workflow_id, user_id, status, input, session_id, steps, created_at, trigger_source, trigger_label, retry_of, workflow_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		workflowID, userID, "queued", input, sessionID, "[]", now, triggerSource, triggerLabel, retryOf, snapshot)
 	if err != nil {
 		return WorkflowRun{}, err
 	}
 	id, _ := res.LastInsertId()
-	return WorkflowRun{ID: id, WorkflowID: workflowID, UserID: userID, Status: "queued", Input: input, SessionID: sessionID, WaitingStep: -1, CreatedAt: now, TriggerSource: triggerSource, TriggerLabel: triggerLabel}, nil
+	return WorkflowRun{ID: id, WorkflowID: workflowID, UserID: userID, Status: "queued", Input: input, SessionID: sessionID, WaitingStep: -1, CreatedAt: now, TriggerSource: triggerSource, TriggerLabel: triggerLabel, RetryOf: retryOf, WorkflowSnapshot: snapshot}, nil
 }
 
 func (s *Store) GetWorkflowRun(userID, id int64) (WorkflowRun, error) {
@@ -310,11 +324,59 @@ func (s *Store) GetWorkflowRun(userID, id int64) (WorkflowRun, error) {
 	return r, err
 }
 
-func (s *Store) ListWorkflowRuns(userID, workflowID int64, limit int) ([]WorkflowRun, error) {
-	if limit <= 0 || limit > 100 {
+type WorkflowRunFilter struct {
+	WorkflowID    int64
+	Status        string
+	TriggerSource string
+	Query         string
+	From          int64
+	To            int64
+	Limit         int
+}
+
+func escapeWorkflowLike(v string) string {
+	return strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(v)
+}
+
+// ListWorkflowRunsFiltered 支持按流程、状态、触发来源、关键词与时间范围筛选运行历史。
+func (s *Store) ListWorkflowRunsFiltered(userID int64, f WorkflowRunFilter) ([]WorkflowRun, error) {
+	limit := f.Limit
+	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.Query(`SELECT `+workflowRunCols+` FROM workflow_runs r LEFT JOIN workflows w ON w.id=r.workflow_id WHERE r.user_id=? AND (?=0 OR r.workflow_id=?) ORDER BY r.id DESC LIMIT ?`, userID, workflowID, workflowID, limit)
+	if limit > 5000 {
+		limit = 5000
+	}
+	q := `SELECT ` + workflowRunCols + ` FROM workflow_runs r LEFT JOIN workflows w ON w.id=r.workflow_id WHERE r.user_id=?`
+	args := []any{userID}
+	if f.WorkflowID > 0 {
+		q += ` AND r.workflow_id=?`
+		args = append(args, f.WorkflowID)
+	}
+	if v := strings.TrimSpace(f.Status); v != "" {
+		q += ` AND r.status=?`
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(f.TriggerSource); v != "" {
+		q += ` AND IFNULL(r.trigger_source,'manual')=?`
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(f.Query); v != "" {
+		pattern := "%" + escapeWorkflowLike(v) + "%"
+		q += ` AND (IFNULL(w.name,'') LIKE ? ESCAPE '\' OR r.input LIKE ? ESCAPE '\' OR IFNULL(r.trigger_label,'') LIKE ? ESCAPE '\')`
+		args = append(args, pattern, pattern, pattern)
+	}
+	if f.From > 0 {
+		q += ` AND r.created_at>=?`
+		args = append(args, f.From)
+	}
+	if f.To > 0 {
+		q += ` AND r.created_at<=?`
+		args = append(args, f.To)
+	}
+	q += ` ORDER BY r.id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -328,6 +390,10 @@ func (s *Store) ListWorkflowRuns(userID, workflowID int64, limit int) ([]Workflo
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListWorkflowRuns(userID, workflowID int64, limit int) ([]WorkflowRun, error) {
+	return s.ListWorkflowRunsFiltered(userID, WorkflowRunFilter{WorkflowID: workflowID, Limit: limit})
 }
 
 func (s *Store) UpdateWorkflowRun(id int64, status string, currentStep, waitingStep int, stepsJSON, errText string, startedAt, finishedAt int64) error {

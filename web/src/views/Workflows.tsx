@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  ArrowDown, ArrowRight, ArrowUp, Ban, CheckCircle2, Circle, Clock3, FileText, GitBranch,
-  Layers, ListChecks, Loader2, Play, Plus, ShieldCheck, SkipForward, Sparkles, Trash2, XCircle,
+  ArrowDown, ArrowRight, ArrowUp, Ban, CheckCircle2, Circle, Clock3, Download, FileText, GitBranch,
+  Layers, ListChecks, Loader2, Play, Plus, RotateCcw, Search, ShieldCheck, SkipForward, Sparkles, Trash2, XCircle,
 } from "lucide-react"
-import { api } from "../api"
+import { api, apiBlob } from "../api"
 import { Markdown } from "../components/Markdown"
 import { uiConfirm } from "../components/DialogHost"
 import { copyText, fmtDateTime } from "../utils"
@@ -56,8 +56,36 @@ type StepResult = {
   skipped_reason?: string
   started_at?: number
   finished_at?: number
+  duration_ms?: number
+  model?: string
+  prompt_tokens?: number
+  completion_tokens?: number
+  cost_micro?: number
+  reused?: boolean
 }
-type Run = { id: number; workflow_id: number; workflow_name: string; status: string; input: string; current_step: number; waiting_step: number; steps: StepResult[]; session_id: string; error: string; created_at: number; started_at: number; finished_at: number; trigger_source?: string; trigger_label?: string }
+type StepLog = {
+  id: number
+  run_id: number
+  workflow_id: number
+  step_index: number
+  step_id: string
+  attempt: number
+  status: string
+  task_id?: string
+  session_id?: string
+  model?: string
+  prompt_tokens?: number
+  completion_tokens?: number
+  cost_micro?: number
+  started_at?: number
+  finished_at?: number
+  duration_ms?: number
+  error?: string
+  reason?: string
+  created_at: number
+}
+type Run = { id: number; workflow_id: number; workflow_name: string; status: string; input: string; current_step: number; waiting_step: number; steps: StepResult[]; session_id: string; error: string; created_at: number; started_at: number; finished_at: number; trigger_source?: string; trigger_label?: string; retry_of?: number; prompt_tokens?: number; completion_tokens?: number; cost_micro?: number }
+type RunFilters = { q: string; status: string; trigger_source: string; range: string }
 type Editor = { id?: number; name: string; description: string; schedule: string; hour: number; minute: number; enabled: boolean; input_schema: string; max_parallel: number; timezone: string; webhook_enabled: boolean; webhook_token: string; webhook_secret: string; trigger_watch_ids: number[]; trigger_on_task_done: boolean; steps: StepDef[] }
 type RunReply = { run?: Run }
 type DagPreview = { layers: StepDef[][]; error: string }
@@ -70,7 +98,10 @@ const STEP_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const STATUS_TEXT: Record<string, string> = { queued: "排队中", running: "执行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已停止", pending: "待执行", approved: "已确认" }
 const STEP_STATUS: Record<string, string> = { pending: "待执行", approved: "已确认", running: "执行中", done: "完成", error: "失败", cancelled: "已停止", skipped: "已跳过" }
 const SCHEDULE_TEXT: Record<string, string> = { none: "手动运行", daily: "每天", weekday: "工作日", workday: "法定工作日", weekly: "每周一" }
-const TRIGGER_TEXT: Record<string, string> = { manual: "手动运行", schedule: "定时触发", webhook: "Webhook 入站", watch: "订阅 / 监控", task: "任务完成" }
+const TRIGGER_TEXT: Record<string, string> = { manual: "手动运行", schedule: "定时触发", webhook: "Webhook 入站", watch: "订阅 / 监控", task: "任务完成", retry: "失败重跑" }
+const EMPTY_RUN_FILTERS: RunFilters = { q: "", status: "", trigger_source: "", range: "" }
+const RUN_TIME_RANGES: [string, string][] = [["", "全部时间"], ["today", "今天"], ["24h", "近 24 小时"], ["7d", "近 7 天"], ["30d", "近 30 天"]]
+const RUN_STATUS_OPTIONS: [string, string][] = [["", "全部状态"], ["done", "已完成"], ["error", "失败"], ["cancelled", "已停止"], ["waiting", "等待确认"], ["running", "执行中"], ["queued", "排队中"]]
 const TIMEZONE_OPTIONS: [string, string][] = [
   ["Asia/Shanghai", "北京时间（UTC+8）"],
   ["Asia/Hong_Kong", "香港（UTC+8）"],
@@ -209,6 +240,69 @@ function fmtDuration(seconds: number): string {
   return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`
 }
 
+function fmtFullTime(ts?: number): string {
+  if (!ts) return ""
+  const d = new Date(ts * 1000)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function fmtShortTime(ts?: number): string {
+  if (!ts) return ""
+  const d = new Date(ts * 1000)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function fmtStepDuration(ms?: number): string {
+  if (!ms || ms <= 0) return ""
+  if (ms < 1000) return `${Math.round(ms)} 毫秒`
+  const s = ms / 1000
+  if (s < 60) return `${s < 10 ? s.toFixed(1).replace(/\.0$/, "") : Math.round(s)} 秒`
+  return fmtDuration(Math.round(s))
+}
+
+function fmtTokens(n?: number): string {
+  return Number(n || 0).toLocaleString("zh-CN")
+}
+
+function fmtCost(micro?: number): string {
+  const yuan = Number(micro || 0) / 1e6
+  if (yuan <= 0) return "¥0.00"
+  if (yuan < 0.01) return `¥${yuan.toFixed(6)}`
+  return `¥${yuan.toFixed(4)}`
+}
+
+// 列表筛选与导出共用同一套查询参数，保证“看到什么就导出什么”。
+function buildRunQuery(filters: RunFilters, opts: { limit?: number; csv?: boolean } = {}): string {
+  const p = new URLSearchParams()
+  const q = filters.q.trim()
+  if (q) p.set("q", q)
+  if (filters.status) p.set("status", filters.status)
+  if (filters.trigger_source) p.set("trigger_source", filters.trigger_source)
+  const now = Math.floor(Date.now() / 1000)
+  if (filters.range === "today") {
+    const d = new Date()
+    d.setHours(0, 0, 0, 0)
+    p.set("from", String(Math.floor(d.getTime() / 1000)))
+  } else if (filters.range === "24h") p.set("from", String(now - 86400))
+  else if (filters.range === "7d") p.set("from", String(now - 7 * 86400))
+  else if (filters.range === "30d") p.set("from", String(now - 30 * 86400))
+  if (opts.csv) {
+    p.set("format", "csv")
+    p.set("limit", "5000")
+  } else if (opts.limit) {
+    p.set("limit", String(opts.limit))
+  }
+  return p.toString()
+}
+
+function downloadStamp(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+}
+
 // 按 JSON Schema 的 properties / type / example 生成一份可编辑的输入示例，只在本地推导，不修改 Schema。
 function schemaExample(raw: string): string {
   if (!raw.trim()) return ""
@@ -316,14 +410,25 @@ export function Workflows() {
   const [rotating, setRotating] = useState(false)
   const [showHookSecret, setShowHookSecret] = useState(false)
   const [hookCopied, setHookCopied] = useState("")
+  const [recentRuns, setRecentRuns] = useState<Run[]>([])
+  const [filters, setFilters] = useState<RunFilters>(EMPTY_RUN_FILTERS)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [runLogs, setRunLogs] = useState<StepLog[]>([])
+  const [logsLoading, setLogsLoading] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const selectedRef = useRef<Run | null>(null)
   const runSeq = useRef(0)
+  const historySeq = useRef(0)
+  const logSeq = useRef(0)
+  const filterInitRef = useRef(false)
   const loadTaskSeq = useRef(0)
   const editorRef = useRef<HTMLDivElement | null>(null)
   const editErrRef = useRef<HTMLDivElement | null>(null)
   const baselineRef = useRef("")
   const rootRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => { selectedRef.current = selected }, [selected])
+  const selectedLogKey = selected ? `${selected.id}:${selected.status}:${selected.finished_at}:${(selected.steps || []).map((s) => `${s.status}:${s.attempts || 0}`).join(",")}` : ""
 
   // 工作流页自己管理底部留白，避免吸底保存条被通用页底 padding 顶起。
   useEffect(() => {
@@ -335,8 +440,9 @@ export function Workflows() {
 
   // 新建流程没有已保存基线：已有名称或做过修改就算未保存；模板载入后也会提示未保存。
   const editorDirty = !!editor && (editor.id ? baselineRef.current !== JSON.stringify(editor) : editor.name.trim() !== "" || baselineRef.current !== JSON.stringify(editor))
-  const runningCount = runs.filter((r) => r.status === "running" || r.status === "queued").length
-  const waitingCount = runs.filter((r) => r.status === "waiting").length
+  const runningCount = recentRuns.filter((r) => r.status === "running" || r.status === "queued").length
+  const waitingCount = recentRuns.filter((r) => r.status === "waiting").length
+  const hasActiveFilters = !!(filters.q.trim() || filters.status || filters.trigger_source || filters.range)
 
   function focusEditError() {
     window.requestAnimationFrame(() => editErrRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }))
@@ -344,20 +450,74 @@ export function Workflows() {
 
   async function load(selectRunId?: number) {
     const seq = ++runSeq.current
+    const hseq = ++historySeq.current
     try {
-      const d = await api<{ workflows: Workflow[]; runs: Run[]; watches?: WatchInfo[] }>("/api/workflows")
+      const [d, hd] = await Promise.all([
+        api<{ workflows: Workflow[]; runs: Run[]; watches?: WatchInfo[] }>("/api/workflows"),
+        api<{ runs: Run[]; count: number }>(`/api/workflow-runs?${buildRunQuery(filters, { limit: 30 })}`),
+      ])
       if (seq !== runSeq.current) return
       setWorkflows(d.workflows || [])
       setWatches(d.watches || [])
-      const list = d.runs || []
-      setRuns(list)
-      const find = selectRunId ? list.find((r) => r.id === selectRunId) : (!selectedRef.current ? list[0] : null)
-      if (find) { loadTaskSeq.current++; setSelected(find) }
-      else if (selectedRef.current) { loadTaskSeq.current++; setSelected(list.find((r) => r.id === selectedRef.current?.id) || null) }
+      setRecentRuns(d.runs || [])
+      const list = hd.runs || []
+      if (hseq === historySeq.current) setRuns(list)
+      let next: Run | null = null
+      if (selectRunId) next = list.find((r) => r.id === selectRunId) || null
+      else if (!selectedRef.current) next = list[0] || null
+      else next = list.find((r) => r.id === selectedRef.current?.id) || null
+      if (!next) {
+        const wantID = selectRunId || selectedRef.current?.id
+        if (wantID) {
+          try {
+            const detail = await api<{ run: Run }>(`/api/workflow-runs/${wantID}`)
+            if (seq !== runSeq.current) return
+            next = detail.run || null
+          } catch {
+            if (selectRunId) next = null
+          }
+        }
+      }
+      if (next) { setSelected(next); selectedRef.current = next }
+      else if (selectRunId) { setSelected(null); selectedRef.current = null }
     } catch (e: any) {
       if (seq === runSeq.current && e?.name !== "AbortError") setErr(e?.message || "读取工作流失败，请稍后重试")
     } finally {
       if (seq === runSeq.current) setLoading(false)
+    }
+  }
+
+  async function loadHistory(f: RunFilters) {
+    const seq = ++historySeq.current
+    setHistoryLoading(true)
+    try {
+      const hd = await api<{ runs: Run[]; count: number }>(`/api/workflow-runs?${buildRunQuery(f, { limit: 30 })}`)
+      if (seq !== historySeq.current) return
+      const list = hd.runs || []
+      setRuns(list)
+      const cur = selectedRef.current
+      if (cur) {
+        const match = list.find((r) => r.id === cur.id)
+        if (match) { setSelected(match); selectedRef.current = match }
+      }
+    } catch (e: any) {
+      if (seq === historySeq.current && e?.name !== "AbortError") setErr(e?.message || "筛选运行记录失败")
+    } finally {
+      if (seq === historySeq.current) setHistoryLoading(false)
+    }
+  }
+
+  async function loadLogs(runID: number) {
+    const seq = ++logSeq.current
+    setLogsLoading(true)
+    try {
+      const d = await api<{ logs: StepLog[] }>(`/api/workflow-runs/${runID}/logs`)
+      if (seq !== logSeq.current) return
+      setRunLogs(d.logs || [])
+    } catch {
+      if (seq === logSeq.current) setRunLogs([])
+    } finally {
+      if (seq === logSeq.current) setLogsLoading(false)
     }
   }
 
@@ -368,7 +528,9 @@ export function Workflows() {
       if (seq !== loadTaskSeq.current) return
       if (d.run) {
         setSelected(d.run)
+        selectedRef.current = d.run
         setRuns((prev) => prev.map((r) => (r.id === id ? d.run : r)))
+        setRecentRuns((prev) => prev.map((r) => (r.id === id ? d.run : r)))
       }
     } catch { /* 保留当前内容 */ }
   }
@@ -376,8 +538,15 @@ export function Workflows() {
   useEffect(() => {
     setLoading(true); setErr("")
     void load()
-    return () => { runSeq.current++ }
+    return () => { runSeq.current++; historySeq.current++; logSeq.current++ }
   }, [])
+
+  useEffect(() => {
+    if (!filterInitRef.current) { filterInitRef.current = true; return }
+    const delay = filters.q ? 280 : 0
+    const t = window.setTimeout(() => { void loadHistory(filters) }, delay)
+    return () => window.clearTimeout(t)
+  }, [filters.q, filters.status, filters.trigger_source, filters.range])
 
   useEffect(() => {
     if (!runActive(selected)) return
@@ -386,7 +555,16 @@ export function Workflows() {
     return () => window.clearInterval(t)
   }, [selected?.id, selected?.status])
 
-  useEffect(() => { setOpenResult({}) }, [selected?.id])
+  useEffect(() => {
+    logSeq.current++
+    setOpenResult({})
+    setRunLogs([])
+    setLogsLoading(false)
+  }, [selected?.id])
+
+  useEffect(() => {
+    if (selected?.id) void loadLogs(selected.id)
+  }, [selectedLogKey])
 
   function fromTemplate(t: WorkflowTemplate): Editor {
     const base = t.make()
@@ -621,7 +799,7 @@ export function Workflows() {
     try {
       await api(`/api/workflows/${w.id}`, { method: "DELETE" })
       if (editor?.id === w.id) setEditor(null)
-      if (selected?.workflow_id === w.id) setSelected(null)
+      if (selected?.workflow_id === w.id) { setSelected(null); selectedRef.current = null }
       if (runFor === w.id) setRunFor(null)
       setMsg("已删除工作流")
       await load()
@@ -675,11 +853,52 @@ export function Workflows() {
     } catch (e: any) { setErr(e?.message || "停止失败") } finally { setActing(false) }
   }
 
+  async function retryRun(run: Run) {
+    if (retrying) return
+    setRetrying(true); setErr("")
+    try {
+      const d = await api<RunReply>(`/api/workflow-runs/${run.id}/retry`, { method: "POST", body: "{}" })
+      if (d.run) { setSelected(d.run); selectedRef.current = d.run }
+      setMsg(`已启动重跑（原运行 #${run.id}），已完成步骤会直接沿用`)
+      await load(d.run?.id)
+    } catch (e: any) { setErr(e?.message || "重跑失败，请稍后重试") } finally { setRetrying(false) }
+  }
+
+  async function exportCSV() {
+    if (exporting) return
+    setExporting(true); setErr("")
+    try {
+      const blob = await apiBlob(`/api/workflow-runs?${buildRunQuery(filters, { csv: true })}`)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `badseed-workflow-runs-${downloadStamp()}.csv`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setMsg(hasActiveFilters ? "已导出当前筛选结果 CSV" : "已导出运行记录 CSV")
+    } catch (e: any) { setErr(e?.message || "导出失败，请稍后重试") } finally { setExporting(false) }
+  }
+
+  function resetFilters() {
+    setFilters(EMPTY_RUN_FILTERS)
+  }
+
   const editorPreview = editor ? previewDAG(editor.steps) : null
   const waitingIndex = selected ? (selected.waiting_step >= 0 ? selected.waiting_step : -1) : -1
   const waitingStep = selected && waitingIndex >= 0 ? selected.steps?.[waitingIndex] : undefined
   const selectedStats = selected ? runStats(selected) : null
-  const selectedDuration = selected?.started_at && selected?.finished_at ? fmtDuration(selected.finished_at - selected.started_at) : ""
+  const selectedReused = selected ? (selected.steps || []).filter((s) => s.reused).length : 0
+  const selectedDuration = selected?.started_at && selected?.finished_at
+    ? fmtDuration(selected.finished_at - selected.started_at)
+    : selected && runActive(selected) && selected.started_at ? "进行中" : ""
+  const stepLogsByIndex: Record<number, StepLog[]> = {}
+  for (const lg of runLogs) {
+    const arr = stepLogsByIndex[lg.step_index] || []
+    arr.push(lg)
+    stepLogsByIndex[lg.step_index] = arr
+  }
 
   return (
     <div className="wf-wrap" ref={rootRef}>
@@ -988,7 +1207,7 @@ export function Workflows() {
               </div>
             ) : workflows.map((w) => {
               const depLabel = (id: string) => w.steps.find((s) => s.id === id)?.name || id
-              const latest = runs.find((r) => r.workflow_id === w.id)
+              const latest = recentRuns.find((r) => r.workflow_id === w.id)
               const activeCard = editor?.id === w.id || runFor === w.id || selected?.workflow_id === w.id
               const inputSample = w.input_schema ? schemaExample(w.input_schema) : ""
               const watchCount = (w.trigger_watch_ids || []).length
@@ -1084,16 +1303,29 @@ export function Workflows() {
                   <b>{selected.workflow_name || "工作流"}</b>
                   {runActive(selected) && <span className="small muted sr-poll">自动刷新中…</span>}
                 </div>
+                {!!selected.retry_of && (
+                  <div className="small muted wf-retry-note">
+                    重跑自 <button type="button" className="wf-link-btn" onClick={() => void loadRun(selected.retry_of!)}>运行 #{selected.retry_of}</button>
+                    <span> · 已完成的步骤沿用上次结果，不重复执行</span>
+                  </div>
+                )}
                 {selected.input && <div className="small muted wf-input-note">启动输入：{selected.input}</div>}
                 {(selected.trigger_source || selected.trigger_label) && (
                   <div className="small muted wf-trigger-note">触发方式：{TRIGGER_TEXT[selected.trigger_source || "manual"] || selected.trigger_source}{selected.trigger_label ? ` · ${selected.trigger_label}` : ""}</div>
                 )}
+                <div className="wf-run-stats" aria-label="运行时间与用量">
+                  <div><small>开始时间</small><b>{selected.started_at ? fmtFullTime(selected.started_at) : "尚未开始"}</b></div>
+                  <div><small>结束时间</small><b>{selected.finished_at ? fmtFullTime(selected.finished_at) : runActive(selected) ? "进行中" : "—"}</b></div>
+                  <div><small>用时</small><b>{selectedDuration || "—"}</b></div>
+                  <div><small>Token 用量</small><b>{fmtTokens(selected.prompt_tokens)} 入 / {fmtTokens(selected.completion_tokens)} 出</b></div>
+                  <div><small>费用</small><b>{fmtCost(selected.cost_micro)}</b></div>
+                </div>
                 {selectedStats && selectedStats.total > 0 && (
                   <div className="wf-progress">
                     <div className="wf-progress-track" role="progressbar" aria-label="步骤完成进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={selectedStats.pct}><i style={{ width: `${selectedStats.pct}%` }} /></div>
                     <div className="wf-progress-meta small muted">
                       <span><b>{selectedStats.done}/{selectedStats.total}</b> 步完成{selectedStats.running > 0 ? ` · ${selectedStats.running} 执行中` : ""}{selectedStats.skipped > 0 ? ` · ${selectedStats.skipped} 跳过` : ""}{selectedStats.error > 0 ? ` · ${selectedStats.error} 失败` : ""}</span>
-                      {selectedDuration && <span>用时 {selectedDuration}</span>}
+                      {selectedReused > 0 && <span>{selectedReused} 步沿用上次</span>}
                     </div>
                   </div>
                 )}
@@ -1104,23 +1336,43 @@ export function Workflows() {
                     <button type="button" className="btn primary small" disabled={acting} onClick={() => void approve(selected)}>{acting ? "确认中…" : "确认并继续"}</button>
                   </div>
                 )}
-                {runActive(selected) && <div className="wf-detail-ops"><button type="button" className="btn small wf-stop-btn" disabled={acting} onClick={() => void cancelRun(selected)}>停止运行</button></div>}
+                <div className="wf-detail-ops">
+                  {runActive(selected) && <button type="button" className="btn small wf-stop-btn" disabled={acting} onClick={() => void cancelRun(selected)}>停止运行</button>}
+                  {!runActive(selected) && ["error", "cancelled"].includes(selected.status) && (
+                    <>
+                      <button type="button" className="btn primary small wf-retry-btn" disabled={retrying} onClick={() => void retryRun(selected)}><RotateCcw size={14} /> {retrying ? "正在启动重跑…" : "重跑失败分支"}</button>
+                      <span className="small muted wf-retry-hint">沿用已完成步骤，只重跑失败或未完成的步骤</span>
+                    </>
+                  )}
+                </div>
                 <div className="wf-timeline">
                   {(selected.steps || []).map((st) => {
                     const isWaiting = selected.status === "waiting" && st.index === waitingIndex
-                    const open = openResult[st.index] ?? (isWaiting || ["done", "error", "running", "skipped"].includes(st.status))
+                    const open = openResult[st.index] ?? (isWaiting || ["done", "error", "running", "skipped", "cancelled"].includes(st.status))
+                    const stepLogs = stepLogsByIndex[st.index] || []
+                    const stepDurMs = st.duration_ms || (st.started_at && st.finished_at ? (st.finished_at - st.started_at) * 1000 : 0)
                     return (
                       <div className={`wf-step-result status-${st.status} ${isWaiting ? "is-waiting" : ""}`} key={st.index}>
                         <button type="button" className="wf-step-result-head" aria-expanded={open} onClick={() => setOpenResult({ ...openResult, [st.index]: !open })}>
                           <span className="wf-step-no">{st.index + 1}</span>
                           <b>{st.name}</b>
                           <code className="wf-step-id-badge">{st.id}</code>
+                          {st.reused && <span className="wf-reused-badge">沿用上次</span>}
                           {!!st.attempts && st.attempts > 1 && <span className="wf-step-attempts">第 {st.attempts} 次尝试</span>}
                           <span className={`wf-step-state ${st.status}`}><StepStateIcon status={st.status} />{STEP_STATUS[st.status] || st.status}</span>
                           <span className="wf-step-toggle">{open ? "收起" : "展开"}</span>
                         </button>
                         {open && (
                           <div className="wf-step-result-body">
+                            {st.reused && <div className="wf-reused-note"><CheckCircle2 size={13} /> 这一步沿用上次运行的结果，没有重新执行，也不计入本次 Token 与费用。</div>}
+                            {!st.reused && (st.model || stepDurMs > 0 || !!(st.prompt_tokens || st.completion_tokens || st.cost_micro)) && (
+                              <div className="wf-step-metrics">
+                                {st.model && <span>模型 <b>{st.model}</b></span>}
+                                {stepDurMs > 0 && <span>耗时 <b>{fmtStepDuration(stepDurMs)}</b></span>}
+                                {(!!st.prompt_tokens || !!st.completion_tokens) && <span>Token <b>{fmtTokens(st.prompt_tokens)} 入 / {fmtTokens(st.completion_tokens)} 出</b></span>}
+                                {!!st.cost_micro && <span>费用 <b>{fmtCost(st.cost_micro)}</b></span>}
+                              </div>
+                            )}
                             {isWaiting && st.status !== "running" && <div className="small muted">等待你确认后才会继续执行。</div>}
                             {st.status === "pending" && !isWaiting ? <div className="small muted">还没有执行。</div> : null}
                             {st.status === "approved" && <div className="small muted">已确认，等待开始执行。</div>}
@@ -1129,18 +1381,76 @@ export function Workflows() {
                             {st.status === "cancelled" && <div className="small muted">这一步已停止。</div>}
                             {st.status === "error" && <div className="agent-error">{st.error || "这一步失败了"}</div>}
                             {st.result && <div className="sr-markdown"><Markdown text={st.result} /></div>}
+                            {stepLogs.length > 0 && (
+                              <div className="wf-step-logs">
+                                <div className="wf-step-logs-head"><b>执行日志</b><small>{stepLogs.length} 条</small></div>
+                                {stepLogs.map((lg) => (
+                                  <div className={`wf-log-row status-${lg.status}`} key={lg.id}>
+                                    <div className="wf-log-top">
+                                      <span className={`wf-log-state ${lg.status}`}><StepStateIcon status={lg.status} />{STEP_STATUS[lg.status] || lg.status}</span>
+                                      <b>{lg.attempt > 0 ? `第 ${lg.attempt} 次尝试` : "未执行"}</b>
+                                      {lg.started_at ? <span className="wf-log-time">开始 {fmtShortTime(lg.started_at)}</span> : null}
+                                      {lg.finished_at ? <span className="wf-log-time">结束 {fmtShortTime(lg.finished_at)}</span> : null}
+                                    </div>
+                                    <div className="wf-log-meta">
+                                      {!!lg.duration_ms && <span>耗时 {fmtStepDuration(lg.duration_ms)}</span>}
+                                      {lg.model && <span>模型 {lg.model}</span>}
+                                      {(!!lg.prompt_tokens || !!lg.completion_tokens) && <span>Token {fmtTokens(lg.prompt_tokens)} 入 / {fmtTokens(lg.completion_tokens)} 出</span>}
+                                      {!!lg.cost_micro && <span>费用 {fmtCost(lg.cost_micro)}</span>}
+                                    </div>
+                                    {lg.error ? <div className="agent-error wf-log-err">{lg.error}</div> : null}
+                                    {lg.reason && !lg.error ? <div className="small muted wf-log-reason">{lg.reason}</div> : null}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
                     )
                   })}
                 </div>
+                {logsLoading && runLogs.length === 0 && <div className="small muted wf-logs-loading">正在读取步骤执行日志…</div>}
               </section>
             )}
 
-            <div className="spec-section-title"><span>最近运行</span><small>{runs.length} 条</small></div>
+            <div className="wf-history-head">
+              <div className="spec-section-title wf-history-title"><span>历史运行</span><small>{historyLoading ? "筛选中…" : `${runs.length} 条`}</small></div>
+              <div className="wf-history-actions">
+                {hasActiveFilters && <button type="button" className="btn small ghost" onClick={resetFilters}><RotateCcw size={13} /> 重置</button>}
+                <button type="button" className="btn small" disabled={exporting} onClick={() => void exportCSV()}><Download size={14} /> {exporting ? "导出中…" : "导出 CSV"}</button>
+              </div>
+            </div>
+            <div className="wf-filters" role="search" aria-label="筛选历史运行">
+              <label className="wf-filter-field wf-filter-q">
+                <span>关键词</span>
+                <div className="wf-search-box">
+                  <Search size={14} aria-hidden="true" />
+                  <input className="input" value={filters.q} placeholder="搜索流程、触发说明或输入…" onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+                </div>
+              </label>
+              <label className="wf-filter-field">
+                <span>状态</span>
+                <select className="input" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+                  {RUN_STATUS_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </select>
+              </label>
+              <label className="wf-filter-field">
+                <span>触发来源</span>
+                <select className="input" value={filters.trigger_source} onChange={(e) => setFilters({ ...filters, trigger_source: e.target.value })}>
+                  <option value="">全部来源</option>
+                  {Object.entries(TRIGGER_TEXT).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </select>
+              </label>
+              <label className="wf-filter-field">
+                <span>时间范围</span>
+                <select className="input" value={filters.range} onChange={(e) => setFilters({ ...filters, range: e.target.value })}>
+                  {RUN_TIME_RANGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </select>
+              </label>
+            </div>
             <div className="wf-run-list">
-              {runs.length === 0 && <div className="spec-empty">还没有运行记录。</div>}
+              {runs.length === 0 && <div className="spec-empty">{hasActiveFilters ? "没有符合当前筛选条件的运行记录。" : "还没有运行记录。"}</div>}
               {runs.map((r) => {
                 const stats = runStats(r)
                 return (
@@ -1149,6 +1459,8 @@ export function Workflows() {
                     <span className="wf-run-name">{r.workflow_name || "工作流"}</span>
                     <span className="wf-run-meta small muted">
                       {stats.total > 0 && <span>完成 {stats.done}/{stats.total}</span>}
+                      {r.trigger_source && r.trigger_source !== "manual" && <span className="wf-run-source">{TRIGGER_TEXT[r.trigger_source] || r.trigger_source}</span>}
+                      {!!r.retry_of && <span className="wf-run-source">重跑自 #{r.retry_of}</span>}
                       <span>{fmtDateTime(r.created_at)}</span>
                     </span>
                   </button>

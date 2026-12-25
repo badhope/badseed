@@ -32,19 +32,25 @@ type WorkflowStep struct {
 }
 
 type WorkflowStepResult struct {
-	Index         int    `json:"index"`
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Prompt        string `json:"prompt"`
-	Status        string `json:"status"` // pending | approved | running | done | error | cancelled | skipped
-	Result        string `json:"result,omitempty"`
-	Error         string `json:"error,omitempty"`
-	TaskID        string `json:"task_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	Attempts      int    `json:"attempts,omitempty"`
-	SkippedReason string `json:"skipped_reason,omitempty"`
-	StartedAt     int64  `json:"started_at,omitempty"`
-	FinishedAt    int64  `json:"finished_at,omitempty"`
+	Index            int    `json:"index"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Prompt           string `json:"prompt"`
+	Status           string `json:"status"` // pending | approved | running | done | error | cancelled | skipped
+	Result           string `json:"result,omitempty"`
+	Error            string `json:"error,omitempty"`
+	TaskID           string `json:"task_id,omitempty"`
+	SessionID        string `json:"session_id,omitempty"`
+	Attempts         int    `json:"attempts,omitempty"`
+	SkippedReason    string `json:"skipped_reason,omitempty"`
+	StartedAt        int64  `json:"started_at,omitempty"`
+	FinishedAt       int64  `json:"finished_at,omitempty"`
+	DurationMs       int64  `json:"duration_ms,omitempty"`
+	Model            string `json:"model,omitempty"`
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	CostMicro        int64  `json:"cost_micro,omitempty"`
+	Reused           bool   `json:"reused,omitempty"`
 }
 
 type workflowInput struct {
@@ -160,12 +166,24 @@ func workflowRunMap(r store.WorkflowRun) map[string]any {
 	if steps == nil {
 		steps = []WorkflowStepResult{}
 	}
+	// 费用/Token 只汇总本次实际执行的步骤；重跑时沿用上次结果的步骤不重复计费。
+	var promptTokens, completionTokens int
+	var costMicro int64
+	for _, st := range steps {
+		if st.Reused {
+			continue
+		}
+		promptTokens += st.PromptTokens
+		completionTokens += st.CompletionTokens
+		costMicro += st.CostMicro
+	}
 	return map[string]any{
 		"id": r.ID, "workflow_id": r.WorkflowID, "workflow_name": r.WorkflowName, "status": r.Status,
 		"input": r.Input, "current_step": r.CurrentStep, "waiting_step": r.WaitingStep, "steps": steps,
 		"session_id": r.SessionID, "error": r.Error, "created_at": r.CreatedAt,
 		"started_at": r.StartedAt, "finished_at": r.FinishedAt,
-		"trigger_source": r.TriggerSource, "trigger_label": r.TriggerLabel,
+		"trigger_source": r.TriggerSource, "trigger_label": r.TriggerLabel, "retry_of": r.RetryOf,
+		"prompt_tokens": promptTokens, "completion_tokens": completionTokens, "cost_micro": costMicro,
 	}
 }
 
@@ -351,7 +369,12 @@ func (a *API) cancelWorkflowRun(u store.User, run store.WorkflowRun, reason stri
 	if len(results) > 0 {
 		for i := range results {
 			// 取消时把仍在等待/确认/执行中的步骤都停下；已完成、失败、已跳过的结果保留，便于回看。
-			if results[i].Status == "pending" || results[i].Status == "running" || results[i].Status == "approved" {
+			if results[i].Status == "pending" || results[i].Status == "approved" {
+				results[i].Status = "cancelled"
+				results[i].FinishedAt = now
+				// 尚未真正执行就被停止的步骤补一条取消日志；在途步骤由步骤协程记录带耗时的取消日志。
+				a.recordWorkflowLog(u.ID, run.WorkflowID, run.ID, i, WorkflowStep{ID: results[i].ID, Name: results[i].Name}, 0, "cancelled", "", 0, 0, 0, now, now, 0, reason, reason)
+			} else if results[i].Status == "running" {
 				results[i].Status = "cancelled"
 				results[i].FinishedAt = now
 			}
@@ -389,7 +412,7 @@ func (a *API) startWorkflowRun(u store.User, wf store.Workflow, input, triggerSo
 		return store.WorkflowRun{}, errors.New("会话创建失败")
 	}
 	_ = a.st.RenameSession(u.ID, sess.ID, truncRunes("工作流 · "+wf.Name, 28))
-	run, err := a.st.CreateWorkflowRun(u.ID, wf.ID, input, sess.ID, triggerSource, triggerLabel)
+	run, err := a.st.CreateWorkflowRun(u.ID, wf.ID, input, sess.ID, triggerSource, triggerLabel, 0, workflowSnapshotJSON(wf))
 	if err != nil {
 		return run, errors.New("创建运行记录失败")
 	}
@@ -438,24 +461,6 @@ func (a *API) handleWorkflowRun(w http.ResponseWriter, r *http.Request, u store.
 	run := outcome.Run
 	run.WorkflowName = wf.Name
 	writeJSON(w, 200, map[string]any{"run": workflowRunMap(run), "session_id": run.SessionID})
-}
-
-func (a *API) handleWorkflowRunsList(w http.ResponseWriter, r *http.Request, u store.User) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
-	wfID, _ := strconv.ParseInt(r.URL.Query().Get("workflow_id"), 10, 64)
-	runs, err := a.st.ListWorkflowRuns(u.ID, wfID, limit)
-	if err != nil {
-		writeErr(w, 500, "读取运行记录失败")
-		return
-	}
-	out := make([]map[string]any, 0, len(runs))
-	for _, run := range runs {
-		out = append(out, workflowRunMap(run))
-	}
-	writeJSON(w, 200, map[string]any{"runs": out})
 }
 
 func (a *API) handleWorkflowRunGet(w http.ResponseWriter, r *http.Request, u store.User) {
