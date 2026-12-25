@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.13.0（2026-12-25）
+版本：v1.14.0（2026-12-25）
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -27,7 +27,7 @@
 | 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派与后台并行（任务树、聚合、取消、独立预算）、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
 | 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；**多项目工作区**（项目 = 独立目录，独立 `AGENTS.md` / 策略 / hooks / 技能 / LSP / 索引 / 产物 / 站点发布；工作区项目切换器与当前目录提示；项目任务持久化 `workdir`，并行任务、快照回滚与版本按项目隔离；旧项目兼容主工作区；删除项目保护用户文件）；**Git 与协作闭环**（fetch --prune、仅快进的 pull、普通 push、三点分支对比、确定性 PR/MR 草稿与仓库面板协作区；GitHub/GitLab 用 `gh`/`glab` 登录态或环境变量令牌，Gitee/GitCode 用环境变量令牌 API；不在服务端保存或回显明文凭据，无凭据给配置指引，push 和创建草稿 PR/MR 必须显式确认）；**文件与差异体验**（大文件/二进制/图片预览：文本/HTML 最多 256KB 截断提示下载，二进制前 256 字节十六进制摘要，图片类型与像素尺寸，PDF/文件流式读取支持 Range；任务改动按文件折叠复核、逐 hunk/整文件/全选批量接受与拒绝、冲突刷新提示；删除文件进入最近删除并可恢复） |
 | 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除、全量清空、隐私模式 |
-| 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、输入/输出 JSON Schema、独立步骤上下文与 `{{steps.id.output}}` 引用，v1.11.0；起步模板与运行进度体验 v1.11.1；Webhook 入站验签/幂等、RSS/网页监控与任务完成触发、每流程时区与中国法定工作日历，v1.12.0；步骤独立执行日志与模型/耗时/Token/费用观测、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0）、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
+| 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、输入/输出 JSON Schema、独立步骤上下文与 `{{steps.id.output}}` 引用，v1.11.0；起步模板与运行进度体验 v1.11.1；Webhook 入站验签/幂等、RSS/网页监控与任务完成触发、每流程时区与中国法定工作日历，v1.12.0；步骤独立执行日志与模型/耗时/Token/费用观测、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与 `badseed.workflow/v1` 可移植文档、搜索/分类模板库、JSON/YAML 导入导出、导入预览与重名建议、导出不含凭据，v1.14.0）、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
 | 客户端与交付 | 响应式 Web + 可安装 PWA（桌面 / 移动外壳）、主题切换、快捷键（Ctrl/⌘+K、/）、移动端抽屉与安全区、文件资料库、笔记与 PDF、只读分享、助手与技能中心、API 令牌（full / tasks / read 作用域）+ Go SDK + `badseed-cli` 无头客户端（SSE `watch` / `run`、文件写删上传、回调） |
 | 治理与运维 | 邮箱登录与访客、每日免费额度、余额 / 充值 / 兑换码 / 支付、管理后台 11 模块、备份恢复、评测、2FA、审计、用户数据导出、工作区沙箱策略与资源状态自检、健康检查与版本 |
 
@@ -47,7 +47,7 @@
 
 - 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复；任务队列、租约心跳与每次工具调用断点落 SQLite，服务重启自动续跑未完成任务，改动类未决调用不自动重跑。
 - 工作区：`GET /api/workspace/files`、`GET /api/workspace/file?path=`、`PUT /api/workspace/file`（原始字节或 JSON）、`DELETE /api/workspace/file?path=`、`POST /api/workspace/upload`（multipart，10MB）；禁止 `.badseed` 与路径逃逸。Git 协作：`GET /api/workspace/git/remotes`、`GET /api/workspace/git/compare?base=&head=&remote=`、`POST /api/workspace/git/fetch`、`POST /api/workspace/git/pull`、`POST /api/workspace/git/push`（必须 `confirm=true`）、`POST /api/workspace/git/pr-draft`（仅生成草稿与凭据指引）、`POST /api/workspace/git/pr`（必须 `confirm=true`；无凭据返回指引）；均支持 `project_id` / `bs_ws_project` 项目上下文。
-- 工作流：工作流定义与运行沿用 `/api/workflows`；新增 `GET /api/workflow-runs/{id}/logs`（步骤级尝试日志，旧运行自动从步骤结果合成）、`POST /api/workflow-runs/{id}/retry`（仅失败/已停止运行可按原运行快照重跑，已完成步骤沿用结果，活跃运行 409）与 `GET /api/workflow-runs` 的 `workflow_id/status/trigger_source/q/from/to/limit/format=csv` 筛选与 CSV 导出。
+- 工作流：工作流定义与运行沿用 `/api/workflows`；新增 `GET /api/workflow-runs/{id}/logs`（步骤级尝试日志，旧运行自动从步骤结果合成）、`POST /api/workflow-runs/{id}/retry`（仅失败/已停止运行可按原运行快照重跑，已完成步骤沿用结果，活跃运行 409）与 `GET /api/workflow-runs` 的 `workflow_id/status/trigger_source/q/from/to/limit/format=csv` 筛选与 CSV 导出。模板与导入导出：`GET /api/workflow-templates`、`GET /api/workflow-templates/{key}/export?format=json|yaml`、`GET /api/workflows/{id}/export?format=json|yaml`、`POST /api/workflows/import`（JSON 包装 `{format:"json"|"yaml"|"",content,dry_run}`，严格字段/单文档/64 KB 上限并复用现有步骤与 JSON Schema 校验；导出不含 Webhook 密钥与订阅监控绑定，预览返回 `name_conflict` 与规范化文档）。
 - 完成回调：创建任务时传公网 `callback_url`，响应返回一次性 `callback_secret`；终态后 POST `task.finished`，头含 `X-Badseed-Event` / `X-Badseed-Task` / `X-Badseed-Signature: sha256=HMAC(secret, body)`，失败重试 2 次，只投递一次。
 - 令牌作用域：`full` 全部接口；`tasks` 智能体任务写操作 + 工作区只读 + `me`/`models`；`read` 仅 GET/HEAD。仅支持 `Authorization: Bearer`（旧 `X-API-Key` 已移除）。
 

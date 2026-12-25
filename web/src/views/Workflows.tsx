@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import * as Dialog from "@radix-ui/react-dialog"
+import { useEffect, useRef, useState, type ChangeEvent } from "react"
 import {
-  ArrowDown, ArrowRight, ArrowUp, Ban, CheckCircle2, Circle, Clock3, Download, FileText, GitBranch,
-  Layers, ListChecks, Loader2, Play, Plus, RotateCcw, Search, ShieldCheck, SkipForward, Sparkles, Trash2, XCircle,
+  ArrowDown, ArrowRight, ArrowUp, Ban, BookOpen, CheckCircle2, Circle, Clock3, Code2, Download, FileText, GitBranch,
+  Globe, Layers, Library, ListChecks, Loader2, Mail, NotebookPen, Play, Plus, RotateCcw, Rss, Search, ShieldCheck,
+  SkipForward, Sparkles, Trash2, Upload, XCircle,
 } from "lucide-react"
 import { api, apiBlob } from "../api"
 import { Markdown } from "../components/Markdown"
@@ -89,7 +91,46 @@ type RunFilters = { q: string; status: string; trigger_source: string; range: st
 type Editor = { id?: number; name: string; description: string; schedule: string; hour: number; minute: number; enabled: boolean; input_schema: string; max_parallel: number; timezone: string; webhook_enabled: boolean; webhook_token: string; webhook_secret: string; trigger_watch_ids: number[]; trigger_on_task_done: boolean; steps: StepDef[] }
 type RunReply = { run?: Run }
 type DagPreview = { layers: StepDef[][]; error: string }
-type WorkflowTemplate = { key: string; title: string; tagline: string; meta: string; icon: typeof GitBranch; make: () => Editor }
+type PortableTriggers = { webhook_enabled?: boolean; trigger_on_task_done?: boolean }
+type PortableStep = {
+  id: string
+  name: string
+  prompt: string
+  depends_on?: string[]
+  when?: string
+  approval_before?: boolean
+  plan_only?: boolean
+  retry?: number
+  retry_delay_seconds?: number
+  timeout_seconds?: number
+  output_schema?: unknown
+}
+type PortableDocument = {
+  format: string
+  version: number
+  name: string
+  description?: string
+  schedule: string
+  hour: number
+  minute: number
+  timezone?: string
+  enabled?: boolean
+  max_parallel?: number
+  input_schema?: unknown
+  steps: PortableStep[]
+  triggers?: PortableTriggers
+}
+type WorkflowTemplate = {
+  key: string
+  title: string
+  tagline: string
+  meta: string
+  category: string
+  setup?: string
+  icon?: string
+  featured?: boolean
+  document: PortableDocument
+}
 
 const MAX_STEPS = 12
 const MAX_PARALLEL = 8
@@ -113,6 +154,12 @@ const TIMEZONE_OPTIONS: [string, string][] = [
   ["America/Los_Angeles", "洛杉矶"],
 ]
 const TRIGGER_DEFAULTS = { timezone: "Asia/Shanghai", webhook_enabled: false, webhook_token: "", webhook_secret: "", trigger_watch_ids: [] as number[], trigger_on_task_done: false }
+const TEMPLATE_CATEGORY_TEXT: Record<string, string> = { reporting: "汇报总结", research: "资料研究", automation: "自动监控", writing: "写作润色", learning: "学习效率", engineering: "工程审查" }
+const TEMPLATE_CATEGORIES: [string, string][] = [["all", "全部"], ["reporting", "汇报总结"], ["research", "资料研究"], ["automation", "自动监控"], ["writing", "写作润色"], ["learning", "学习效率"], ["engineering", "工程审查"]]
+const TEMPLATE_ICONS: Record<string, typeof GitBranch> = {
+  file: FileText, list: ListChecks, shield: ShieldCheck, search: Search, clock: Clock3, rss: Rss, globe: Globe,
+  notes: NotebookPen, sparkles: Sparkles, mail: Mail, book: BookOpen, code: Code2,
+}
 
 function blankStep(id: string, deps: string[], index: number): StepDef {
   return { id, name: `步骤 ${index + 1}`, prompt: "", depends_on: deps }
@@ -126,68 +173,75 @@ function emptyEditor(): Editor {
   }
 }
 
-const TEMPLATES: WorkflowTemplate[] = [
-  {
-    key: "weekly-report",
-    title: "周报生产线",
-    tagline: "两路并行整理素材与风险，再合并成一份可直接发送的周报。",
-    meta: "并行分支 · 重试 · 输出 Schema",
-    icon: FileText,
-    make: () => ({
-      name: "周报生产线", description: "把本周的工作记录整理成一份结构清晰的周报", schedule: "weekly", hour: 17, minute: 0, enabled: false,
-      input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "本周主题" },\n    "notes": { "type": "string", "description": "零散的工作记录" }\n  },\n  "required": ["topic"]\n}',
-      max_parallel: 2, ...TRIGGER_DEFAULTS,
-      steps: [
-        {
-          id: "gather", name: "整理素材", depends_on: [], retry: 1, timeout_seconds: 300,
-          prompt: '根据启动输入 {{input}}（JSON），整理本周完成事项、关键数据和待解决问题，只输出 JSON：{"summary":"一段摘要","highlights":["要点"]}。',
-          output_schema: '{"type":"object","properties":{"summary":{"type":"string"},"highlights":{"type":"array","items":{"type":"string"}}},"required":["summary"]}',
-        },
-        {
-          id: "check", name: "风险与待办", depends_on: [], timeout_seconds: 300,
-          prompt: "根据启动输入 {{input}}（JSON），检查其中的风险、遗漏和下周待办，输出清晰列表。",
-        },
-        {
-          id: "merge", name: "汇总成稿", depends_on: ["gather", "check"], retry: 1, timeout_seconds: 300,
-          prompt: "合并 {{steps.gather.output}} 与 {{steps.check.output}}，写成一份可直接发送的周报：先给摘要，再列重点进展、风险与下周计划。",
-        },
-      ],
-    }),
-  },
-  {
-    key: "review-publish",
-    title: "审稿定稿",
-    tagline: "先起草和审阅，关键一步停下来等你确认，再输出终稿。",
-    meta: "人工确认 · 串行步骤",
-    icon: ShieldCheck,
-    make: () => ({
-      name: "审稿定稿", description: "起草、审阅并在确认后输出终稿", schedule: "none", hour: 9, minute: 0, enabled: true,
-      input_schema: "", max_parallel: 2, ...TRIGGER_DEFAULTS,
-      steps: [
-        { id: "draft", name: "起草初稿", prompt: "根据启动输入 {{input}} 写一份 600–900 字的初稿，观点清晰，并有具体例子。", depends_on: [], retry: 1, timeout_seconds: 300 },
-        { id: "review", name: "审阅意见", prompt: "审阅 {{steps.draft.output}}，列出事实风险、结构问题和可执行的修改建议。", depends_on: ["draft"], timeout_seconds: 300 },
-        { id: "final", name: "修订定稿", prompt: "根据审阅意见 {{steps.review.output}} 修订初稿，输出最终版本。", depends_on: ["review"], approval_before: true, retry: 1, timeout_seconds: 300 },
-      ],
-    }),
-  },
-  {
-    key: "daily-brief",
-    title: "每日简报",
-    tagline: "并行收集事实与观察角度，再合成一份 300 字以内的简报。",
-    meta: "每日定时（默认暂停）· 并行合并",
-    icon: ListChecks,
-    make: () => ({
-      name: "每日简报", description: "围绕一个主题整理当天的事实、观察与简报", schedule: "daily", hour: 8, minute: 30, enabled: false,
-      input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "今天想关注的主题" }\n  },\n  "required": ["topic"]\n}',
-      max_parallel: 2, ...TRIGGER_DEFAULTS,
-      steps: [
-        { id: "facts", name: "收集事实", prompt: "围绕 {{input}} 整理 5–8 条关键事实，标注每条的时间与来源，不要编造。", depends_on: [], retry: 1, timeout_seconds: 300 },
-        { id: "angles", name: "提炼视角", prompt: "围绕 {{input}} 提出 3 个值得继续追踪的问题或观察角度。", depends_on: [], timeout_seconds: 300 },
-        { id: "brief", name: "生成简报", prompt: "把 {{steps.facts.output}} 与 {{steps.angles.output}} 合成一份 300 字以内的中文简报，先讲结论，再列事实与后续观察。", depends_on: ["facts", "angles"], timeout_seconds: 300 },
-      ],
-    }),
-  },
-]
+function templateIcon(t: WorkflowTemplate) {
+  return TEMPLATE_ICONS[t.icon || ""] || GitBranch
+}
+
+// 把可移植文档中的 Schema（对象或字符串）还原为编辑器里的 JSON 文本。
+function schemaText(value: unknown): string {
+  if (value === undefined || value === null) return ""
+  if (typeof value === "string") return value
+  try { return JSON.stringify(value, null, 2) } catch { return "" }
+}
+
+function editorFromDocument(doc: PortableDocument, nameOverride?: string): Editor {
+  return {
+    name: (nameOverride ?? doc.name ?? "").trim(),
+    description: doc.description || "",
+    schedule: doc.schedule || "none",
+    hour: Number.isFinite(Number(doc.hour)) ? Number(doc.hour) : 9,
+    minute: Number.isFinite(Number(doc.minute)) ? Number(doc.minute) : 0,
+    enabled: doc.enabled !== false,
+    input_schema: schemaText(doc.input_schema),
+    max_parallel: Number(doc.max_parallel) || 4,
+    timezone: doc.timezone || "Asia/Shanghai",
+    webhook_enabled: !!doc.triggers?.webhook_enabled,
+    webhook_token: "",
+    webhook_secret: "",
+    trigger_watch_ids: [],
+    trigger_on_task_done: !!doc.triggers?.trigger_on_task_done,
+    steps: (doc.steps || []).map((st) => ({
+      id: st.id,
+      name: st.name || st.id,
+      prompt: st.prompt || "",
+      depends_on: [...(st.depends_on || [])],
+      when: st.when || "",
+      approval_before: !!st.approval_before,
+      plan_only: !!st.plan_only,
+      retry: Math.max(0, Math.trunc(st.retry || 0)),
+      retry_delay_seconds: Math.max(0, Math.trunc(st.retry_delay_seconds || 0)),
+      timeout_seconds: Math.max(0, Math.trunc(st.timeout_seconds || 0)),
+      output_schema: schemaText(st.output_schema),
+    })),
+  }
+}
+
+function uniqueWorkflowName(base: string, used: string[]): string {
+  const set = new Set(used.map((n) => n.trim().toLowerCase()))
+  const name = base.trim() || "未命名工作流"
+  if (!set.has(name.toLowerCase())) return name
+  for (let i = 2; i < 100; i++) {
+    const next = `${name} ${i}`
+    if (!set.has(next.toLowerCase())) return next
+  }
+  return `${name} ${Date.now() % 1000}`
+}
+
+function safeFilename(name: string): string {
+  const cleaned = name.trim().replace(/[\\/:*?"<>|\r\n]+/g, "_").replace(/\s+/g, " ").slice(0, 60)
+  return cleaned || "workflow"
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function runActive(r?: Run | null) {
   return !!r && ["queued", "running", "waiting"].includes(r.status)
@@ -390,8 +444,280 @@ function StepStateIcon({ status }: { status: string }) {
   return <Circle size={13} />
 }
 
+function scheduleSummary(doc: PortableDocument): string {
+  if (!doc.schedule || doc.schedule === "none") return "手动运行"
+  const time = `${String(doc.hour || 0).padStart(2, "0")}:${String(doc.minute || 0).padStart(2, "0")}`
+  const base = `${SCHEDULE_TEXT[doc.schedule] || doc.schedule} ${time}`
+  return doc.enabled === false ? `${base} · 默认暂停` : base
+}
+
+function TemplateLibraryDialog({ templates, onClose, onPick }: {
+  templates: WorkflowTemplate[]
+  onClose: () => void
+  onPick: (t: WorkflowTemplate) => void
+}) {
+  const [query, setQuery] = useState("")
+  const [category, setCategory] = useState("all")
+  const [dlBusy, setDlBusy] = useState("")
+  const [dlMsg, setDlMsg] = useState("")
+  const [dlErr, setDlErr] = useState("")
+  const q = query.trim().toLowerCase()
+  const filtered = templates.filter((t) => {
+    if (category !== "all" && t.category !== category) return false
+    if (!q) return true
+    const hay = [t.title, t.tagline, t.meta, t.setup || "", TEMPLATE_CATEGORY_TEXT[t.category] || ""].join(" ").toLowerCase()
+    return hay.includes(q)
+  })
+
+  async function downloadTemplate(t: WorkflowTemplate, format: "json" | "yaml") {
+    const key = `${t.key}:${format}`
+    if (dlBusy) return
+    setDlBusy(key); setDlErr(""); setDlMsg("")
+    try {
+      const blob = await apiBlob(`/api/workflow-templates/${encodeURIComponent(t.key)}/export?format=${format}`)
+      saveBlob(blob, `${safeFilename(t.title)}-模板.${format}`)
+      setDlMsg(`已下载「${t.title}」${format.toUpperCase()} 模板文件`)
+    } catch (e: any) { setDlErr(e?.message || "下载模板失败，请稍后重试") } finally { setDlBusy("") }
+  }
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dlg-overlay" />
+        <Dialog.Content className="dlg-content wf-template-dialog" aria-describedby="wf-tpl-desc">
+          <div className="wf-dialog-head">
+            <div>
+              <Dialog.Title className="dlg-title">工作流模板库</Dialog.Title>
+              <Dialog.Description id="wf-tpl-desc" className="dlg-desc">内置 {templates.length} 个实用模板，覆盖汇报、研究、监控、写作、学习与工程审查；套用后可继续修改，也可下载为 JSON / YAML 文件分享或导入。</Dialog.Description>
+            </div>
+            <Dialog.Close asChild><button type="button" className="x" aria-label="关闭模板库">✕</button></Dialog.Close>
+          </div>
+          <div className="wf-tpl-tools">
+            <label className="wf-tpl-search">
+              <Search size={14} aria-hidden="true" />
+              <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模板、场景或关键词…" aria-label="搜索模板" />
+            </label>
+            <div className="wf-tpl-cats" role="tablist" aria-label="模板分类">
+              {TEMPLATE_CATEGORIES.map(([value, label]) => (
+                <button type="button" key={value} role="tab" aria-selected={category === value} className={`wf-tpl-cat ${category === value ? "on" : ""}`} onClick={() => setCategory(value)}>
+                  {label}<small>{value === "all" ? templates.length : templates.filter((t) => t.category === value).length}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+          {dlErr && <div className="spec-error" role="alert">{dlErr}</div>}
+          {dlMsg && <div className="spec-notice" role="status">{dlMsg}</div>}
+          <div className="wf-tpl-grid">
+            {filtered.map((t) => {
+              const Icon = templateIcon(t)
+              return (
+                <article className="wf-tpl-card" key={t.key}>
+                  <div className="wf-tpl-card-head">
+                    <span className="wf-template-icon" aria-hidden="true"><Icon size={16} /></span>
+                    <div>
+                      <b>{t.title}</b>
+                      <small>{TEMPLATE_CATEGORY_TEXT[t.category] || t.category}</small>
+                    </div>
+                  </div>
+                  <p>{t.tagline}</p>
+                  {t.setup && <div className="wf-tpl-setup"><b>使用提示</b><span>{t.setup}</span></div>}
+                  <div className="wf-tpl-meta">
+                    <span>{t.document.steps?.length || 0} 步</span>
+                    <span>{t.meta}</span>
+                  </div>
+                  <div className="wf-tpl-card-actions">
+                    <button type="button" className="btn primary small" onClick={() => onPick(t)}>使用模板</button>
+                    <button type="button" className="btn small ghost" disabled={!!dlBusy} onClick={() => void downloadTemplate(t, "json")} title={`下载「${t.title}」JSON 模板文件`}>{dlBusy === `${t.key}:json` ? "下载中…" : "JSON"}</button>
+                    <button type="button" className="btn small ghost" disabled={!!dlBusy} onClick={() => void downloadTemplate(t, "yaml")} title={`下载「${t.title}」YAML 模板文件`}>{dlBusy === `${t.key}:yaml` ? "下载中…" : "YAML"}</button>
+                  </div>
+                </article>
+              )
+            })}
+            {filtered.length === 0 && <div className="wf-tpl-empty"><ListChecks size={18} /><span>没有匹配的模板，换个关键词或分类试试。</span></div>}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+function ImportWorkflowDialog({ existingNames, onClose, onImported }: {
+  existingNames: string[]
+  onClose: () => void
+  onImported: (name: string) => void
+}) {
+  const [text, setText] = useState("")
+  const [fileName, setFileName] = useState("")
+  const [format, setFormat] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [err, setErr] = useState("")
+  const [preview, setPreview] = useState<PortableDocument | null>(null)
+  const [confirmName, setConfirmName] = useState("")
+  const [renamed, setRenamed] = useState(false)
+
+  const previewEditor = preview ? editorFromDocument(preview) : null
+  const previewDag = previewEditor ? previewDAG(previewEditor.steps) : null
+  const layerByID = new Map<string, number>()
+  ;(previewDag?.layers || []).forEach((layer, idx) => layer.forEach((st) => layerByID.set(st.id, idx + 1)))
+  const nameTaken = !!preview && existingNames.some((n) => n.trim().toLowerCase() === confirmName.trim().toLowerCase())
+
+  async function handleFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setErr(""); setPreview(null)
+    if (file.size > 64 * 1024) { setErr("导入文件最多 64 KB，请精简后再试。"); return }
+    try {
+      const body = await file.text()
+      setText(body)
+      setFileName(file.name)
+      setFormat(/\.ya?ml$/i.test(file.name) ? "yaml" : /\.json$/i.test(file.name) ? "json" : "")
+    } catch {
+      setErr("读取文件失败，请确认文件是 UTF-8 文本后重试。")
+    }
+  }
+
+  function onTextChange(value: string) {
+    // 手动改动后清掉文件格式提示，交给后端按首个非空白字符自动识别 JSON / YAML。
+    setText(value); setFileName(""); setFormat(""); setPreview(null); setErr(""); setRenamed(false)
+  }
+
+  async function runPreview() {
+    if (busy) return
+    if (!text.trim()) { setErr("请选择 JSON / YAML 文件，或把文件内容粘贴到下方。"); return }
+    setBusy(true); setErr("")
+    try {
+      const d = await api<{ document?: PortableDocument; name_conflict?: boolean }>("/api/workflows/import", {
+        method: "POST", body: JSON.stringify({ format, content: text, dry_run: true }),
+      })
+      if (!d.document) throw new Error("校验结果缺少工作流内容")
+      const suggested = uniqueWorkflowName(d.document.name, existingNames)
+      setPreview(d.document)
+      setConfirmName(suggested)
+      setRenamed(!!d.name_conflict || suggested !== d.document.name)
+    } catch (e: any) { setErr(e?.message || "校验失败，请检查文件格式后重试") } finally { setBusy(false) }
+  }
+
+  async function confirmImport() {
+    if (!preview || importing) return
+    const name = confirmName.trim()
+    if (!name) { setErr("请填写工作流名称"); return }
+    if ([...name].length > 60) { setErr("工作流名称最多 60 字"); return }
+    setImporting(true); setErr("")
+    try {
+      const finalDoc: PortableDocument = { ...preview, name }
+      const d = await api<{ workflow?: { name?: string } }>("/api/workflows/import", {
+        method: "POST", body: JSON.stringify({ format: "json", content: JSON.stringify(finalDoc), dry_run: false }),
+      })
+      onImported(d.workflow?.name || name)
+      onClose()
+    } catch (e: any) { setErr(e?.message || "导入失败，请稍后重试") } finally { setImporting(false) }
+  }
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dlg-overlay" />
+        <Dialog.Content className="dlg-content wf-import-dialog" aria-describedby="wf-import-desc">
+          <div className="wf-dialog-head">
+            <div>
+              <Dialog.Title className="dlg-title">导入工作流</Dialog.Title>
+              <Dialog.Description id="wf-import-desc" className="dlg-desc">选择或粘贴 Badseed 工作流 JSON / YAML 文件（badseed.workflow / v1，最多 64 KB）。校验通过后先预览，再创建为新流程。</Dialog.Description>
+            </div>
+            <Dialog.Close asChild><button type="button" className="x" aria-label="关闭导入">✕</button></Dialog.Close>
+          </div>
+          {err && <div className="spec-error" role="alert">{err}</div>}
+          {!preview ? (
+            <>
+              <div className="wf-import-pick">
+                <label className="btn small wf-file-btn">
+                  <Upload size={14} /> 选择文件
+                  <input type="file" accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml" onChange={(e) => void handleFile(e)} hidden />
+                </label>
+                <small className="muted">{fileName ? `已读取：${fileName}` : "支持 .json / .yaml / .yml，UTF-8 编码"}</small>
+              </div>
+              <label className="market-field wf-import-paste">
+                <span>文件内容</span>
+                <textarea
+                  className="input"
+                  rows={8}
+                  value={text}
+                  spellCheck={false}
+                  placeholder={'粘贴工作流 YAML 或 JSON，例如：\nformat: badseed.workflow\nversion: 1\nname: 我的流程\n…'}
+                  onChange={(e) => onTextChange(e.target.value)}
+                  aria-label="粘贴工作流文件内容"
+                />
+              </label>
+              <p className="small muted wf-import-note">也可以从任意工作流卡片的「导出」下载 JSON / YAML 文件；导入不会携带 Webhook 密钥与订阅监控绑定。</p>
+              <div className="dlg-actions">
+                <Dialog.Close asChild><button type="button" className="btn">取消</button></Dialog.Close>
+                <button type="button" className="btn primary" disabled={busy || !text.trim()} onClick={() => void runPreview()}>{busy ? "校验中…" : "校验并预览"}</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="wf-import-preview">
+                <div className="wf-import-preview-head">
+                  <span className="wf-import-pass"><CheckCircle2 size={15} /> 校验通过</span>
+                  <small className="muted">创建前可修改名称；步骤与 Schema 会按原文件保存</small>
+                </div>
+                <label className="market-field">
+                  <span>工作流名称 <b>*</b></span>
+                  <input className="input" maxLength={60} value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder="给这条工作流起个名字" />
+                </label>
+                {renamed && <p className="small wf-import-hint">原名称已存在，已自动建议新名称；可继续修改。</p>}
+                {nameTaken && <p className="small wf-import-hint warn">当前名称与已有工作流重名，导入后会并存两份，建议换个名称。</p>}
+                {preview.description && <p className="small muted wf-import-desc-text">{preview.description}</p>}
+                <div className="wf-import-tags">
+                  <span className="wf-trigger-tag">{preview.steps.length} 步</span>
+                  <span className="wf-trigger-tag">{scheduleSummary(preview)}</span>
+                  {preview.schedule !== "none" && preview.timezone && <span className="wf-trigger-tag">{preview.timezone}</span>}
+                  <span className="wf-trigger-tag">最多并行 {previewEditor?.max_parallel || 4} 步</span>
+                  {!!preview.input_schema && <span className="wf-trigger-tag">启动输入 Schema</span>}
+                  {preview.triggers?.webhook_enabled && <span className="wf-trigger-tag hook">保存后生成 Webhook</span>}
+                  {preview.triggers?.trigger_on_task_done && <span className="wf-trigger-tag">任务完成触发</span>}
+                </div>
+                <div className="wf-import-steps">
+                  {previewEditor?.steps.map((st, idx) => {
+                    const deps = (st.depends_on || []).map((id) => previewEditor.steps.find((x) => x.id === id)?.name || id)
+                    return (
+                      <div className="wf-import-step" key={st.id}>
+                        <span className="wf-step-no">{idx + 1}</span>
+                        <div>
+                          <span className="wf-import-step-title"><b>{st.name}</b><code className="wf-step-id-badge">{st.id}</code></span>
+                          <div className="wf-import-step-meta small muted">
+                            <span>{deps.length ? `依赖：${deps.join(" / ")}` : "入口步骤"}</span>
+                            {layerByID.get(st.id) ? <span>第 {layerByID.get(st.id)} 层</span> : null}
+                            {st.approval_before && <span>需人工确认</span>}
+                            {st.plan_only && <span>只读规划</span>}
+                            {!!st.retry && <span>重试 {st.retry} 次</span>}
+                            {!!st.timeout_seconds && <span>超时 {st.timeout_seconds} 秒</span>}
+                            {st.output_schema?.trim() && <span>输出 Schema</span>}
+                            {st.when?.trim() && <span>执行条件</span>}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <p className="small muted wf-import-note">订阅 / 监控绑定和原 Webhook 密钥不会随文件导入；导入后可在编辑页重新选择订阅源，Webhook 会生成新的地址与密钥。</p>
+              </div>
+              <div className="dlg-actions">
+                <button type="button" className="btn" disabled={importing} onClick={() => { setPreview(null); setErr("") }}>返回修改文件</button>
+                <button type="button" className="btn primary" disabled={importing || !confirmName.trim()} onClick={() => void confirmImport()}>{importing ? "正在创建…" : "导入并创建"}</button>
+              </div>
+            </>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
 export function Workflows() {
   const [workflows, setWorkflows] = useState<Workflow[]>([])
+  const [templates, setTemplates] = useState<WorkflowTemplate[]>([])
   const [runs, setRuns] = useState<Run[]>([])
   const [watches, setWatches] = useState<WatchInfo[]>([])
   const [selected, setSelected] = useState<Run | null>(null)
@@ -417,6 +743,10 @@ export function Workflows() {
   const [logsLoading, setLogsLoading] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [templateOpen, setTemplateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [exportFor, setExportFor] = useState<number | null>(null)
+  const [exportingKey, setExportingKey] = useState("")
   const selectedRef = useRef<Run | null>(null)
   const runSeq = useRef(0)
   const historySeq = useRef(0)
@@ -453,12 +783,13 @@ export function Workflows() {
     const hseq = ++historySeq.current
     try {
       const [d, hd] = await Promise.all([
-        api<{ workflows: Workflow[]; runs: Run[]; watches?: WatchInfo[] }>("/api/workflows"),
+        api<{ workflows: Workflow[]; runs: Run[]; watches?: WatchInfo[]; templates?: WorkflowTemplate[] }>("/api/workflows"),
         api<{ runs: Run[]; count: number }>(`/api/workflow-runs?${buildRunQuery(filters, { limit: 30 })}`),
       ])
       if (seq !== runSeq.current) return
       setWorkflows(d.workflows || [])
       setWatches(d.watches || [])
+      if (d.templates) setTemplates(d.templates)
       setRecentRuns(d.runs || [])
       const list = hd.runs || []
       if (hseq === historySeq.current) setRuns(list)
@@ -567,14 +898,8 @@ export function Workflows() {
   }, [selectedLogKey])
 
   function fromTemplate(t: WorkflowTemplate): Editor {
-    const base = t.make()
-    const used = new Set(workflows.map((w) => w.name))
-    if (!used.has(base.name)) return base
-    for (let i = 2; i < 100; i++) {
-      const name = `${base.name} ${i}`
-      if (!used.has(name)) return { ...base, name }
-    }
-    return base
+    const base = editorFromDocument(t.document)
+    return { ...base, name: uniqueWorkflowName(base.name, workflows.map((w) => w.name)) }
   }
 
   function startEditing(next: Editor) {
@@ -607,6 +932,12 @@ export function Workflows() {
       if (!ok) return
     }
     startEditing(fromTemplate(t))
+  }
+
+  function pickTemplate(t: WorkflowTemplate) {
+    // 先关模板库再应用，避免与「替换未保存修改」确认弹窗叠层抢焦点。
+    setTemplateOpen(false)
+    window.setTimeout(() => { void applyTemplate(t) }, 0)
   }
 
   async function closeEditor() {
@@ -813,6 +1144,9 @@ export function Workflows() {
         body: JSON.stringify({
           name: w.name, description: w.description, steps: w.steps, schedule: w.schedule, hour: w.hour, minute: w.minute,
           enabled: !w.enabled, input_schema: w.input_schema || "", max_parallel: w.max_parallel || 4,
+          // 暂停/恢复定时不能把既有触发器与订阅监控绑定覆盖掉。
+          timezone: w.timezone || "Asia/Shanghai", webhook_enabled: !!w.webhook_enabled,
+          trigger_watch_ids: w.trigger_watch_ids || [], trigger_on_task_done: !!w.trigger_on_task_done,
         }),
       })
       await load()
@@ -869,16 +1203,21 @@ export function Workflows() {
     setExporting(true); setErr("")
     try {
       const blob = await apiBlob(`/api/workflow-runs?${buildRunQuery(filters, { csv: true })}`)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = `badseed-workflow-runs-${downloadStamp()}.csv`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      saveBlob(blob, `badseed-workflow-runs-${downloadStamp()}.csv`)
       setMsg(hasActiveFilters ? "已导出当前筛选结果 CSV" : "已导出运行记录 CSV")
     } catch (e: any) { setErr(e?.message || "导出失败，请稍后重试") } finally { setExporting(false) }
+  }
+
+  async function exportWorkflow(w: Workflow, format: "json" | "yaml") {
+    const key = `${w.id}:${format}`
+    if (exportingKey) return
+    setExportingKey(key); setErr("")
+    try {
+      const blob = await apiBlob(`/api/workflows/${w.id}/export?format=${format}`)
+      saveBlob(blob, `${safeFilename(w.name)}.${format}`)
+      setExportFor(null)
+      setMsg(`已导出「${w.name}」${format.toUpperCase()}（不含 Webhook 密钥与订阅绑定）`)
+    } catch (e: any) { setErr(e?.message || "导出工作流失败，请稍后重试") } finally { setExportingKey("") }
   }
 
   function resetFilters() {
@@ -886,6 +1225,7 @@ export function Workflows() {
   }
 
   const editorPreview = editor ? previewDAG(editor.steps) : null
+  const featuredTemplates = templates.filter((t) => t.featured).slice(0, 8)
   const waitingIndex = selected ? (selected.waiting_step >= 0 ? selected.waiting_step : -1) : -1
   const waitingStep = selected && waitingIndex >= 0 ? selected.steps?.[waitingIndex] : undefined
   const selectedStats = selected ? runStats(selected) : null
@@ -910,7 +1250,7 @@ export function Workflows() {
           <span className="wf-hero-icon" aria-hidden="true"><GitBranch size={18} /></span>
           <div>
             <h3>工作流编排</h3>
-            <p className="small muted">把多步任务画成一张依赖图：并行、条件跳过、失败重试、超时中止和 JSON 校验；可由手动、定时、Webhook、订阅监控或任务完成触发，沿用现有工具、审批、通知与配额。</p>
+            <p className="small muted">把多步任务画成一张依赖图：并行、条件跳过、失败重试、超时中止和 JSON 校验；可由手动、定时、Webhook、订阅监控或任务完成触发。可从模板库起步，也可导入 / 导出 JSON 与 YAML 文件，沿用现有工具、审批、通知与配额。</p>
           </div>
         </div>
         <div className="wf-hero-side">
@@ -921,7 +1261,11 @@ export function Workflows() {
               <span className={`wf-stat ${waitingCount > 0 ? "warn" : ""}`}><b>{waitingCount}</b> 待确认</span>
             </div>
           )}
-          <button type="button" className="btn primary small" onClick={() => void openEditor()}><Plus size={15} /> 新建工作流</button>
+          <div className="wf-hero-actions">
+            <button type="button" className="btn small" disabled={templates.length === 0} onClick={() => setTemplateOpen(true)} title="浏览内置模板库"><Library size={14} /> 模板库</button>
+            <button type="button" className="btn small" onClick={() => setImportOpen(true)} title="导入 JSON / YAML 工作流文件"><Upload size={14} /> 导入</button>
+            <button type="button" className="btn primary small" onClick={() => void openEditor()}><Plus size={15} /> 新建工作流</button>
+          </div>
         </div>
       </div>
 
@@ -937,9 +1281,10 @@ export function Workflows() {
           {!editor.id && (
             <div className="wf-template-strip">
               <span><Sparkles size={13} /> 从模板开始</span>
-              {TEMPLATES.map((t) => (
-                <button type="button" key={t.key} className="chip" title={t.tagline} onClick={() => void applyTemplate(t)}>{t.title}</button>
+              {featuredTemplates.slice(0, 4).map((t) => (
+                <button type="button" key={t.key} className="chip" title={`${t.tagline} · ${t.meta}`} onClick={() => void applyTemplate(t)}>{t.title}</button>
               ))}
+              <button type="button" className="chip wf-template-more" onClick={() => setTemplateOpen(true)} disabled={templates.length === 0}><Library size={13} /> 全部模板（{templates.length}）</button>
             </div>
           )}
           <details className="wf-help">
@@ -1182,27 +1527,31 @@ export function Workflows() {
                   <span className="wf-empty-icon" aria-hidden="true"><GitBranch size={20} /></span>
                   <div>
                     <b>从一条流程开始</b>
-                    <p className="small muted">选一个模板起步，或从空白新建。建好后点「运行」，每一步的进度、尝试次数和结果都会留在这里。</p>
+                    <p className="small muted">从模板库选一个常用流程，导入已有的 JSON / YAML 文件，或从空白新建。建好后点「运行」，每一步的进度、结果、日志和费用都会留在这里。</p>
                   </div>
                 </div>
-                <div className="wf-template-grid">
-                  {TEMPLATES.map((t) => {
-                    const Icon = t.icon
-                    return (
-                      <button type="button" className="wf-template" key={t.key} onClick={() => void applyTemplate(t)}>
-                        <span className="wf-template-top">
-                          <span className="wf-template-icon" aria-hidden="true"><Icon size={15} /></span>
-                          <b>{t.title}</b>
-                          <ArrowRight size={14} className="wf-template-arrow" />
-                        </span>
-                        <p>{t.tagline}</p>
-                        <small>{t.meta}</small>
-                      </button>
-                    )
-                  })}
-                </div>
+                {featuredTemplates.length > 0 && (
+                  <div className="wf-template-grid">
+                    {featuredTemplates.map((t) => {
+                      const Icon = templateIcon(t)
+                      return (
+                        <button type="button" className="wf-template" key={t.key} onClick={() => void applyTemplate(t)} title={`${t.tagline} · ${t.meta}`}>
+                          <span className="wf-template-top">
+                            <span className="wf-template-icon" aria-hidden="true"><Icon size={15} /></span>
+                            <b>{t.title}</b>
+                            <ArrowRight size={14} className="wf-template-arrow" />
+                          </span>
+                          <p>{t.tagline}</p>
+                          <small>{t.meta}</small>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
                 <div className="wf-empty-foot">
-                  <button type="button" className="btn small" onClick={() => void openEditor()}><Plus size={15} /> 空白新建</button>
+                  <button type="button" className="btn small" disabled={templates.length === 0} onClick={() => setTemplateOpen(true)}><Library size={14} /> 浏览全部模板（{templates.length}）</button>
+                  <button type="button" className="btn small" onClick={() => setImportOpen(true)}><Upload size={14} /> 导入文件</button>
+                  <button type="button" className="btn small ghost" onClick={() => void openEditor()}><Plus size={15} /> 空白新建</button>
                 </div>
               </div>
             ) : workflows.map((w) => {
@@ -1246,11 +1595,25 @@ export function Workflows() {
                     })}
                   </div>
                   <div className="wf-card-actions">
-                    <button type="button" className="btn primary small" onClick={() => { setRunFor(runFor === w.id ? null : w.id); setRunInput("") }}><Play size={14} /> 运行</button>
+                    <button type="button" className="btn primary small" onClick={() => { setRunFor(runFor === w.id ? null : w.id); setRunInput(""); setExportFor(null) }}><Play size={14} /> 运行</button>
                     <button type="button" className="btn small" onClick={() => void openEditor(w)}>编辑</button>
+                    <button type="button" className="btn small" aria-expanded={exportFor === w.id} onClick={() => { setExportFor(exportFor === w.id ? null : w.id); if (exportFor !== w.id) setRunFor(null) }}><Download size={14} /> 导出</button>
                     {w.schedule !== "none" && <button type="button" className="btn small" onClick={() => void toggle(w)}>{w.enabled ? "暂停定时" : "恢复定时"}</button>}
                     <button type="button" className="btn small ghost wf-delete-btn" onClick={() => void remove(w)}><Trash2 size={14} /> 删除</button>
                   </div>
+                  {exportFor === w.id && (
+                    <div className="wf-export-box">
+                      <div className="wf-export-info">
+                        <b>导出流程文件</b>
+                        <small className="muted">保留步骤、Schema、调度与公开触发开关；不含 Webhook 密钥与订阅监控绑定。</small>
+                      </div>
+                      <div className="wf-export-btns">
+                        <button type="button" className="btn small" disabled={!!exportingKey} onClick={() => void exportWorkflow(w, "json")}>{exportingKey === `${w.id}:json` ? "导出中…" : "导出 JSON"}</button>
+                        <button type="button" className="btn small" disabled={!!exportingKey} onClick={() => void exportWorkflow(w, "yaml")}>{exportingKey === `${w.id}:yaml` ? "导出中…" : "导出 YAML"}</button>
+                        <button type="button" className="btn small ghost" disabled={!!exportingKey} onClick={() => setExportFor(null)}>取消</button>
+                      </div>
+                    </div>
+                  )}
                   {runFor === w.id && (
                     <div className="wf-run-box">
                       <div className="wf-run-box-head">
@@ -1469,6 +1832,14 @@ export function Workflows() {
             </div>
           </div>
         </div>
+      )}
+      {templateOpen && <TemplateLibraryDialog templates={templates} onClose={() => setTemplateOpen(false)} onPick={pickTemplate} />}
+      {importOpen && (
+        <ImportWorkflowDialog
+          existingNames={workflows.map((w) => w.name)}
+          onClose={() => setImportOpen(false)}
+          onImported={(name) => { setMsg(`已导入工作流「${name}」`); void load() }}
+        />
       )}
     </div>
   )

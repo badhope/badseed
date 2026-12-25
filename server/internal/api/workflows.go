@@ -240,7 +240,35 @@ func (a *API) handleWorkflowsList(w http.ResponseWriter, r *http.Request, u stor
 	for _, run := range runs {
 		runOut = append(runOut, workflowRunMap(run))
 	}
-	writeJSON(w, 200, map[string]any{"workflows": out, "runs": runOut, "watches": watches})
+	writeJSON(w, 200, map[string]any{"workflows": out, "runs": runOut, "watches": watches, "templates": workflowTemplateCatalog()})
+}
+
+// createWorkflowForUser 复用同一套创建工作流逻辑：普通新建与文件导入都走这里，
+// 统一处理步骤/触发 JSON 序列化、Webhook 凭据生成与初始启用状态。
+func (a *API) createWorkflowForUser(u store.User, in workflowInput) (store.Workflow, error) {
+	stepsJSON, _ := json.Marshal(in.Steps)
+	watchJSON, _ := json.Marshal(in.TriggerWatchIDs)
+	params := store.WorkflowParams{
+		Name: in.Name, Description: in.Description, StepsJSON: string(stepsJSON), Schedule: in.Schedule, Hour: in.Hour, Minute: in.Minute,
+		InputSchema: in.InputSchema, MaxParallel: in.MaxParallel, Timezone: in.Timezone, TriggerWatchIDsJSON: string(watchJSON),
+		TriggerOnTaskDone: in.TriggerOnTaskDone, WebhookEnabled: in.WebhookEnabled,
+	}
+	if in.WebhookEnabled {
+		token, secret, cerr := newWorkflowWebhookCreds()
+		if cerr != nil {
+			return store.Workflow{}, errors.New("生成 Webhook 凭据失败")
+		}
+		params.WebhookToken, params.WebhookSecret = token, secret
+	}
+	wf, err := a.st.CreateWorkflow(u.ID, params)
+	if err != nil {
+		return store.Workflow{}, errors.New("保存工作流失败")
+	}
+	if in.Enabled != nil && !*in.Enabled {
+		_ = a.st.SetWorkflowEnabled(u.ID, wf.ID, false)
+		wf.Enabled = false
+	}
+	return wf, nil
 }
 
 func (a *API) handleWorkflowCreate(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -259,29 +287,10 @@ func (a *API) handleWorkflowCreate(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	in.TriggerWatchIDs = normalized
-	stepsJSON, _ := json.Marshal(in.Steps)
-	watchJSON, _ := json.Marshal(in.TriggerWatchIDs)
-	params := store.WorkflowParams{
-		Name: in.Name, Description: in.Description, StepsJSON: string(stepsJSON), Schedule: in.Schedule, Hour: in.Hour, Minute: in.Minute,
-		InputSchema: in.InputSchema, MaxParallel: in.MaxParallel, Timezone: in.Timezone, TriggerWatchIDsJSON: string(watchJSON),
-		TriggerOnTaskDone: in.TriggerOnTaskDone, WebhookEnabled: in.WebhookEnabled,
-	}
-	if in.WebhookEnabled {
-		token, secret, cerr := newWorkflowWebhookCreds()
-		if cerr != nil {
-			writeErr(w, 500, "生成 Webhook 凭据失败")
-			return
-		}
-		params.WebhookToken, params.WebhookSecret = token, secret
-	}
-	wf, err := a.st.CreateWorkflow(u.ID, params)
+	wf, err := a.createWorkflowForUser(u, in)
 	if err != nil {
-		writeErr(w, 500, "保存工作流失败")
+		writeErr(w, 500, err.Error())
 		return
-	}
-	if in.Enabled != nil && !*in.Enabled {
-		_ = a.st.SetWorkflowEnabled(u.ID, wf.ID, false)
-		wf.Enabled = false
 	}
 	writeJSON(w, 200, map[string]any{"workflow": workflowMap(wf)})
 }

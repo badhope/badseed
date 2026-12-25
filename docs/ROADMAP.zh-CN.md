@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-25
-基线版本：`v1.13.0`
+基线版本：`v1.14.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -30,6 +30,7 @@
 
 - 2026-12-25：M3-2 工作流触发器与调度已完成（v1.12.0）：在既有工作流 DAG/调度、`watches` 订阅监控与任务完成通知上扩展，不新增执行器或事件总线；增加每流程时区、中国法定工作日（内置 MIT `NateScarlet/holiday-cn` 2025–2026 官方节假日数据并识别调休，未覆盖年份回退周一至周五）、Webhook 入站（地址令牌 + HMAC-SHA256 时间窗、delivery 幂等、轮换、请求体/输入 Schema 校验）、RSS/网页监控触发与任务完成触发（排除工作流步骤防递归）；所有运行入口统一防重入并记录触发来源；前端工作流编辑器/卡片/运行详情完整接入。
 - 2026-12-25：M3-3 工作流运行观测与恢复已完成（v1.13.0）：复用既有 `workflow_runs`、AgentTask、`agent_events` usage、`usage_logs` 与工作流前端，新增 `workflow_snapshot` 运行时快照、`workflow_step_logs` 尝试级独立日志、运行级/步骤级 Token 与费用聚合、`GET /api/workflow-runs/{id}/logs` 兼容日志、`POST /api/workflow-runs/{id}/retry` 失败分支重跑（沿用原快照并把已完成步骤标记 `reused` 不再重跑或重复计费）以及 `GET /api/workflow-runs` 历史筛选与 CSV 导出；前端补齐运行统计、步骤指标、执行日志、重跑入口与原运行链接、历史筛选/导出与 390px 适配。
+- 2026-12-25：M3-4 工作流模板与导入导出已完成（v1.14.0）：在既有 DAG、调度、运行观测与 AgentTask 上扩展，复用 `normalizeWorkflowInput` / `normalizeWorkflowSteps` / `compileWorkflowSchema`（`google/jsonschema-go`）与 `createWorkflowForUser`，不另造执行器或校验器；内置 13 个模板（周报生产线、每日简报、审稿定稿、资料整理、定时备份检查、RSS 汇总、网页变更通知、会议纪要、内容选题策划、长文改写润色、邮件回复草拟、学习复习计划、代码变更审查），模板目录单源由 `GET /api/workflow-templates` 与 `/api/workflows` 的 `templates` 返回；`badseed.workflow/v1` JSON/YAML 导出（`GET /api/workflows/{id}/export`、`GET /api/workflow-templates/{key}/export`）不含 Webhook 密钥与订阅监控绑定；`POST /api/workflows/import` 严格解码、单文档校验、64 KB 上限，`dry_run` 预览规范化文档与重名提示，正式导入生成新 Webhook 凭据并清空本地监控绑定；未知字段、格式/版本错误、空内容、缺 prompt、非法 Schema、缺失依赖或循环依赖均 400 拒绝且不写库；前端升级为统一模板库（搜索、分类、套用、下载）、空态推荐模板、卡片导出面板与导入预览改名三步弹窗，并修复暂停/恢复定时覆盖触发器配置的问题；新增 `workflow_templates_test.go` 覆盖模板往返/API 运行/导入导出凭据隔离/14 类非法导入拒绝，`go vet`、全量 Go 测试、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过。
 
 ## 0. 结论先行
 
@@ -40,7 +41,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 1. **真实浏览器操作与视觉验收**：没有内置浏览器 / 截图 / 点击 / DOM 检查工具。
 2. **长任务运行治理**：多智能体并行（v1.4.4）、持久队列/步骤级断点恢复（v1.4.5）、交互式 PTY 终端（v1.4.6）、沙箱网络/资源治理（v1.4.7）、提示注入/工具输出隔离（v1.4.8）与任务预算/模型兼容（v1.4.9）已补齐；仍缺更强提示注入隔离与子智能体级细粒度预算联动等。
 3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）、语义代码搜索（v1.6.0）与 LSP 全量能力（workspace symbols、documentSymbol、rename、codeAction、批量 references、诊断缓存与配置向导，v1.7.0）已补齐；仍缺远程工作区（后置 M9）与更深的多文件重构编排。
-4. **工作流编排深度**：工作流 DAG（v1.11.0）、触发器与调度（Webhook/监控/任务完成、每流程时区与中国法定工作日，v1.12.0）与运行观测恢复（步骤独立日志、失败分支重跑、历史筛选导出，v1.13.0）已补齐；仍缺模板导入导出与完整模板生态（M3-4）。
+4. **工作流编排深度**：工作流 DAG（v1.11.0）、触发器与调度（v1.12.0）、运行观测恢复（v1.13.0）以及模板与导入导出生态（13 个内置模板、`badseed.workflow/v1` JSON/YAML 导入导出与严格 JSON Schema 校验，v1.14.0）已补齐；后续按真实使用反馈扩展模板与场景，不再缺核心编排能力。
 5. **记忆与知识库检索**：仍是分词 + 同义词评分，缺 SQLite FTS5 / 向量混合检索、索引管理、归档/回收站、来源追溯。
 6. **插件生态分发与治理**：有 Agent Plugins 1.0 专项市场，但缺远程目录、版本更新、校验签名、权限清单与插件 UI 承载规范。
 7. **安全与资源治理**：bwrap、命令策略与脚本正文预检（v1.4.2）、工作区网络白名单代理与 cgroup 资源配额（v1.4.7）、提示注入结构隔离与高风险确认（v1.4.8）及任务预算/模型兼容/国内厂商预设（v1.4.9）已补齐；子智能体 token 计入主任务预算并统一停止，仍缺更强提示注入隔离等。
@@ -55,7 +56,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 1. 当前基线与优势
 
-| 维度 | 当前状态（v1.13.0） | 说明 |
+| 维度 | 当前状态（v1.14.0） | 说明 |
 |---|---|---|
 | 形态 | Go 单二进制 + SQLite + React SPA + PWA | 单机部署轻，已有 Docker Compose / systemd / Nginx 模板 |
 | 智能体 | 原生工具循环、Plan 只读、审批、目标验收员、8 种角色、read/write 子智能体 | 不能并行派发多个子智能体；子智能体同步阻塞 |
@@ -63,11 +64,11 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 工作区 | 每用户独立目录、bwrap 严格隔离、符号链接边界、快照/逐编辑版本/逐 hunk 回滚、worktree API、预览与站点发布；多项目独立目录与项目切换器（v1.8.0）；Git fetch/pull/push、分支对比、PR/MR 草稿与 provider 连接器（v1.9.0）；大文件/二进制/图片预览、多文件折叠复核与批量接受/拒绝、最近删除恢复（v1.10.0） | 多项目、Git 协作、文件与差异体验、网络策略、资源配额均已补齐 |
 | 上下文 | 模型摘要压缩 + 确定性回退、cl100k/o200k tokenizer、usage 计费、BYOK 健康冷却 | 缺语义检索、代码库索引 |
 | 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills、Agent Plugins 1.0 专项市场 | 缺远程插件商店、签名与权限清单 |
-| 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0；起步模板与进度/保存体验，v1.11.1；Webhook 入站验签与幂等、RSS/监控与任务完成触发、每流程时区/中国法定工作日历，v1.12.0；步骤独立日志与耗时/模型/Token/费用观测、失败分支重跑沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0） | 缺模板导入导出与完整模板生态（M3-4） |
+| 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0；起步模板与进度/保存体验，v1.11.1；Webhook 入站验签与幂等、RSS/监控与任务完成触发、每流程时区/中国法定工作日历，v1.12.0；步骤独立日志与耗时/模型/Token/费用观测、失败分支重跑沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板、可移植文档 JSON/YAML 导入导出与严格 Schema 校验，v1.14.0） | 核心编排与模板生态已齐；后续按真实使用反馈扩展模板与场景 |
 | 记忆与资料 | 自动记忆提取、候选确认、合并、隐私模式；资料库关键词 + 同义词检索 | 缺 FTS5/向量索引、归档恢复、项目级记忆 |
 | 教学 | 改试卷助手：整卷标注、框选打分、复核、班级批改、错题集、家长分享、XLSX | 独有护城河，继续维护 |
 | 客户端 | 响应式 Web/PWA、Go SDK、badseed-cli、badseed-ops | CLI 能力不完整；缺 OpenAPI 契约与外部协议 |
-| 测试与运维 | 109 个 Go 测试文件 / 367 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | 文档版本已漂移（PRD 仍写 v0.0.188，LIVE 仍写 v1.2.1）；E2E 依赖真实模型 |
+| 测试与运维 | 110 个 Go 测试文件 / 371 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | E2E 依赖真实模型；LIVE 运维记录单独维护 |
 
 ## 2. 对标差距矩阵
 
@@ -143,7 +144,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M3-1 ✅ | 工作流 DAG（v1.11.0 已完成） | 在既有无状态工作流与任务内核上增加步骤依赖图：`depends_on` 构成 DAG，`max_parallel` 限制并行度，支持条件分支（`when` 表达式白名单函数，禁用内置函数）、失败重试次数与间隔、单步超时（复用任务预算）、条件不满足/上游失败自动跳过、启动输入与步骤输出 JSON Schema、任意 `{{steps.id.output}}` 引用；并行步骤使用独立会话与上下文，审批等待所有在途分支，取消传播并保留已完成结果；旧版省略 `depends_on` 的顺序工作流自动兼容，前端提供依赖图编辑器、分层预览、跳过原因与尝试次数展示 | 复用现有 `workflow_runs` / AgentTask / 审批 / 通知 / 配额与 15 秒调度；条件用 `github.com/expr-lang/expr`，Schema 用 `github.com/google/jsonschema-go`（`robfig/cron/v3` 留到 M3-2 统一调度时引入，不重复造解析器与校验器） | 两条并行分支 + 条件分支 + 失败重试 + 超时跳过可跑通；某步骤失败不影响并行其他分支且下游默认跳过；输入/输出不合 Schema 被拒绝；旧版顺序工作流测试通过；真实浏览器桌面与 390px 移动端冒烟通过 |
 | M3-2 ✅ | 触发器与调度（v1.12.0 已完成） | 在既有工作流调度/`watches`/任务完成通知上扩展，不新建执行器或事件总线：`schedule` 增加 `workday`（中国法定工作日），每流程可设 IANA 时区，`NextWorkflowRun` 逐日计算并用 Go `time/tzdata`；复用 MIT `NateScarlet/holiday-cn` 2025–2026 官方节假日 JSON 自动跳节假日、识别调休上班日，未覆盖年份回退周一至周五；Webhook `POST /api/workflow-hooks/{token}` 以地址令牌 + HMAC-SHA256（时间戳 5 分钟窗 + `timestamp.body` 签名）验签，`X-Badseed-Delivery`/`Idempotency-Key` 原子占位 30 天防重复，忙碌/校验失败释放占位允许重试，支持轮换 token/secret；RSS/网页监控变更与工作区任务完成（排除 `workflow:*` 步骤任务防递归）按流程配置派发；所有入口统一走 `triggerWorkflowRun`，进程锁 + 活跃实例检查防重入，运行记录 `trigger_source/trigger_label`；前端提供时区/法定工作日、Webhook 地址与密钥复制/显示/轮换/签名说明、监控多选与任务完成开关，卡片与运行详情展示触发来源 | 复用既有 `watches`、通知、工作流调度与 `workflow_runs`；HMAC 用标准库 `crypto/hmac` + `crypto/sha256`，节假日数据引用 `NateScarlet/holiday-cn`（MIT，不手写年度安排数据，未来年份按周一至周五回退并可通过更新内嵌 JSON 升级） | 外部 POST 验签通过才能触发，错误签名/过期时间戳 401，重复 delivery 不重复执行；轮换后旧地址失效；监控与任务完成事件可触发且不递归；运行中实例阻止重入（Webhook 409、手动 409）；法定工作日跳过元旦并按调休日期运行；`go vet`、全量 `go test ./...`、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过 |
 | M3-3 ✅ | 运行观测与恢复（v1.13.0 已完成） | 复用既有 `workflow_runs`、AgentTask、`agent_events` usage、`usage_logs`、审批/取消/通知与工作流前端，不另造执行器或日志系统：`workflow_runs` 新增 `retry_of` 与 `workflow_snapshot`（创建运行时保存流程定义 JSON，等待确认/重跑沿用运行时快照，编辑流程不影响既有运行）；新增 `workflow_step_logs` 每次尝试记录 run/workflow/step/attempt/status/task/session/model/prompt_tokens/completion_tokens/cost_micro/started_at/finished_at/duration_ms/error/reason，跳过、条件错误与输出 Schema 错误记 attempt=0，取消时 pending/approved 步骤补 cancelled 日志、在途步骤由协程记录，重试等待取消不重复计费；Token 取任务 usage 事件（BYOK 也可见），平台费用按步骤独立会话汇总 `usage_logs`；步骤结果新增 `duration_ms/model/prompt_tokens/completion_tokens/cost_micro/reused`，运行聚合排除沿用步骤；`GET /api/workflow-runs/{id}/logs` 对旧运行按步骤结果合成兼容日志；`POST /api/workflow-runs/{id}/retry` 仅允许失败/已停止运行，沿用原快照把原 done 步骤标记 `reused` 后只重跑失败/未完成及下游，记录 `trigger_source=retry`、`trigger_label=原运行 #ID` 与 `retry_of`，活跃运行 409；`GET /api/workflow-runs` 扩展 `workflow_id/status/trigger_source/q/from/to/limit/format=csv` 筛选与 17 列 UTF-8 BOM CSV 导出（默认最多 5000 行）；前端运行详情展示开始/结束/用时/Token/费用、步骤指标与沿用标识、每次尝试日志（模型/耗时/Token/费用/错误或跳过原因）、失败/已停止运行「重跑失败分支」与原运行链接，历史运行提供关键词/状态/触发来源/时间范围筛选、重置与导出 CSV | 复用既有 `workflow_runs` / AgentTask / `agent_events` / `usage_logs` / 审批取消通知 / 工作流前端；步骤日志只用 SQLite 新表，不引入外部日志或队列 | 失败分支重跑只执行失败步骤与其下游，已完成分支沿用旧结果且不重复计 Token/费用；每次尝试的起止、耗时、模型、Token、费用与错误/跳过原因可查；旧运行日志可兼容读取；取消传播到子任务并留下日志；历史筛选与 CSV 导出结果一致；`go vet`、全量 `go test ./...`、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过 |
-| M3-4 | 模板与导入导出 | 内置 10+ 个实用模板（每日简报、资料整理、定时备份检查、RSS 汇总、网页变更通知等）；JSON/YAML 导入导出与 schema 校验 | 标准 JSON Schema | 导入非法模板被拒绝；模板创建后 3 步内可运行 |
+| M3-4 ✅ | 模板与导入导出（v1.14.0 已完成） | 在既有工作流 DAG、调度、运行观测与 AgentTask 上扩展，复用 `normalizeWorkflowInput` / `normalizeWorkflowSteps` / `compileWorkflowSchema`（`google/jsonschema-go`）与 `createWorkflowForUser`，不另造执行器或校验器：内置 13 个 2–3 步模板（周报生产线、每日简报、审稿定稿、资料整理、定时备份检查、RSS 汇总、网页变更通知、会议纪要、内容选题策划、长文改写润色、邮件回复草拟、学习复习计划、代码变更审查），`GET /api/workflow-templates` 与 `/api/workflows` 的 `templates` 单源返回产品目录；定义 `badseed.workflow/v1` 可移植文档（format/version/name/description/schedule/hour/minute/timezone/enabled/max_parallel/input_schema/steps/triggers），`GET /api/workflows/{id}/export?format=json|yaml`、`GET /api/workflow-templates/{key}/export?format=json|yaml` 导出 JSON/YAML 附件（不含 Webhook token/secret 与 `trigger_watch_ids`），`POST /api/workflows/import` 支持 `format` 自动识别、`dry_run` 预览与 `name_conflict`，正式导入通过统一 `createWorkflowForUser` 建流程并生成新 Webhook 凭据；JSON `DisallowUnknownFields`、YAML `KnownFields(true)` 与单文档检查，64 KB 上限，未知字段、错误格式/版本、空内容、缺 prompt、非法输入/输出 Schema、缺失依赖与循环依赖均 400 拒绝且不写库（中文字段名与 YAML 行号提示）；前端统一模板库弹窗（搜索、6 类筛选、13 个模板、套用、下载 JSON/YAML）、空态双列推荐、编辑器模板条、流程卡片导出面板与导入预览改名三步弹窗，并修复暂停/恢复定时 PUT 漏带时区与触发器字段导致配置被覆盖的问题 | 复用既有工作流校验器 `google/jsonschema-go`、DAG 规范化、`createWorkflowForUser`、Radix Dialog 与既有模板/卡片样式，不引入新执行器、校验器或弹窗库 | 13 个模板全部通过规范化与 JSON/YAML 往返校验；非法导入被拒绝且不写库；模板创建后 3 步内可完成运行（`TestWorkflowTemplateAPIAndRun`）；导出导入往返保留调度/Schema/公开触发开关并隔离 Webhook 密钥与监控绑定；`go vet`、全量 `go test ./...`、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过 |
 
 ### M4 记忆、知识与资料库（P1）
 
@@ -235,11 +236,10 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 5. 文档、CHANGELOG、能力清单、帮助页同步更新；版本号遵循 SemVer（当前 1.x 阶段：常规修复 PATCH，新增兼容能力 MINOR，不兼容清理 MAJOR）。
 6. 发布前跑：`go vet ./... && go test ./... -count=1`、`npm run build`、关键 E2E；部署后核对 `/api/health` 版本、sandbox 状态与真实页面回归。
 
-## 6. 当前最建议立刻启动的 5 件事
+## 6. 当前最建议立刻启动的 4 件事
 
-1. **M3-4 模板与导入导出**：内置 10+ 实用模板（资料整理、定时备份检查、RSS 汇总、网页变更通知等），JSON/YAML 导入导出与 Schema 校验，把现有三套起步模板升级为可导入导出的模板生态。
-2. **M4 记忆、知识与资料库**：SQLite FTS5 + 可选 embedding 混合检索、索引生命周期、记忆归档/恢复/来源与项目级隔离、文件带引用提问。
-3. **M5 插件、技能与 MCP 生态**：远程目录、包校验与权限清单、JSON Schema 配置表单、Skills/角色库与可选 Badseed MCP Server。
-4. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归。
-5. **M7/M8 运维硬化与定位强化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练，以及改试卷助手、多模型对比等长期项。
+1. **M4 记忆、知识与资料库**：SQLite FTS5 + 可选 embedding 混合检索、索引生命周期、记忆归档/恢复/来源与项目级隔离、文件带引用提问。
+2. **M5 插件、技能与 MCP 生态**：远程目录、包校验与权限清单、JSON Schema 配置表单、Skills/角色库与可选 Badseed MCP Server。
+3. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归。
+4. **M7/M8 运维硬化与定位强化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练，以及改试卷助手、多模型对比等长期项。
 M9 远程工作区仍按既定约定后置，不纳入本轮。
