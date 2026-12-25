@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.9.0（2026-12-25）
+版本：v1.10.0（2026-12-25）
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -25,7 +25,7 @@
 | 上下文 | 系统与助手提示词、工具白名单、`AGENTS.md`、资料库 RAG、个人资料与相关记忆、附件 OCR、长上下文自动压缩与超长重试 |
 | 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；`task` 支持同步/后台并行子智能体、独立模型与轮数/超时预算、`status/join/cancel/list` 与父子任务树；参数校验、输出截断、超时、只读与写操作审批分级；工作区沙箱网络（允许 / 白名单代理 / 断网）与 cgroup v2 CPU、内存、PID、命令超时、磁盘配额治理；工具输出统一标记为不可信数据并隔离提示注入，疑似注入后高风险操作强制人工确认；单任务 Token / 金额 / 轮数 / 时长预算与超限停止、模型非法工具调用与空响应自动重试及中文报错；国内主流 OpenAI 兼容厂商接入预设；LSP 查询与自动格式化（诊断缓存、workspace/document symbols、跨文件 rename、codeAction 预览/应用、批量 references，配置向导与安装指引；`format` 优先 LSP edits，LSP 不可用时符号/大纲回退 codeindex）；基于 tree-sitter 的增量代码索引 `codeindex`（Go/TS/TSX/JS/Python 的符号、调用/类型引用、import，按文件 hash 增量，独立 SQLite 持久化，忽略规则与 2 万文件上限）与索引驱动的 `repomap`（模块摘要、入口文件、测试映射、热点调用/依赖、文件符号地图）；代码语义搜索 `codeindex search`（默认本地 SQLite FTS5 + 中英文分词，支持自然语言/关键词并返回文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，BYOK、隐私优先、可关闭，关闭或失败自动退回关键词）；Git 工具 `git_read`（status / diff / log / branch_list / worktree_list / branch_diff / remote_list / pr_draft）与 `git_write`（init / commit / branch_create / branch_switch / worktree_add / worktree_remove / fetch / pull / push / pr_create），push 与 pr_create 在任何模式都强制人工确认且不能被“记住允许”绕过 |
 | 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派与后台并行（任务树、聚合、取消、独立预算）、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
-| 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；**多项目工作区**（项目 = 独立目录，独立 `AGENTS.md` / 策略 / hooks / 技能 / LSP / 索引 / 产物 / 站点发布；工作区项目切换器与当前目录提示；项目任务持久化 `workdir`，并行任务、快照回滚与版本按项目隔离；旧项目兼容主工作区；删除项目保护用户文件）；**Git 与协作闭环**（fetch --prune、仅快进的 pull、普通 push、三点分支对比、确定性 PR/MR 草稿与仓库面板协作区；GitHub/GitLab 用 `gh`/`glab` 登录态或环境变量令牌，Gitee/GitCode 用环境变量令牌 API；不在服务端保存或回显明文凭据，无凭据给配置指引，push 和创建草稿 PR/MR 必须显式确认） |
+| 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；**多项目工作区**（项目 = 独立目录，独立 `AGENTS.md` / 策略 / hooks / 技能 / LSP / 索引 / 产物 / 站点发布；工作区项目切换器与当前目录提示；项目任务持久化 `workdir`，并行任务、快照回滚与版本按项目隔离；旧项目兼容主工作区；删除项目保护用户文件）；**Git 与协作闭环**（fetch --prune、仅快进的 pull、普通 push、三点分支对比、确定性 PR/MR 草稿与仓库面板协作区；GitHub/GitLab 用 `gh`/`glab` 登录态或环境变量令牌，Gitee/GitCode 用环境变量令牌 API；不在服务端保存或回显明文凭据，无凭据给配置指引，push 和创建草稿 PR/MR 必须显式确认）；**文件与差异体验**（大文件/二进制/图片预览：文本/HTML 最多 256KB 截断提示下载，二进制前 256 字节十六进制摘要，图片类型与像素尺寸，PDF/文件流式读取支持 Range；任务改动按文件折叠复核、逐 hunk/整文件/全选批量接受与拒绝、冲突刷新提示；删除文件进入最近删除并可恢复） |
 | 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除、全量清空、隐私模式 |
 | 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
 | 客户端与交付 | 响应式 Web + 可安装 PWA（桌面 / 移动外壳）、主题切换、快捷键（Ctrl/⌘+K、/）、移动端抽屉与安全区、文件资料库、笔记与 PDF、只读分享、助手与技能中心、API 令牌（full / tasks / read 作用域）+ Go SDK + `badseed-cli` 无头客户端（SSE `watch` / `run`、文件写删上传、回调） |

@@ -83,31 +83,23 @@ func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, 200, map[string]any{"ok": true, "path": clean, "size": len(content)})
 }
 
-// handleWorkspaceFileDelete 删除工作区里的单个文件（不删目录、不碰 .badseed）。
+// handleWorkspaceFileDelete 删除工作区里的单个文件（不删目录、不碰 .badseed）；文件先移入最近删除，可恢复。
 func (a *API) handleWorkspaceFileDelete(w http.ResponseWriter, r *http.Request, u store.User) {
 	root, ok := a.requestWorkspaceRoot(w, r, u)
 	if !ok {
 		return
 	}
-	full, clean, err := a.workspaceWriteTarget(root, r.URL.Query().Get("path"))
+	entry, err := workspace.TrashFile(root, r.URL.Query().Get("path"))
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		msg := err.Error()
+		if strings.Contains(msg, "不存在") {
+			writeErr(w, 404, msg)
+		} else {
+			writeErr(w, 400, msg)
+		}
 		return
 	}
-	st, err := os.Stat(full)
-	if err != nil {
-		writeErr(w, 404, "文件不存在")
-		return
-	}
-	if st.IsDir() {
-		writeErr(w, 400, "只能删除文件，不能删除目录")
-		return
-	}
-	if err := os.Remove(full); err != nil {
-		writeErr(w, 500, "删除失败")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": clean})
+	writeJSON(w, 200, map[string]any{"ok": true, "path": entry.Path, "trash": entry})
 }
 
 // handleWorkspaceUpload 上传文件到工作区（multipart 字段 file，可选 path 目标路径或目录前缀）。

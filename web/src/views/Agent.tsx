@@ -127,13 +127,83 @@ type AgentRole = {
   description: string
 }
 
-type TaskDiffState = {
-  task: string
+type TaskHunkInfo = {
+  index: number
+  key: string
+  header: string
+  added: number
+  removed: number
+  accepted: boolean
+}
+
+type TaskChangeDetail = {
   path: string
   status: "added" | "modified" | "deleted" | ""
   diff: string
-  can_hunk: boolean
   can_rollback: boolean
+  can_hunk: boolean
+  hunks: TaskHunkInfo[]
+  file_accepted: boolean
+  accepted_hunks: number
+  total_hunks: number
+}
+
+type TaskReviewState = {
+  task: string
+  changes: TaskChangeDetail[]
+  can_rollback: boolean
+  rolled_back: boolean
+}
+
+type ReviewTarget = { path: string; hunk_key: string }
+
+type WFilePreview = {
+  path: string
+  name: string
+  size: number
+  mod_time: number
+  kind: "text" | "html" | "image" | "pdf" | "binary" | string
+  mime: string
+  binary: boolean
+  preview?: string
+  hex_dump?: string[]
+  truncated: boolean
+  preview_bytes: number
+  limit_bytes: number
+  line_count?: number
+}
+
+type TrashEntry = {
+  id: string
+  path: string
+  name: string
+  size: number
+  deleted_at: number
+}
+
+type PreviewState = {
+  path: string
+  kind: string
+  text?: string
+  html?: string
+  url?: string
+  mode?: "preview" | "source"
+  loading?: boolean
+  error?: string
+  meta?: WFilePreview
+  dims?: { w: number; h: number }
+}
+
+function reviewItemKey(path: string, key: string) { return path + "\u0000" + key }
+
+function previewKindLabel(kind: string): string {
+  if (kind === "html") return "沙箱预览"
+  if (kind === "text") return "文本"
+  if (kind === "image") return "图片"
+  if (kind === "pdf") return "PDF"
+  if (kind === "binary") return "二进制"
+  if (kind === "live") return "实时"
+  return "文件"
 }
 
 type DiffLineView = { kind: "add" | "del" | "ctx" | "meta"; text: string; oldNo?: number; newNo?: number; side?: "new" | "old" }
@@ -466,7 +536,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [files, setFiles] = useState<WFile[]>([])
   const [workspaceSkills, setWorkspaceSkills] = useState<string[]>([])
   const [mention, setMention] = useState<{ kind: "@" | "$"; q: string } | null>(null)
-  const [preview, setPreview] = useState<{ path: string; kind: string; text?: string; html?: string; url?: string; mode?: "preview" | "source"; loading?: boolean; error?: string } | null>(null)
+  const [preview, setPreview] = useState<PreviewState | null>(null)
   const [previewFile, setPreviewFile] = useState<WFile | null>(null)
   const [previewWidth, setPreviewWidth] = useState<"auto" | "mobile" | "tablet" | "desktop">("auto")
   const [picking, setPicking] = useState(false)
@@ -479,6 +549,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [commentDraft, setCommentDraft] = useState<{ path: string; line: number; side: "new" | "old"; body: string } | null>(null)
   const [commentBusy, setCommentBusy] = useState(false)
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null)
+  const previewImgRef = useRef<HTMLImageElement | null>(null)
   const [sending, setSending] = useState(false)
   const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal">("files")
   const [rt, setRt] = useState<RuntimeInfo | null>(null)
@@ -488,9 +559,17 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [branchName, setBranchName] = useState("")
   const [diffPath, setDiffPath] = useState("")
   const [diffText, setDiffText] = useState("")
-  const [taskDiff, setTaskDiff] = useState<TaskDiffState | null>(null)
-  const [taskDiffBusy, setTaskDiffBusy] = useState(false)
-  const [taskDiffErr, setTaskDiffErr] = useState("")
+  const [taskReview, setTaskReview] = useState<TaskReviewState | null>(null)
+  const [reviewExpanded, setReviewExpanded] = useState<Record<string, boolean>>({})
+  const [reviewSelected, setReviewSelected] = useState<Record<string, boolean>>({})
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewErr, setReviewErr] = useState("")
+  const [reviewConflict, setReviewConflict] = useState("")
+  const [trash, setTrash] = useState<TrashEntry[]>([])
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashBusy, setTrashBusy] = useState("")
+  const [trashErr, setTrashErr] = useState("")
   const [logText, setLogText] = useState("")
   const [gitRemotes, setGitRemotes] = useState<GitRemoteInfo[]>([])
   const [gitRemoteName, setGitRemoteName] = useState("origin")
@@ -519,24 +598,29 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const sheetDragYRef = useRef<number | null>(null)
   const filesSigRef = useRef("")
   const filesReqSeqRef = useRef(0)
+  const trashReqSeqRef = useRef(0)
   const runtimeReqSeqRef = useRef(0)
   const statusSigRef = useRef("")
   const agentDraftLoadedRef = useRef(false)
 
   const runningTask = tasks.find((t) => t.status === "queued" || t.status === "running" || t.status === "waiting")
   const visibleFiles = files.filter((f) => f.path !== "skills" && !f.path.startsWith("skills/"))
-  const previewableFiles = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith(".")) && fileKind(f) !== "binary")
+  const previewableFiles = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith(".")))
   const busy = sending || (!!runningTask && !isolated)
   useLeaveGuard(busy, "工作区任务还在运行，刷新或关闭后需要重新发起。确定离开吗？")
 
   useEffect(() => {
-    if (!taskDiff?.task || !taskDiff.path) { setDiffComments([]); setCommentDraft(null); return }
+    if (!taskReview?.task) { setDiffComments([]); setCommentDraft(null); return }
     let stop = false
-    api<{ comments: DiffComment[] }>(`/api/agent/tasks/${taskDiff.task}/comments?path=${encodeURIComponent(taskDiff.path)}`)
+    api<{ comments: DiffComment[] }>(`/api/agent/tasks/${taskReview.task}/comments`)
       .then((d) => { if (!stop) setDiffComments(d.comments || []) })
       .catch(() => { if (!stop) setDiffComments([]) })
     return () => { stop = true }
-  }, [taskDiff?.task, taskDiff?.path])
+  }, [taskReview?.task])
+
+  function clearTaskReview() {
+    setTaskReview(null); setReviewExpanded({}); setReviewSelected({}); setReviewErr(""); setReviewConflict(""); setReviewLoading(false); setCommentDraft(null)
+  }
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -561,6 +645,22 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     return () => window.removeEventListener("keydown", onKey)
   }, [previewWide])
 
+  // 图片很小或命中缓存时 load 事件可能早于 React 监听触发；在 DOM 挂载后再主动补一次尺寸读取。
+  useEffect(() => {
+    if (!preview || preview.kind !== "image" || preview.dims) return
+    const img = previewImgRef.current
+    if (!img) return
+    let stop = false
+    const apply = () => {
+      if (stop || !img.naturalWidth || !img.naturalHeight) return
+      const w = img.naturalWidth, h = img.naturalHeight, path = preview.path
+      setPreview((prev) => prev && prev.path === path ? { ...prev, dims: { w, h } } : prev)
+    }
+    if (img.complete) apply()
+    img.addEventListener("load", apply)
+    return () => { stop = true; img.removeEventListener("load", apply) }
+  }, [preview?.path, preview?.kind, preview?.dims])
+
   async function loadProjects() {
     try {
       const d = await api<{ projects: Project[] }>("/api/projects")
@@ -584,7 +684,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   }
 
   function selectSession(sid: string) {
-    setSessionId(sid); setPreview(null); setPreviewFile(null); setLivePort(null); setPreviewWide(false); setPicking(false); setMobileExecOpen(false); setMobileProjectsOpen(false); setMobilePanelOpen(false); setErr(""); setNotice(""); setTaskDiff(null); setTaskDiffErr("")
+    setSessionId(sid); setPreview(null); setPreviewFile(null); setLivePort(null); setPreviewWide(false); setPicking(false); setMobileExecOpen(false); setMobileProjectsOpen(false); setMobilePanelOpen(false); setErr(""); setNotice(""); clearTaskReview(); setTrash([]); setTrashOpen(false); setTrashErr("")
     const s = sessions.find((x) => x.session_id === sid)
     if (s) {
       const target = s.project_id || ""
@@ -602,7 +702,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     const curProj = cur?.project_id || ""
     if (sessionId && curProj !== target) {
       setSessionId(""); setTasks([]); statusSigRef.current = ""
-      setTaskDiff(null); setTaskDiffErr(""); setErr("")
+      clearTaskReview(); setErr("")
     }
   }
 
@@ -784,14 +884,41 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     } catch (e: any) { setErr(e.message || "新建文件失败") }
   }
 
+  async function loadTrash() {
+    const seq = ++trashReqSeqRef.current
+    try {
+      const d = await api<{ entries: TrashEntry[] }>("/api/workspace/trash")
+      if (seq === trashReqSeqRef.current) setTrash(d.entries || [])
+    } catch {
+      if (seq === trashReqSeqRef.current) setTrash([])
+    }
+  }
+
+  async function restoreTrash(e: TrashEntry) {
+    if (trashBusy) return
+    setTrashBusy(e.id); setTrashErr(""); setErr("")
+    try {
+      await api("/api/workspace/trash/restore", { method: "POST", body: JSON.stringify({ id: e.id }) })
+      await Promise.all([loadFiles(true), loadTrash()])
+      setNotice(`已恢复文件：${e.path}`)
+    } catch (err: any) {
+      const p = err?.payload
+      setTrashErr(p?.error || err?.message || "恢复文件失败")
+      if (err?.status === 409 || p?.code === "conflict") void loadTrash()
+    } finally {
+      setTrashBusy("")
+    }
+  }
+
   async function deleteWorkspaceFile(f: WFile) {
-    if (!(await uiConfirm({ title: `删除「${f.path}」？`, description: "文件会从当前工作区删除；如果已发布为网站，公开页面的对应文件也会立即失效。", confirmText: "删除", danger: true }))) return
-    setErr(""); setNotice("")
+    if (!(await uiConfirm({ title: `删除「${f.path}」？`, description: "文件会移入「最近删除」，可在产物面板底部恢复；如果已发布为网站，公开页面的对应文件也会立即失效。", confirmText: "移入最近删除", danger: true }))) return
+    setErr(""); setNotice(""); setTrashErr("")
     try {
       await api(`/api/workspace/file?path=${encodeURIComponent(f.path)}`, { method: "DELETE" })
       if (preview?.path === f.path) { setPreview(null); setPreviewFile(null); setPreviewWide(false) }
-      await loadFiles(true)
-      setNotice(`已删除文件：${f.path}`)
+      await Promise.all([loadFiles(true), loadTrash()])
+      setTrashOpen(true)
+      setNotice(`已移入最近删除：${f.path}，可在产物面板恢复`)
     } catch (e: any) { setErr(e.message || "删除文件失败") }
   }
 
@@ -865,11 +992,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     filesSigRef.current = ""
     setFiles([]); setWorkspaceSkills([])
     setPreview(null); setPreviewFile(null); setPreviewWide(false); setPicking(false); setLivePort(null)
-    setTaskDiff(null); setTaskDiffErr("")
+    clearTaskReview()
+    setTrash([]); setTrashOpen(false); setTrashBusy(""); setTrashErr(""); trashReqSeqRef.current++
     setGitRemotes([]); setGitRemoteName("origin"); setGitBase("main"); setGitHead("")
     setGitCompare(null); setGitDraft(null); setGitDraftTitle(""); setGitDraftBody("")
     setGitPRUrl(""); setGitCollabMsg("")
     void loadFiles(true)
+    void loadTrash()
     void loadRuntime()
     void loadGitRemotes()
   }, [activeProjectId])
@@ -1030,93 +1159,226 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     }
   }
 
-  async function toggleTaskDiff(id: string, path: string) {
-    if (taskDiff?.task === id && taskDiff.path === path) {
-      setTaskDiff(null); setTaskDiffErr(""); return
-    }
-    setTaskDiff({ task: id, path, status: "", diff: "", can_hunk: false, can_rollback: false })
-    setTaskDiffErr("")
-    setTaskDiffBusy(true)
+  function taskChangeFullyAccepted(c: TaskChangeDetail) {
+    return c.status === "modified" ? (c.total_hunks > 0 ? c.accepted_hunks >= c.total_hunks : c.file_accepted) : c.file_accepted
+  }
+
+  async function openTaskReview(id: string, focusPath?: string) {
+    if (!focusPath && taskReview?.task === id) { clearTaskReview(); return }
+    setTaskReview({ task: id, changes: [], can_rollback: false, rolled_back: false })
+    setReviewSelected({}); setReviewErr(""); setReviewConflict(""); setReviewLoading(true)
     try {
-      const d = await api<{ path: string; status: "added" | "modified" | "deleted"; diff: string; can_hunk: boolean; can_rollback: boolean }>(`/api/agent/tasks/${id}/diff?path=${encodeURIComponent(path)}`)
-      setTaskDiff({ task: id, path: d.path, status: d.status, diff: d.diff || "", can_hunk: !!d.can_hunk, can_rollback: !!d.can_rollback })
-      setTimeout(() => { document.querySelector(".agent-diff")?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, 120)
+      const d = await api<{ changes: TaskChangeDetail[]; can_rollback: boolean; rolled_back: boolean }>(`/api/agent/tasks/${id}/changes`)
+      const list = d.changes || []
+      setTaskReview({ task: id, changes: list, can_rollback: !!d.can_rollback, rolled_back: !!d.rolled_back })
+      if (focusPath) setReviewExpanded({ [focusPath]: true })
+      else setReviewExpanded(list.length === 1 ? { [list[0].path]: true } : {})
+      if (focusPath) setTimeout(() => { document.getElementById(`review-file-${focusPath}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, 120)
     } catch (e: any) {
-      setTaskDiffErr(e.message || "加载文件差异失败")
+      setReviewErr(e.message || "加载任务改动失败")
     } finally {
-      setTaskDiffBusy(false)
+      setReviewLoading(false)
     }
   }
 
-  async function revertTaskHunk(id: string, path: string, index: number) {
-    setTaskDiffBusy(true); setTaskDiffErr("")
+  async function refreshTaskReview(clearSelection = true, showLoading = false) {
+    if (!taskReview) return
+    const id = taskReview.task
+    if (showLoading) setReviewLoading(true)
+    setReviewErr(""); setReviewConflict("")
     try {
-      const d = await api<{ ok: boolean; rolled_back: boolean; diff?: string }>(`/api/agent/tasks/${id}/revert-hunk`, {
-        method: "POST",
-        body: JSON.stringify({ path, index }),
-      })
-      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
-      if (d.rolled_back || !d.diff) {
-        setTaskDiff(null)
-      } else {
-        setTaskDiff((prev) => prev && prev.task === id && prev.path === path ? { ...prev, diff: d.diff || "" } : prev)
+      const d = await api<{ changes: TaskChangeDetail[]; can_rollback: boolean; rolled_back: boolean }>(`/api/agent/tasks/${id}/changes`)
+      if (d.rolled_back) { clearTaskReview() }
+      else {
+        setTaskReview({ task: id, changes: d.changes || [], can_rollback: !!d.can_rollback, rolled_back: false })
+        if (clearSelection) setReviewSelected({})
       }
+      await Promise.all([loadTasks(sessionId), loadFiles(true)])
     } catch (e: any) {
-      setTaskDiffErr(e.message || "还原差异块失败")
-      // 冲突/已被其他改动覆盖时刷新一次当前差异，避免继续对旧内容操作
-      try {
-        const fresh = await api<{ path: string; status: "added" | "modified" | "deleted"; diff: string; can_hunk: boolean; can_rollback: boolean }>(`/api/agent/tasks/${id}/diff?path=${encodeURIComponent(path)}`)
-        setTaskDiff({ task: id, path: fresh.path, status: fresh.status, diff: fresh.diff || "", can_hunk: !!fresh.can_hunk, can_rollback: !!fresh.can_rollback })
-      } catch { /* 保留错误提示 */ }
+      setReviewErr(e.message || "刷新改动失败")
     } finally {
-      setTaskDiffBusy(false)
+      if (showLoading) setReviewLoading(false)
     }
+  }
+
+  async function submitTaskReview(action: "accept" | "reject", payload: { items?: ReviewTarget[]; all?: boolean }) {
+    if (!taskReview || reviewBusy) return
+    const id = taskReview.task
+    setReviewBusy(true); setReviewErr(""); setReviewConflict("")
+    try {
+      const d = await api<{ ok: boolean; rolled_back: boolean; changes?: TaskChangeDetail[]; can_rollback?: boolean }>(`/api/agent/tasks/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ action, ...payload }),
+      })
+      if (d.rolled_back) {
+        clearTaskReview()
+        setNotice(action === "reject" ? "已还原全部改动，文件恢复到任务开始前" : "已处理全部改动")
+      } else {
+        setTaskReview((prev) => prev && prev.task === id ? { ...prev, changes: d.changes || [], can_rollback: !!d.can_rollback, rolled_back: false } : prev)
+        setReviewSelected({})
+        setNotice(action === "accept" ? "已接受所选改动" : "已拒绝并还原所选改动")
+      }
+      await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
+    } catch (e: any) {
+      const p = e?.payload
+      if (e?.status === 409 && p?.code === "conflict") {
+        setReviewConflict(p.error || e.message || "差异已变化，请刷新后重试")
+        if (Array.isArray(p.changes)) {
+          setTaskReview((prev) => prev && prev.task === id ? { ...prev, changes: p.changes } : prev)
+        }
+        setReviewSelected({})
+        await Promise.all([loadTasks(sessionId), loadFiles(true)])
+      } else {
+        setReviewErr(e.message || "处理改动失败")
+      }
+    } finally {
+      setReviewBusy(false)
+    }
+  }
+
+  function selectedReviewTargets(): ReviewTarget[] {
+    if (!taskReview) return []
+    const out: ReviewTarget[] = []
+    const fileSelected = new Set<string>()
+    for (const c of taskReview.changes) {
+      if (reviewSelected[reviewItemKey(c.path, "file")]) {
+        out.push({ path: c.path, hunk_key: "file" })
+        fileSelected.add(c.path)
+      }
+    }
+    for (const c of taskReview.changes) {
+      if (fileSelected.has(c.path)) continue
+      for (const h of c.hunks || []) {
+        if (reviewSelected[reviewItemKey(c.path, h.key)]) out.push({ path: c.path, hunk_key: h.key })
+      }
+    }
+    return out
+  }
+
+  function toggleReviewFile(path: string) {
+    if (reviewSelected[reviewItemKey(path, "file")]) {
+      setReviewSelected((prev) => {
+        const next = { ...prev }; delete next[reviewItemKey(path, "file")]; return next
+      })
+      return
+    }
+    setReviewSelected((prev) => {
+      const next = { ...prev }
+      for (const k of Object.keys(next)) if (k.startsWith(path + "\u0000")) delete next[k]
+      next[reviewItemKey(path, "file")] = true
+      return next
+    })
+  }
+
+  function toggleReviewHunk(path: string, key: string) {
+    const id = reviewItemKey(path, key)
+    setReviewSelected((prev) => {
+      const next = { ...prev }
+      if (next[id]) delete next[id]; else next[id] = true
+      return next
+    })
+  }
+
+  function toggleReviewAll() {
+    if (!taskReview) return
+    const allSelected = taskReview.changes.length > 0 && taskReview.changes.every((c) => reviewSelected[reviewItemKey(c.path, "file")])
+    if (allSelected) { setReviewSelected({}); return }
+    const next: Record<string, boolean> = {}
+    for (const c of taskReview.changes) next[reviewItemKey(c.path, "file")] = true
+    setReviewSelected(next)
+  }
+
+  async function acceptHunk(path: string, key: string) {
+    await submitTaskReview("accept", { items: [{ path, hunk_key: key }] })
+  }
+
+  async function acceptTaskFile(path: string) {
+    await submitTaskReview("accept", { items: [{ path, hunk_key: "file" }] })
+  }
+
+  async function rejectHunk(path: string, key: string) {
+    if (!(await uiConfirm({ title: "拒绝并还原这一块改动？", description: `会把 ${path} 的这一块差异恢复到任务开始前，该文件其他差异块保留；如果内容已被其他修改覆盖，会提示冲突且不写入。`, confirmText: "还原此块", danger: true }))) return
+    await submitTaskReview("reject", { items: [{ path, hunk_key: key }] })
+  }
+
+  async function rejectTaskFile(c: TaskChangeDetail) {
+    const desc = c.status === "added"
+      ? "这个新增文件会从工作区删除，其他文件的改动保留。"
+      : c.status === "deleted"
+        ? "这个被删除的文件会从任务快照恢复到工作区，其他文件的改动保留。"
+        : "整个文件会恢复到任务开始前，这个文件的所有差异块都会还原，其他文件保留。"
+    if (!(await uiConfirm({ title: `拒绝并还原 ${c.path}？`, description: desc, confirmText: c.status === "added" ? "删除并还原" : "还原文件", danger: true }))) return
+    await submitTaskReview("reject", { items: [{ path: c.path, hunk_key: "file" }] })
+  }
+
+  async function acceptSelectedReview() {
+    const items = selectedReviewTargets()
+    if (!items.length || reviewBusy) return
+    await submitTaskReview("accept", { items })
+  }
+
+  async function rejectSelectedReview() {
+    const items = selectedReviewTargets()
+    if (!items.length || reviewBusy) return
+    if (!(await uiConfirm({ title: `拒绝并还原所选的 ${items.length} 项改动？`, description: "选中的差异块或文件会恢复到任务开始前；只要其中一项内容已变化，整批都不会写入，并提示刷新差异。", confirmText: "拒绝并还原", danger: true }))) return
+    await submitTaskReview("reject", { items })
+  }
+
+  async function acceptAllReview() {
+    if (!taskReview || reviewBusy) return
+    await submitTaskReview("accept", { all: true })
+  }
+
+  async function rejectAllReview() {
+    if (!taskReview || reviewBusy) return
+    if (!(await uiConfirm({ title: "拒绝并还原全部改动？", description: "本次任务对工作区的所有新增、修改和删除都会恢复到任务开始前，任务会标记为已撤销。", confirmText: "全部还原", danger: true }))) return
+    await submitTaskReview("reject", { all: true })
   }
 
   async function addDiffComment() {
-    if (!taskDiff || !commentDraft || commentBusy) return
+    if (!taskReview || !commentDraft || commentBusy) return
     const body = commentDraft.body.trim()
     if (!body) return
-    setCommentBusy(true); setTaskDiffErr("")
+    setCommentBusy(true); setReviewErr("")
     try {
-      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskDiff.task}/comments`, {
+      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskReview.task}/comments`, {
         method: "POST",
         body: JSON.stringify({ path: commentDraft.path, line: commentDraft.line, side: commentDraft.side, body }),
       })
-      setDiffComments((prev) => [...prev, d.comment].sort((a, b) => a.line - b.line || a.id - b.id))
+      setDiffComments((prev) => [...prev, d.comment].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.id - b.id))
       setCommentDraft(null)
-    } catch (e: any) { setTaskDiffErr(e.message || "添加审查意见失败") }
+    } catch (e: any) { setReviewErr(e.message || "添加审查意见失败") }
     finally { setCommentBusy(false) }
   }
 
   async function toggleCommentResolved(c: DiffComment) {
-    if (!taskDiff || commentBusy) return
-    setCommentBusy(true); setTaskDiffErr("")
+    if (!taskReview || commentBusy) return
+    setCommentBusy(true); setReviewErr("")
     try {
-      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskDiff.task}/comments/${c.id}`, { method: "PATCH", body: JSON.stringify({ resolved: !c.resolved }) })
+      const d = await api<{ comment: DiffComment }>(`/api/agent/tasks/${taskReview.task}/comments/${c.id}`, { method: "PATCH", body: JSON.stringify({ resolved: !c.resolved }) })
       setDiffComments((prev) => prev.map((x) => x.id === c.id ? d.comment : x))
-    } catch (e: any) { setTaskDiffErr(e.message || "更新审查意见失败") }
+    } catch (e: any) { setReviewErr(e.message || "更新审查意见失败") }
     finally { setCommentBusy(false) }
   }
 
   async function deleteDiffComment(c: DiffComment) {
-    if (!taskDiff || commentBusy) return
-    setCommentBusy(true); setTaskDiffErr("")
+    if (!taskReview || commentBusy) return
+    setCommentBusy(true); setReviewErr("")
     try {
-      await api(`/api/agent/tasks/${taskDiff.task}/comments/${c.id}`, { method: "DELETE" })
+      await api(`/api/agent/tasks/${taskReview.task}/comments/${c.id}`, { method: "DELETE" })
       setDiffComments((prev) => prev.filter((x) => x.id !== c.id))
-    } catch (e: any) { setTaskDiffErr(e.message || "删除审查意见失败") }
+    } catch (e: any) { setReviewErr(e.message || "删除审查意见失败") }
     finally { setCommentBusy(false) }
   }
 
   function sendCommentsToComposer() {
-    if (!taskDiff) return
+    if (!taskReview) return
     const open = diffComments.filter((c) => !c.resolved)
     if (!open.length) return
     const lines = open.map((c) => `- ${c.path}:${c.line} ${c.body}`)
     setInput(`请按下面的代码审查意见修改当前工作区，改完逐个验证：\n${lines.join("\n")}`)
     setNotice(`已把 ${open.length} 条未解决审查意见填入任务描述，检查后发送即可`)
-    const target = tasks.find((t) => t.id === taskDiff.task)
+    const target = tasks.find((t) => t.id === taskReview.task)
     if (target?.worktree && !target.worktree_merged && !target.worktree_discarded) setIsolated(true)
   }
 
@@ -1163,7 +1425,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setErr("")
     try {
       await api(`/api/agent/tasks/${id}/rollback`, { method: "POST", body: "{}" })
-      setTaskDiff(null); setTaskDiffErr("")
+      clearTaskReview()
       await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
     } catch (e: any) {
       setErr(e.message || "撤销失败")
@@ -1175,7 +1437,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setErr("")
     try {
       await api(`/api/agent/tasks/${id}/rollback`, { method: "POST", body: JSON.stringify({ path }) })
-      setTaskDiff(null); setTaskDiffErr("")
+      clearTaskReview()
       await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
     } catch (e: any) {
       setErr(e.message || "还原文件失败")
@@ -1197,7 +1459,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setVersionsErr(""); setVersionsLoading(true)
     try {
       await api(`/api/agent/tasks/${id}/versions/${seq}/restore`, { method: "POST", body: "{}" })
-      setTaskDiff(null); setTaskDiffErr("")
+      clearTaskReview()
       await Promise.all([loadTasks(sessionId), loadFiles(true), loadSessions()])
       const d = await api<{ versions: AgentVersion[] }>(`/api/agent/tasks/${id}/versions`)
       setVersions(d.versions || [])
@@ -1217,27 +1479,22 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       setMobileExecOpen(false)
     }
     setPicking(false)
-    const kind = fileKind(f)
-    const src = `/api/workspace/file?path=${encodeURIComponent(f.path)}`
-    if (kind === "image" || kind === "pdf") {
-      setPreview({ path: f.path, kind })
-      return
-    }
-    if (kind !== "text" && kind !== "html") {
-      setPreview({ path: f.path, kind, error: "这个文件暂不支持在线预览，请下载查看。" })
-      return
-    }
-    setPreview({ path: f.path, kind, loading: true, mode: kind === "html" ? "preview" : undefined })
+    const guess = fileKind(f)
+    setPreview({ path: f.path, kind: guess, loading: true, mode: guess === "html" ? "preview" : undefined })
     try {
-      const raw = await (await apiBlob(src, { timeoutMs: 60000 })).text()
-      let text = raw
-      if (text.length > 120000) text = text.slice(0, 120000) + "\n…（预览已截断，完整内容请下载）"
-      const html = kind === "html" ? await buildHtmlPreview(raw, f.path) : undefined
+      const meta = await api<WFilePreview>(`/api/workspace/file/preview?path=${encodeURIComponent(f.path)}`)
+      const kind = meta.kind === "html" || meta.kind === "image" || meta.kind === "pdf" || meta.kind === "binary" ? meta.kind : "text"
+      if (kind === "image" || kind === "pdf" || kind === "binary") {
+        setPreview({ path: f.path, kind, meta })
+        return
+      }
+      const text = meta.preview || ""
+      const html = kind === "html" ? await buildHtmlPreview(text, f.path) : undefined
       // HTML 预览交给服务端签发短期沙箱地址：主站保持严格 CSP，预览里的用户脚本在独立不透明源中运行。
       const doc = html !== undefined ? await api<{ url: string }>("/api/workspace/preview-doc", { method: "POST", body: JSON.stringify({ html }) }) : null
-      setPreview({ path: f.path, kind, text, html, url: doc?.url, mode: kind === "html" ? "preview" : undefined })
+      setPreview({ path: f.path, kind, text, html, url: doc?.url, meta, mode: kind === "html" ? "preview" : undefined })
     } catch (e: any) {
-      setPreview({ path: f.path, kind, error: e.message || "读取失败" })
+      setPreview({ path: f.path, kind: guess, error: e.message || "读取失败" })
     }
   }
 
@@ -1496,7 +1753,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setRtMsg("")
     setMobileExecOpen(false)
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches) setMobilePanelOpen(true)
-    if (tab === "files" || tab === "preview") return
+    if (tab === "files") { await Promise.all([loadFiles(true), loadTrash()]); return }
+    if (tab === "preview") return
     if (tab === "git") await Promise.all([loadRuntime(), loadSites(), loadGitRemotes()])
     else await loadRuntime()
   }
@@ -1989,99 +2247,186 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     )}
                     {t.status === "waiting" && <div className="agent-thinking waiting"><span className="thinking-orb" aria-hidden="true" />等待你确认下一步操作…</div>}
                     {(t.status === "queued" || t.status === "running") && <div className="agent-thinking"><span className="thinking-orb" aria-hidden="true" />智能体正在思考和执行工具…</div>}
-                    {t.changes && t.changes.length > 0 && !t.rolled_back && (
-                      <div className="agent-changes">
-                        <div className="agent-changes-head">
-                          <b>本次改动 {t.changes.length} 个文件</b>
-                          {t.can_rollback && (
-                            <button className="btn small ghost" onClick={() => void rollbackTask(t.id)}>撤销本次改动</button>
-                          )}
-                          {!isRunning && t.snapshot_ready && !t.can_rollback && t.worktree && t.worktree_merged && (
-                            <span className="small muted">工作树已合并，请在主工作区调整</span>
-                          )}
-                          {!isRunning && t.snapshot_ready && !t.can_rollback && !t.worktree && (
-                            <span className="small muted">仅最近一次任务可撤销</span>
-                          )}
-                        </div>
-                        <div className="agent-changes-list">
-                          {t.changes.map((c) => (
-                            <span className={`agent-change ${c.status} ${taskDiff?.task === t.id && taskDiff.path === c.path ? "open" : ""}`} key={c.path}>
-                              <button type="button" className="agent-change-open" onClick={() => void toggleTaskDiff(t.id, c.path)} title="查看逐行差异">
-                                {CHANGE_LABEL[c.status] || c.status} {c.path}
-                              </button>
-                              {t.can_rollback && (
-                                <button type="button" className="agent-change-restore" onClick={() => void rollbackFile(t.id, c.path)} title={`只还原 ${c.path}`}>还原</button>
-                              )}
-                            </span>
-                          ))}
-                        </div>
-                        {taskDiff?.task === t.id && (
-                          <div className="agent-diff" aria-label="文件差异">
-                            <div className="agent-diff-head">
-                              <span className="agent-diff-title">差异 · {taskDiff.path}</span>
-                              {taskDiff.status && <span className={`badge ${taskDiff.status === "added" ? "ok" : taskDiff.status === "deleted" ? "danger" : "warn"}`}>{CHANGE_LABEL[taskDiff.status] || taskDiff.status}</span>}
-                              {diffComments.some((c) => !c.resolved) && <span className="badge accent" title="还有未解决的审查意见">{diffComments.filter((c) => !c.resolved).length} 条待处理</span>}
-                              {diffComments.some((c) => !c.resolved) && <button type="button" className="btn small" onClick={sendCommentsToComposer} title="把未解决的审查意见整理进任务描述">按评论修改</button>}
-                              <button type="button" className="btn ghost small" onClick={() => { setTaskDiff(null); setTaskDiffErr("") }} title="关闭差异"><IconClose size={12} /></button>
-                            </div>
-                            {taskDiffErr && <div className="agent-diff-err">{taskDiffErr}</div>}
-                            {taskDiffBusy && !taskDiff.diff && <div className="small muted">加载差异中…</div>}
-                            {!taskDiffBusy && !taskDiffErr && taskDiff.diff === "" && <div className="small muted">这个文件已没有未还原的差异。</div>}
-                            {parseUnifiedDiff(taskDiff.diff).map((h, hi) => (
-                              <div className="agent-diff-hunk" key={hi}>
-                                <div className="agent-diff-hunk-head">
-                                  <code>{h.header}</code>
-                                  {taskDiff.can_hunk && t.can_rollback && (
-                                    <button type="button" className="btn ghost small" disabled={taskDiffBusy} onClick={() => void revertTaskHunk(t.id, taskDiff.path, hi)} title="只还原这一块改动">还原此块</button>
-                                  )}
-                                </div>
-                                <div className="agent-diff-lines">
-                                  {h.lines.map((ln: DiffLineView, li: number) => {
-                                    const lineNo = ln.side === "old" ? ln.oldNo : ln.newNo
-                                    const lineComments = ln.kind !== "meta" && lineNo ? diffComments.filter((c) => c.path === taskDiff.path && c.line === lineNo && c.side === (ln.side || "new")) : []
-                                    const draftOpen = !!commentDraft && commentDraft.path === taskDiff.path && commentDraft.line === lineNo && commentDraft.side === (ln.side || "new")
-                                    return (
-                                      <div className="agent-diff-row" key={li}>
-                                        <div className={`agent-diff-line ${ln.kind}`}>
-                                          <span className="agent-diff-ln">{ln.kind === "del" ? (ln.oldNo ?? "") : (ln.newNo ?? ln.oldNo ?? "")}</span>
-                                          <span className="agent-diff-gutter">{ln.kind === "add" ? "+" : ln.kind === "del" ? "−" : ln.kind === "ctx" ? " " : "\u200b"}</span>
-                                          <span className="agent-diff-text">{ln.text || " "}</span>
-                                          {ln.kind !== "meta" && lineNo ? (
-                                            <button type="button" className="agent-diff-note-btn" aria-label="添加行内评论" title="添加行内审查意见" onClick={() => setCommentDraft(draftOpen ? null : { path: taskDiff.path, line: lineNo, side: ln.side || "new", body: "" })}>＋</button>
-                                          ) : null}
-                                        </div>
-                                        {lineComments.map((c) => (
-                                          <div className={`agent-diff-comment ${c.resolved ? "resolved" : ""}`} key={c.id}>
-                                            <div className="agent-diff-comment-meta"><span>第 {c.line} 行审查意见</span><span>{c.resolved ? "已解决" : "待处理"}</span></div>
-                                            <div className="agent-diff-comment-body">{c.body}</div>
-                                            <div className="agent-diff-comment-act">
-                                              <button type="button" disabled={commentBusy} onClick={() => void toggleCommentResolved(c)}>{c.resolved ? "重新打开" : "标为已解决"}</button>
-                                              <button type="button" disabled={commentBusy} onClick={() => void deleteDiffComment(c)}>删除</button>
-                                            </div>
-                                          </div>
-                                        ))}
-                                        {draftOpen && commentDraft && (
-                                          <div className="agent-diff-comment-edit">
-                                            <textarea className="input" rows={2} autoFocus placeholder={`写下第 ${commentDraft.line} 行的修改意见…`} value={commentDraft.body} onChange={(e) => setCommentDraft({ ...commentDraft, body: e.target.value })} />
-                                            <div className="agent-diff-comment-act">
-                                              <button type="button" className="btn small primary" disabled={commentBusy || !commentDraft.body.trim()} onClick={() => void addDiffComment()}>添加评论</button>
-                                              <button type="button" className="btn small ghost" onClick={() => setCommentDraft(null)}>取消</button>
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                    )
-                                  })}
-                                </div>
-                              </div>
-                            ))}
-                            {taskDiff.status !== "modified" && taskDiff.can_rollback && taskDiff.diff && (
-                              <div className="small muted agent-diff-note">新增/删除文件没有可拆分的上下文，请用文件名旁的「还原」整体恢复。</div>
+                    {t.changes && t.changes.length > 0 && !t.rolled_back && (() => {
+                      const activeReview = taskReview?.task === t.id ? taskReview : null
+                      const reviewChanges = activeReview?.changes || []
+                      const totalItems = reviewChanges.reduce((n, c) => n + (c.status === "modified" ? Math.max(c.total_hunks, (c.hunks || []).length) : 1), 0)
+                      const acceptedItems = reviewChanges.reduce((n, c) => n + (c.status === "modified" ? c.accepted_hunks : (c.file_accepted ? 1 : 0)), 0)
+                      const unresolved = diffComments.filter((c) => !c.resolved).length
+                      const selectedTargets = activeReview ? selectedReviewTargets() : []
+                      const allSelected = reviewChanges.length > 0 && reviewChanges.every((c) => reviewSelected[reviewItemKey(c.path, "file")])
+                      const allExpanded = reviewChanges.length > 0 && reviewChanges.every((c) => !!reviewExpanded[c.path])
+                      return (
+                        <div className="agent-changes">
+                          <div className="agent-changes-head">
+                            <b>本次改动 {t.changes.length} 个文件</b>
+                            {t.can_rollback && (
+                              <button className="btn small" onClick={() => void openTaskReview(t.id)} title="展开全部文件差异，可按文件折叠并批量接受或拒绝">{activeReview ? "收起复核" : "复核改动"}</button>
+                            )}
+                            {t.can_rollback && (
+                              <button className="btn small ghost" onClick={() => void rollbackTask(t.id)}>撤销本次改动</button>
+                            )}
+                            {!isRunning && t.snapshot_ready && !t.can_rollback && t.worktree && t.worktree_merged && (
+                              <span className="small muted">工作树已合并，请在主工作区调整</span>
+                            )}
+                            {!isRunning && t.snapshot_ready && !t.can_rollback && !t.worktree && (
+                              <span className="small muted">仅最近一次任务可撤销</span>
                             )}
                           </div>
-                        )}
-                      </div>
-                    )}
+                          <div className="agent-changes-list">
+                            {t.changes.map((c) => (
+                              <span className={`agent-change ${c.status} ${activeReview ? "open" : ""}`} key={c.path}>
+                                <button type="button" className="agent-change-open" onClick={() => void openTaskReview(t.id, c.path)} title="查看逐行差异并逐文件复核">
+                                  {CHANGE_LABEL[c.status] || c.status} {c.path}
+                                </button>
+                                {t.can_rollback && (
+                                  <button type="button" className="agent-change-restore" onClick={() => void rollbackFile(t.id, c.path)} title={`只还原 ${c.path}`}>还原</button>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                          {activeReview && (
+                            <div className="agent-diff" aria-label="任务改动复核">
+                              <div className="agent-diff-head">
+                                <span className="agent-diff-title">改动复核</span>
+                                <span className="small muted">已接受 {acceptedItems} / {totalItems}</span>
+                                {unresolved > 0 && <span className="badge accent" title="还有未解决的审查意见">{unresolved} 条待处理</span>}
+                                {unresolved > 0 && <button type="button" className="btn small" onClick={sendCommentsToComposer} title="把未解决的审查意见整理进任务描述">按评论修改</button>}
+                                <button type="button" className="btn ghost small" disabled={reviewBusy} onClick={() => void refreshTaskReview(true, true)} title="刷新改动与冲突状态"><IconRefresh size={12} /></button>
+                                <button type="button" className="btn ghost small" onClick={clearTaskReview} title="关闭复核"><IconClose size={12} /></button>
+                              </div>
+                              <div className="agent-review-toolbar">
+                                <label className="review-check review-check-all" title="选择全部文件">
+                                  <input type="checkbox" checked={allSelected} disabled={reviewBusy || reviewChanges.length === 0} onChange={toggleReviewAll} /> 全选
+                                </label>
+                                {selectedTargets.length > 0 && <span className="small muted">已选 {selectedTargets.length} 项</span>}
+                                <span className="agent-review-spacer" />
+                                <button type="button" className="btn small" disabled={reviewBusy || selectedTargets.length === 0} onClick={() => void acceptSelectedReview()}>接受所选</button>
+                                <button type="button" className="btn small ghost" disabled={reviewBusy || selectedTargets.length === 0} onClick={() => void rejectSelectedReview()}>拒绝所选</button>
+                                <button type="button" className="btn small ghost" disabled={reviewBusy} onClick={() => void acceptAllReview()}>全部接受</button>
+                                <button type="button" className="btn small ghost danger" disabled={reviewBusy} onClick={() => void rejectAllReview()}>全部拒绝</button>
+                                <button type="button" className="btn ghost small" disabled={reviewBusy || reviewChanges.length === 0} onClick={() => {
+                                  const next: Record<string, boolean> = {}
+                                  if (!allExpanded) for (const c of reviewChanges) next[c.path] = true
+                                  setReviewExpanded(next)
+                                }}>{allExpanded ? "收起全部" : "展开全部"}</button>
+                              </div>
+                              {reviewConflict && (
+                                <div className="agent-diff-conflict" role="alert">
+                                  <span><b>差异冲突：</b>{reviewConflict.replace(/^差异冲突：/, "")}</span>
+                                  <button type="button" className="btn small" disabled={reviewBusy} onClick={() => void refreshTaskReview(true, true)}>刷新差异</button>
+                                </div>
+                              )}
+                              {reviewErr && <div className="agent-diff-err">{reviewErr}</div>}
+                              {reviewLoading && reviewChanges.length === 0 && <div className="small muted" style={{ padding: "8px 9px" }}>加载改动中…</div>}
+                              {!reviewLoading && !reviewErr && reviewChanges.length === 0 && <div className="small muted" style={{ padding: "8px 9px" }}>这个任务已经没有未还原的改动。</div>}
+                              {reviewChanges.map((c) => {
+                                const expanded = !!reviewExpanded[c.path]
+                                const fullyAccepted = taskChangeFullyAccepted(c)
+                                const fileChecked = !!reviewSelected[reviewItemKey(c.path, "file")]
+                                const isMod = c.status === "modified"
+                                const hunkAdd = (c.hunks || []).reduce((n, h) => n + h.added, 0)
+                                const hunkDel = (c.hunks || []).reduce((n, h) => n + h.removed, 0)
+                                const hunkViews = parseUnifiedDiff(c.diff)
+                                return (
+                                  <div className={`agent-diff-file ${fullyAccepted ? "accepted" : ""}`} id={`review-file-${c.path}`} key={c.path}>
+                                    <div className="agent-diff-file-head">
+                                      <input type="checkbox" className="review-check" checked={fileChecked} disabled={reviewBusy} onChange={() => toggleReviewFile(c.path)} aria-label={`选择整个文件 ${c.path}`} title="选择整个文件" />
+                                      <button type="button" className="agent-diff-file-toggle" aria-expanded={expanded} onClick={() => setReviewExpanded((prev) => ({ ...prev, [c.path]: !expanded }))}>
+                                        <span className="agent-diff-caret" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                                        <span className={`badge ${c.status === "added" ? "ok" : c.status === "deleted" ? "danger" : "warn"}`}>{CHANGE_LABEL[c.status] || c.status}</span>
+                                        <span className="agent-diff-file-path" title={c.path}>{c.path}</span>
+                                        {isMod && c.total_hunks > 0 && <span className="small muted">已接受 {c.accepted_hunks}/{c.total_hunks}</span>}
+                                        {!isMod && fullyAccepted && <span className="badge ok">已接受</span>}
+                                        <span className="agent-diff-stat add">+{hunkAdd}</span>
+                                        <span className="agent-diff-stat del">−{hunkDel}</span>
+                                      </button>
+                                      <div className="agent-diff-file-acts">
+                                        <button type="button" className="btn small" disabled={reviewBusy || fullyAccepted} onClick={() => void acceptTaskFile(c.path)} title="接受整个文件（保留改动）">{fullyAccepted ? "已接受" : "接受文件"}</button>
+                                        <button type="button" className="btn small ghost" disabled={reviewBusy} onClick={() => void rejectTaskFile(c)} title={c.status === "deleted" ? "从任务快照恢复文件" : c.status === "added" ? "删除新增文件" : "还原整个文件"}>{c.status === "deleted" ? "恢复文件" : c.status === "added" ? "拒绝并删除" : "拒绝文件"}</button>
+                                      </div>
+                                    </div>
+                                    {expanded && (
+                                      <div className="agent-diff-file-body">
+                                        {!isMod && (
+                                          <div className="small muted agent-diff-note">
+                                            {c.status === "deleted" ? "这个文件被本次任务删除，可按整个文件从任务快照恢复。" : "这是本次任务新增的文件，可按整个文件接受，或拒绝并从工作区删除。"}
+                                          </div>
+                                        )}
+                                        {hunkViews.length === 0 && <div className="small muted" style={{ padding: "8px 9px" }}>暂无可显示的逐行差异。</div>}
+                                        {hunkViews.map((h, hi) => {
+                                          const info = isMod ? (c.hunks || [])[hi] : undefined
+                                          const hAdded = h.lines.filter((l: DiffLineView) => l.kind === "add").length
+                                          const hRemoved = h.lines.filter((l: DiffLineView) => l.kind === "del").length
+                                          const hAccepted = !!info?.accepted
+                                          const hChecked = !!info && !fileChecked && !!reviewSelected[reviewItemKey(c.path, info.key)]
+                                          return (
+                                            <div className={`agent-diff-hunk ${hAccepted ? "accepted" : ""}`} key={info?.key || hi}>
+                                              <div className="agent-diff-hunk-head">
+                                                {info && (
+                                                  <input type="checkbox" className="review-check" checked={fileChecked || hChecked} disabled={reviewBusy || fileChecked} onChange={() => toggleReviewHunk(c.path, info.key)} aria-label={`选择差异块 ${hi + 1}`} title={fileChecked ? "已选择整个文件" : "选择这一块差异"} />
+                                                )}
+                                                <code>{h.header}</code>
+                                                <span className="small muted agent-diff-hunk-stat">+{info?.added ?? hAdded} −{info?.removed ?? hRemoved}</span>
+                                                {hAccepted && <span className="badge ok">已接受</span>}
+                                                {info && (
+                                                  <span className="agent-diff-hunk-acts">
+                                                    <button type="button" className="btn small" disabled={reviewBusy || hAccepted} onClick={() => void acceptHunk(c.path, info.key)} title="接受这一块改动（保留内容）">{hAccepted ? "已接受" : "接受"}</button>
+                                                    <button type="button" className="btn ghost small" disabled={reviewBusy} onClick={() => void rejectHunk(c.path, info.key)} title="只还原这一块改动">拒绝</button>
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="agent-diff-lines">
+                                                {h.lines.map((ln: DiffLineView, li: number) => {
+                                                  const lineNo = ln.side === "old" ? ln.oldNo : ln.newNo
+                                                  const lineComments = ln.kind !== "meta" && lineNo ? diffComments.filter((cc) => cc.path === c.path && cc.line === lineNo && cc.side === (ln.side || "new")) : []
+                                                  const draftOpen = !!commentDraft && commentDraft.path === c.path && commentDraft.line === lineNo && commentDraft.side === (ln.side || "new")
+                                                  return (
+                                                    <div className="agent-diff-row" key={li}>
+                                                      <div className={`agent-diff-line ${ln.kind}`}>
+                                                        <span className="agent-diff-ln">{ln.kind === "del" ? (ln.oldNo ?? "") : (ln.newNo ?? ln.oldNo ?? "")}</span>
+                                                        <span className="agent-diff-gutter">{ln.kind === "add" ? "+" : ln.kind === "del" ? "−" : ln.kind === "ctx" ? " " : "\u200b"}</span>
+                                                        <span className="agent-diff-text">{ln.text || " "}</span>
+                                                        {ln.kind !== "meta" && lineNo ? (
+                                                          <button type="button" className="agent-diff-note-btn" aria-label="添加行内评论" title="添加行内审查意见" onClick={() => setCommentDraft(draftOpen ? null : { path: c.path, line: lineNo, side: ln.side || "new", body: "" })}>＋</button>
+                                                        ) : null}
+                                                      </div>
+                                                      {lineComments.map((cc) => (
+                                                        <div className={`agent-diff-comment ${cc.resolved ? "resolved" : ""}`} key={cc.id}>
+                                                          <div className="agent-diff-comment-meta"><span>第 {cc.line} 行审查意见</span><span>{cc.resolved ? "已解决" : "待处理"}</span></div>
+                                                          <div className="agent-diff-comment-body">{cc.body}</div>
+                                                          <div className="agent-diff-comment-act">
+                                                            <button type="button" disabled={commentBusy} onClick={() => void toggleCommentResolved(cc)}>{cc.resolved ? "重新打开" : "标为已解决"}</button>
+                                                            <button type="button" disabled={commentBusy} onClick={() => void deleteDiffComment(cc)}>删除</button>
+                                                          </div>
+                                                        </div>
+                                                      ))}
+                                                      {draftOpen && commentDraft && (
+                                                        <div className="agent-diff-comment-edit">
+                                                          <textarea className="input" rows={2} autoFocus placeholder={`写下第 ${commentDraft.line} 行的修改意见…`} value={commentDraft.body} onChange={(e) => setCommentDraft({ ...commentDraft, body: e.target.value })} />
+                                                          <div className="agent-diff-comment-act">
+                                                            <button type="button" className="btn small primary" disabled={commentBusy || !commentDraft.body.trim()} onClick={() => void addDiffComment()}>添加评论</button>
+                                                            <button type="button" className="btn small ghost" onClick={() => setCommentDraft(null)}>取消</button>
+                                                          </div>
+                                                        </div>
+                                                      )}
+                                                    </div>
+                                                  )
+                                                })}
+                                              </div>
+                                            </div>
+                                          )
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                     {t.rolled_back && <div className="agent-changes rolled"><span className="small muted">本次任务对工作区的改动已撤销，文件已恢复到任务开始前。</span></div>}
                     {versionsTask === t.id && (
                       <div className="agent-versions">
@@ -2232,7 +2577,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               )}
               <button type="button" className="btn ghost small agent-panel-collapse" onClick={() => setMobilePanelOpen(false)} title="收起面板" aria-label="收起底部面板">收起</button>
               <button className="btn ghost small" onClick={() => {
-                if (sideTab === "files") void loadFiles(true)
+                if (sideTab === "files") void Promise.all([loadFiles(true), loadTrash()])
                 else if (sideTab === "preview") {
                   if (previewFile) void openPreview(previewFile, true)
                   else if (preview?.kind === "live") setLiveTick((t) => t + 1)
@@ -2243,25 +2588,52 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               }} title="刷新" aria-label="刷新产物或仓库"><IconRefresh size={13} /></button>
             </div>
           </div>
-          {sideTab === "files" && <div className="agent-file-list">
-            {files.length === 0 && <div className="empty">工作区还是空的。<br />任务生成的代码、文档和页面会出现在这里。</div>}
-            {visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith("."))).map((f) => {
-              const kind = fileKind(f)
-              return (
-                <div className={`agent-file ${preview?.path === f.path ? "on" : ""}`} key={f.path}>
-                  <button className="agent-file-main" onClick={() => void openPreview(f)} title={kind === "binary" ? "打开" : "在内置浏览器中预览"}>
-                    <span className="agent-file-name">{f.name}</span>
-                    <span className="agent-file-path">{f.path}</span>
-                    <span className="agent-file-size">{fmtSize(f.size)}</span>
-                    {kind === "html" && <span className="agent-file-kind">HTML</span>}
-                  </button>
-                  {kind !== "binary" && <button type="button" className="agent-file-preview-btn" onClick={() => void openPreview(f)} title={`在内置浏览器中预览 ${f.path}`} aria-label={`预览 ${f.path}`}>预览</button>}
-                  <a className="agent-file-dl" href={`/api/workspace/file?path=${encodeURIComponent(f.path)}&download=1`} download={f.name} title="下载"><IconDownload size={14} /></a>
-                  <button type="button" className="agent-file-dl agent-file-del" onClick={() => void deleteWorkspaceFile(f)} title="删除文件" aria-label={`删除 ${f.path}`}><IconTrash size={13} /></button>
-                </div>
-              )
-            })}
-          </div>}
+          {sideTab === "files" && (
+            <div className="agent-files-pane">
+              <div className="agent-file-list">
+                {files.length === 0 && <div className="empty">工作区还是空的。<br />任务生成的代码、文档和页面会出现在这里。</div>}
+                {visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith("."))).map((f) => {
+                  const kind = fileKind(f)
+                  return (
+                    <div className={`agent-file ${preview?.path === f.path ? "on" : ""}`} key={f.path}>
+                      <button className="agent-file-main" onClick={() => void openPreview(f)} title="在线预览（文本/HTML/图片/PDF/二进制摘要）">
+                        <span className="agent-file-name">{f.name}</span>
+                        <span className="agent-file-path">{f.path}</span>
+                        <span className="agent-file-size">{fmtSize(f.size)}</span>
+                        {kind === "html" && <span className="agent-file-kind">HTML</span>}
+                        {kind === "image" && <span className="agent-file-kind">图片</span>}
+                        {kind === "pdf" && <span className="agent-file-kind">PDF</span>}
+                      </button>
+                      <button type="button" className="agent-file-preview-btn" onClick={() => void openPreview(f)} title={`在线预览 ${f.path}`} aria-label={`预览 ${f.path}`}>预览</button>
+                      <a className="agent-file-dl" href={`/api/workspace/file?path=${encodeURIComponent(f.path)}&download=1`} download={f.name} title="下载"><IconDownload size={14} /></a>
+                      <button type="button" className="agent-file-dl agent-file-del" onClick={() => void deleteWorkspaceFile(f)} title="移入最近删除" aria-label={`删除 ${f.path}`}><IconTrash size={13} /></button>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="agent-trash">
+                <button type="button" className="agent-trash-toggle" aria-expanded={trashOpen} onClick={() => { const next = !trashOpen; setTrashOpen(next); if (next) void loadTrash() }}>
+                  <span><IconTrash size={12} /> 最近删除{trash.length > 0 ? `（${trash.length}）` : ""}</span>
+                  <span className="small muted">{trashOpen ? "收起" : "恢复误删文件"}</span>
+                </button>
+                {trashOpen && (
+                  <div className="agent-trash-body">
+                    {trashErr && <div className="agent-trash-err" role="alert">{trashErr}</div>}
+                    {trash.length === 0 && <div className="small muted agent-trash-empty">最近删除里没有文件。删除的产物会暂存在这里，可随时恢复。</div>}
+                    {trash.map((e) => (
+                      <div className="agent-trash-row" key={e.id}>
+                        <div className="agent-trash-main">
+                          <span className="agent-trash-path" title={e.path}>{e.path}</span>
+                          <span className="agent-trash-meta">{fmtDateTime(e.deleted_at)} · {fmtSize(e.size)}</span>
+                        </div>
+                        <button type="button" className="btn small" disabled={trashBusy === e.id} onClick={() => void restoreTrash(e)}>{trashBusy === e.id ? "恢复中…" : "恢复"}</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {sideTab === "preview" && !preview && (
             <div className="agent-preview-empty">
               <div className="agent-preview-empty-mock" aria-hidden="true">
@@ -2270,7 +2642,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               </div>
               <div className="agent-preview-empty-icon"><IconGlobe size={22} /></div>
               <b>内置浏览器预览</b>
-              <p>打开 HTML、图片或 PDF，直接在这里渲染，不用下载或另开标签页。支持手机 / 平板视口、刷新、放大预览和选取页面元素。</p>
+              <p>打开 HTML、图片、PDF、大文本或二进制文件，直接在这里渲染或查看摘要，不用另开标签页；大文本超过 256KB 会截断并支持原文件下载，二进制文件展示前 256 字节的十六进制摘要。</p>
               {previewableFiles.length > 0 ? (
                 <div className="agent-preview-quick">
                   <span className="small muted">从产物打开</span>
@@ -2292,7 +2664,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   <div className="agent-browser-address" title={preview.kind === "live" && livePort !== null ? `http://localhost:${livePort}/` : `badseed://workspace/${preview.path}`}>
                     <IconGlobe size={12} />
                     <span>{preview.kind === "live" && livePort !== null ? `localhost:${livePort}/` : `badseed://workspace/${preview.path}`}</span>
-                    <em>{preview.kind === "live" ? "实时" : preview.kind === "html" ? "沙箱预览" : preview.kind === "text" ? "文本" : preview.kind === "image" ? "图片" : preview.kind === "pdf" ? "PDF" : "文件"}</em>
+                    <em>{previewKindLabel(preview.kind)}</em>
                   </div>
                   <div className="agent-browser-ops">
                     <button type="button" className="agent-browser-icon" onClick={() => { if (preview.kind === "live") setLiveTick((t) => t + 1); else if (previewFile) void openPreview(previewFile, true) }} title="刷新预览" aria-label="刷新预览"><IconRefresh size={13} /></button>
@@ -2303,6 +2675,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 </div>
                 <div className="agent-preview-head">
                   <span className="t" title={preview.path}>{preview.kind === "live" ? "实时预览 · " : ""}{preview.path}</span>
+                  {preview.meta && preview.kind !== "live" && (
+                    <span className="small muted agent-preview-filemeta">
+                      {fmtSize(preview.meta.size)}
+                      {preview.kind === "image" && preview.dims ? ` · ${preview.dims.w}×${preview.dims.h}` : ""}
+                      {preview.meta.mime ? ` · ${preview.meta.mime}` : ""}
+                    </span>
+                  )}
                   {preview.kind === "html" && (
                     <div className="agent-preview-tabs">
                       <button className={preview.mode !== "source" ? "on" : ""} onClick={() => { setPreview({ ...preview, mode: "preview" }); setPicking(false) }}>预览</button>
@@ -2329,8 +2708,36 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 <div className={`agent-preview-body ${(preview.kind === "live" || (preview.kind === "html" && preview.mode !== "source")) ? "has-html" : ""}`}>
                   {preview.loading && <div className="muted small agent-preview-loading">读取中…</div>}
                   {preview.error && <div className="muted small agent-preview-error">{preview.error}</div>}
-                  {preview.kind === "image" && <img src={`/api/workspace/file?path=${encodeURIComponent(preview.path)}`} alt={preview.path} decoding="async" />}
+                  {preview.meta?.truncated && preview.kind !== "binary" && preview.kind !== "image" && preview.kind !== "pdf" && (
+                    <div className="agent-preview-truncated" role="status">
+                      <span>文件共 {fmtSize(preview.meta.size)}，{preview.kind === "html" && preview.mode !== "source" ? "页面只渲染了开头部分" : `在线预览仅显示前 ${fmtSize(preview.meta.preview_bytes)}（约 ${preview.meta.line_count || 0} 行）`}，完整内容请下载查看。</span>
+                      <a className="btn ghost small" href={`/api/workspace/file?path=${encodeURIComponent(preview.path)}&download=1`} download>下载完整文件</a>
+                    </div>
+                  )}
+                  {preview.kind === "image" && (
+                    <img
+                      ref={previewImgRef}
+                      data-path={preview.path}
+                      src={`/api/workspace/file?path=${encodeURIComponent(preview.path)}`}
+                      alt={preview.path}
+                      decoding="async"
+                      onLoad={(e) => {
+                        const img = e.currentTarget
+                        const w = img.naturalWidth, h = img.naturalHeight
+                        if (!w || !h) return
+                        setPreview((prev) => prev && prev.path === img.dataset.path ? { ...prev, dims: { w, h } } : prev)
+                      }}
+                    />
+                  )}
                   {preview.kind === "pdf" && <iframe src={`/api/workspace/file?path=${encodeURIComponent(preview.path)}`} title={preview.path} />}
+                  {preview.kind === "binary" && preview.meta && (
+                    <div className="agent-preview-binary">
+                      <div className="agent-preview-binary-meta">
+                        二进制文件 · {fmtSize(preview.meta.size)} · {preview.meta.mime || "未知类型"} · {preview.meta.truncated ? `仅显示前 ${preview.meta.preview_bytes} 字节` : `共 ${preview.meta.preview_bytes} 字节`}，完整内容请下载
+                      </div>
+                      <pre className="agent-preview-hex">{preview.meta.hex_dump && preview.meta.hex_dump.length ? preview.meta.hex_dump.join("\n") : "（空文件）"}</pre>
+                    </div>
+                  )}
                   {preview.kind === "html" && preview.url !== undefined && preview.mode !== "source" && (
                     <div className={`html-stage w-${previewWidth}`}>
                       <iframe ref={previewFrameRef} className="html-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups" src={preview.url} title={preview.path} onLoad={() => { if (picking) previewFrameRef.current?.contentWindow?.postMessage({ __bsPickOn: true }, "*") }} />

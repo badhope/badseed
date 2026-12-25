@@ -2961,10 +2961,12 @@ func (a *API) handleAgentTaskRollback(w http.ResponseWriter, r *http.Request, u 
 			writeErr(w, 500, "还原文件失败："+err.Error())
 			return
 		}
+		_ = a.st.DeleteTaskReviewPath(u.ID, id, clean)
 		remain, _ := workspace.DiffSnapshot(root, snap)
 		if len(remain) == 0 {
 			_ = a.st.MarkAgentTaskRolledBack(u.ID, id)
 			workspace.RemoveSnapshot(snap)
+			_ = a.st.DeleteTaskReviews(u.ID, id)
 			writeJSON(w, 200, map[string]any{"ok": true, "path": clean, "remaining": []any{}, "rolled_back": true})
 			return
 		}
@@ -2977,6 +2979,7 @@ func (a *API) handleAgentTaskRollback(w http.ResponseWriter, r *http.Request, u 
 	}
 	_ = a.st.MarkAgentTaskRolledBack(u.ID, id)
 	workspace.RemoveSnapshot(snap)
+	_ = a.st.DeleteTaskReviews(u.ID, id)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -2999,38 +3002,28 @@ func (a *API) handleWorkspaceFile(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	rel := r.URL.Query().Get("path")
-	raw, clean, err := workspace.ReadRaw(root, rel)
+	full, clean, err := workspace.Resolve(root, rel)
 	if err != nil {
 		writeErr(w, 404, err.Error())
 		return
 	}
-	ext := strings.ToLower(filepath.Ext(clean))
-	ctype := "application/octet-stream"
-	switch ext {
-	case ".png":
-		ctype = "image/png"
-	case ".jpg", ".jpeg":
-		ctype = "image/jpeg"
-	case ".webp":
-		ctype = "image/webp"
-	case ".gif":
-		ctype = "image/gif"
-	case ".svg":
-		ctype = "image/svg+xml"
-	case ".pdf":
-		ctype = "application/pdf"
-	case ".json":
-		ctype = "application/json; charset=utf-8"
-	case ".md", ".markdown":
-		ctype = "text/markdown; charset=utf-8"
-	default:
-		if workspace.IsText(clean) {
-			ctype = "text/plain; charset=utf-8"
-		}
+	st, err := os.Stat(full)
+	if err != nil || st.IsDir() {
+		writeErr(w, 404, "文件不存在")
+		return
 	}
-	// 预览 HTML 等一律按纯文本/下载返回，避免同源脚本执行
-	if ext == ".html" || ext == ".htm" || ext == ".xml" {
-		ctype = "text/plain; charset=utf-8"
+	f, err := os.Open(full)
+	if err != nil {
+		writeErr(w, 404, "文件不存在")
+		return
+	}
+	defer f.Close()
+	ctype := workspace.ContentTypeForFile(clean)
+	if ctype == "" {
+		sample := make([]byte, 512)
+		n, _ := io.ReadFull(f, sample)
+		ctype = http.DetectContentType(sample[:n])
+		_, _ = f.Seek(0, io.SeekStart)
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "no-store")
@@ -3040,5 +3033,6 @@ func (a *API) handleWorkspaceFile(w http.ResponseWriter, r *http.Request, u stor
 	} else {
 		w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(filepath.Base(clean)))
 	}
-	_, _ = w.Write(raw)
+	// 用 ServeContent 流式输出并支持 Range，大文件/大图/PDF 不再受 20MB 内存读取上限限制。
+	http.ServeContent(w, r, filepath.Base(clean), st.ModTime(), f)
 }

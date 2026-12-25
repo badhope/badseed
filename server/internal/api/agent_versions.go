@@ -73,6 +73,7 @@ func (a *API) handleAgentTaskVersionRestore(w http.ResponseWriter, r *http.Reque
 		writeErr(w, 400, "恢复版本失败："+err.Error())
 		return
 	}
+	_ = a.st.DeleteTaskReviews(u.ID, id)
 	versions := workspace.ListVersions(root, id)
 	writeJSON(w, 200, map[string]any{"ok": true, "restored": seq, "versions": versions})
 }
