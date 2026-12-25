@@ -124,7 +124,7 @@ func (a *API) handleRegenerateMessage(w http.ResponseWriter, r *http.Request, u 
 		writeErr(w, 400, "找不到这条回答对应的问题")
 		return
 	}
-	memText, _ := a.st.MemoryForPromptWithQuery(u.ID, msg.Content)
+	memText, _ := a.st.MemoryForPromptWithQueryScoped(u.ID, msg.Content, sess.ProjectID)
 	msgs := buildPrompt(identityPrompt, memText, hist, nil)
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()

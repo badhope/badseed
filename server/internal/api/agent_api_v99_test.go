@@ -17,11 +17,13 @@ import (
 
 func newV99TestAPI(t *testing.T) (*API, *store.Store, store.User) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := newAgentDataDir(t)
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 先于 t.TempDir 清理关闭 SQLite，释放 WAL/连接，避免并发测试下目录清理竞态。
+	t.Cleanup(func() { _ = st.Close() })
 	u, err := st.UpsertUser("dev@example.com")
 	if err != nil {
 		t.Fatal(err)

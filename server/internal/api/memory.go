@@ -26,8 +26,13 @@ type memCandidate struct {
 	Text string `json:"text"`
 }
 
-// extractMemory 在每轮对话后异步抽取「关于我」的自动条目。
+// extractMemory 保留旧调用：无来源信息时按全局记忆提炼。
 func (a *API) extractMemory(userID int64, userMsg, asstMsg string) {
+	a.extractMemoryWithSource(userID, userMsg, asstMsg, "", "", "", "", 0)
+}
+
+// extractMemoryWithSource 在每轮对话后异步抽取「关于我」的自动条目，并保留项目范围与对话/文件来源。
+func (a *API) extractMemoryWithSource(userID int64, userMsg, asstMsg, projectID, sessionID, sourceLabel, sourceFileID string, sourceMessageID int64) {
 	if a.st.GetPref(userID, "mem_confirm") == "2" || a.st.PrivacyMode(userID) {
 		return // 用户关闭了自动记忆，或开启了隐私模式
 	}
@@ -59,6 +64,7 @@ func (a *API) extractMemory(userID int64, userMsg, asstMsg string) {
 	if len(existing) >= 200 {
 		return
 	}
+	scoped, _ := a.st.ListMemoriesForPrompt(userID, projectID)
 	for _, c := range cands {
 		text := strings.TrimSpace(c.Text)
 		text = strings.Trim(text, "\"“”")
@@ -70,7 +76,7 @@ func (a *API) extractMemory(userID int64, userMsg, asstMsg string) {
 			kind = "long"
 		}
 		dup := false
-		for _, e := range existing {
+		for _, e := range append(append([]store.Memory{}, existing...), scoped...) {
 			if e.Text == text || strings.Contains(e.Text, text) || strings.Contains(text, e.Text) {
 				dup = true
 				break
@@ -80,11 +86,17 @@ func (a *API) extractMemory(userID int64, userMsg, asstMsg string) {
 			continue
 		}
 		if a.st.GetPref(userID, "mem_confirm") == "1" {
-			_ = a.st.AddMemoryCandidate(userID, kind, text)
+			_ = a.st.AddMemoryCandidateMeta(userID, store.MemoryInput{
+				Kind: kind, Text: text, ProjectID: projectID, Confidence: 0.75,
+				SourceSessionID: sessionID, SourceMessageID: sourceMessageID, SourceLabel: sourceLabel, SourceFileID: sourceFileID,
+			})
 			continue
 		}
-		if _, err := a.st.AddMemory(userID, kind, text, "auto"); err == nil {
-			existing = append(existing, store.Memory{Text: text, Kind: kind})
+		if _, err := a.st.AddMemoryMeta(userID, store.MemoryInput{
+			Kind: kind, Text: text, Source: "auto", ProjectID: projectID, Confidence: 0.75,
+			SourceSessionID: sessionID, SourceMessageID: sourceMessageID, SourceLabel: sourceLabel, SourceFileID: sourceFileID,
+		}); err == nil {
+			existing = append(existing, store.Memory{Text: text, Kind: kind, ProjectID: projectID})
 			if len(existing) >= 200 {
 				break
 			}

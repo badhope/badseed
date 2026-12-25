@@ -487,6 +487,11 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/memory/clear", a.auth(a.handleClearMemories))
 	a.mux.HandleFunc("POST /api/memory/privacy", a.auth(a.handleMemoryPrivacy))
 	a.mux.HandleFunc("GET /api/memory/search", a.auth(a.handleSearchMemories))
+	a.mux.HandleFunc("POST /api/memory/items/{id}/archive", a.auth(a.handleArchiveMemoryItem))
+	a.mux.HandleFunc("POST /api/memory/items/{id}/restore", a.auth(a.handleRestoreMemoryItem))
+	a.mux.HandleFunc("DELETE /api/memory/trash/{id}", a.auth(a.handlePurgeMemoryItem))
+	a.mux.HandleFunc("GET /api/memory/items/{id}/versions", a.auth(a.handleMemoryVersions))
+	a.mux.HandleFunc("POST /api/memory/items/{id}/versions/{version_id}/restore", a.auth(a.handleRestoreMemoryVersion))
 	a.mux.HandleFunc("GET /api/pricing", a.auth(a.handlePricing))
 	a.mux.HandleFunc("POST /api/redeem", a.loginOnly(a.handleRedeem))
 	a.mux.HandleFunc("GET /api/files", a.auth(a.handleListFiles))
@@ -497,6 +502,12 @@ func (a *API) routes() {
 	a.mux.HandleFunc("PATCH /api/files/{id}", a.auth(a.handleFileMeta))
 	a.mux.HandleFunc("POST /api/files/{id}/reextract", a.auth(a.handleFileReextract))
 	a.mux.HandleFunc("POST /api/files/generate", a.auth(a.handleGenerateFile))
+	a.mux.HandleFunc("POST /api/files/bulk", a.auth(a.handleBulkFiles))
+	a.mux.HandleFunc("GET /api/knowledge/index", a.loginOnly(a.handleKnowledgeIndexGet))
+	a.mux.HandleFunc("PUT /api/knowledge/index", a.loginOnly(a.handleKnowledgeIndexPut))
+	a.mux.HandleFunc("POST /api/knowledge/index/rebuild", a.loginOnly(a.handleKnowledgeIndexRebuild))
+	a.mux.HandleFunc("GET /api/knowledge/search", a.loginOnly(a.handleKnowledgeSearch))
+	a.mux.HandleFunc("POST /api/knowledge/embed", a.loginOnly(a.handleKnowledgeEmbed))
 	a.mux.HandleFunc("GET /api/sessions/{id}/share", a.auth(a.handleGetSessionShare))
 	a.mux.HandleFunc("POST /api/sessions/{id}/share", a.auth(a.handleCreateShare))
 	a.mux.HandleFunc("DELETE /api/shares/{id}", a.auth(a.handleRevokeShare))
@@ -1119,14 +1130,37 @@ func (a *API) handleDeleteSession(w http.ResponseWriter, r *http.Request, u stor
 // ---------- 记忆 ----------
 
 func (a *API) handleGetMemory(w http.ResponseWriter, r *http.Request, u store.User) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if projectID != "" {
+		if _, err := a.st.GetProject(u.ID, projectID); err != nil {
+			writeErr(w, 404, "项目不存在")
+			return
+		}
+	}
+	active, _ := a.st.ListMemoriesByScope(u.ID, projectID, "active")
+	archived, _ := a.st.ListMemoriesByScope(u.ID, projectID, "archived")
+	trash, _ := a.st.ListMemoriesByScope(u.ID, projectID, "trash")
+	for i := range active {
+		active[i] = a.enrichMemoryFile(u.ID, active[i])
+	}
+	for i := range archived {
+		archived[i] = a.enrichMemoryFile(u.ID, archived[i])
+	}
+	for i := range trash {
+		trash[i] = a.enrichMemoryFile(u.ID, trash[i])
+	}
 	doc, _ := a.st.GetMemoryDoc(u.ID)
-	items, _ := a.st.ListMemories(u.ID)
-	cands, _ := a.st.ListMemoryCandidates(u.ID)
+	cands, _ := a.st.ListMemoryCandidatesByScope(u.ID, projectID)
+	dups := a.st.MemoryDuplicateGroups(u.ID, projectID)
 	mode := a.st.GetPref(u.ID, "mem_confirm")
 	if mode == "" {
 		mode = "0"
 	}
-	writeJSON(w, 200, map[string]any{"doc": doc, "items": items, "candidates": cands, "confirm": mode == "1", "mode": mode, "privacy": a.st.PrivacyMode(u.ID)})
+	writeJSON(w, 200, map[string]any{
+		"doc": doc, "items": active, "active": active, "archived": archived, "trash": trash,
+		"candidates": cands, "duplicates": dups, "confirm": mode == "1", "mode": mode,
+		"privacy": a.st.PrivacyMode(u.ID), "project_id": projectID,
+	})
 }
 
 func (a *API) handlePutMemory(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -1143,29 +1177,57 @@ func (a *API) handlePutMemory(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 func (a *API) handleAddMemoryItem(w http.ResponseWriter, r *http.Request, u store.User) {
-	var in struct{ Kind, Text string }
+	var in struct {
+		Kind            string   `json:"kind"`
+		Text            string   `json:"text"`
+		ProjectID       string   `json:"project_id"`
+		Confidence      *float64 `json:"confidence"`
+		SourceSessionID string   `json:"source_session_id"`
+		SourceMessageID int64    `json:"source_message_id"`
+		SourceLabel     string   `json:"source_label"`
+		SourceFileID    string   `json:"source_file_id"`
+	}
 	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Text) == "" {
 		writeErr(w, 400, "内容不能为空")
 		return
 	}
-	if in.Kind != "temp" {
-		in.Kind = "long"
+	if len([]rune(in.Text)) > 1000 {
+		writeErr(w, 400, "单条记忆不能超过 1000 字")
+		return
 	}
-	m, err := a.st.AddMemory(u.ID, in.Kind, strings.TrimSpace(in.Text), "manual")
+	in.ProjectID = strings.TrimSpace(in.ProjectID)
+	if in.ProjectID != "" {
+		if _, err := a.st.GetProject(u.ID, in.ProjectID); err != nil {
+			writeErr(w, 400, "项目不存在")
+			return
+		}
+	}
+	conf := 1.0
+	if in.Confidence != nil {
+		conf = *in.Confidence
+	}
+	m, err := a.st.AddMemoryMeta(u.ID, store.MemoryInput{
+		Kind: in.Kind, Text: strings.TrimSpace(in.Text), Source: "manual", ProjectID: in.ProjectID, Confidence: conf,
+		SourceSessionID: in.SourceSessionID, SourceMessageID: in.SourceMessageID, SourceLabel: in.SourceLabel, SourceFileID: in.SourceFileID,
+	})
 	if err != nil {
 		writeErr(w, 500, "保存失败")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"item": m})
+	writeJSON(w, 200, map[string]any{"item": a.enrichMemoryFile(u.ID, m)})
 }
 
 func (a *API) handleDeleteMemoryItem(w http.ResponseWriter, r *http.Request, u store.User) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err := a.st.DeleteMemory(u.ID, id); err != nil {
-		writeErr(w, 500, "删除失败")
+	if id <= 0 {
+		writeErr(w, 400, "参数错误")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	if err := a.st.DeleteMemory(u.ID, id); err != nil {
+		writeErr(w, 404, "记忆不存在")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "trashed": true})
 }
 
 func (a *API) handleBranchSession(w http.ResponseWriter, r *http.Request, u store.User) {

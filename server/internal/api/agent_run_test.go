@@ -15,13 +15,35 @@ import (
 	"badseed.local/internal/workspace"
 )
 
+// newAgentDataDir 创建测试数据目录；任务完成后仍有短命的通知/触发器协程可能短暂访问 SQLite，
+// 清理时先关库并容忍瞬态非空目录，避免与 t.TempDir 的 RemoveAll 竞态导致偶发失败。
+func newAgentDataDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "badseed-agent-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 20; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Errorf("清理测试数据目录失败: %s", dir)
+	})
+	return dir
+}
+
 func newAgentTestAPI(t *testing.T) (*API, store.User, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := newAgentDataDir(t)
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 先于 t.TempDir 清理关闭 SQLite，释放 WAL/连接，避免并发测试下目录清理竞态。
+	t.Cleanup(func() { _ = st.Close() })
 	u, err := st.UpsertUser("agent-run-test@example.com")
 	if err != nil {
 		t.Fatal(err)

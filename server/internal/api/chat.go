@@ -265,7 +265,7 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 	_ = a.st.SetSessionModel(u.ID, sess.ID, chosen.ID)
 
 	hist, _ := a.st.ListMessages(u.ID, sess.ID)
-	memText, _ := a.st.MemoryForPromptWithQuery(u.ID, in.Message)
+	memText, _ := a.st.MemoryForPromptWithQueryScoped(u.ID, in.Message, sess.ProjectID)
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -423,8 +423,11 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 		send(map[string]any{"type": "web_status", "state": "done", "ok": webOK, "count": webCount, "message": webNotice})
 	}
 
-	// 用户随消息附带的文档：取上传时抽取好的正文，最多 3 个、每个 6000 字
+	// 用户随消息附带的文档：取上传时抽取好的正文，最多 3 个、每个 6000 字；
+	// 同时把附件本身作为可点击引用返回，回答下方可直接回到原文定位。
 	fileCtx := ""
+	var kbHits []store.KBHit
+	seenKB := map[string]bool{}
 	for i, fid := range in.Files {
 		if i >= 3 {
 			break
@@ -437,35 +440,58 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 		if len(t) > 6000 {
 			t = append(t[:6000], []rune("\n…（后文略）")...)
 		}
-		fileCtx += fmt.Sprintf("\n\n# 用户上传的文件《%s》内容\n%s", f.Name, string(t))
+		fileCtx += fmt.Sprintf("\n\n# 用户上传的文件《%s》内容（回答引用时请注明出自《%s》）\n%s", f.Name, f.Name, string(t))
+		snipRunes := []rune(f.Text)
+		if len(snipRunes) > 240 {
+			snipRunes = snipRunes[:240]
+		}
+		key := "file:" + f.ID
+		if !seenKB[key] {
+			seenKB[key] = true
+			kbHits = append(kbHits, store.KBHit{FileID: f.ID, SourceType: "file", SourceID: f.ID, Name: f.Name, Snippet: string(snipRunes), Offset: 0, Score: 100})
+		}
 	}
 
-	// 资料库检索：在用户自己的文件正文里找相关片段（显式附上的文件已整篇给过，这里做补充）
-	var kbHits []store.KBHit
+	// 资料库检索：在用户自己的资料与笔记里找相关片段（显式附上的文件已整篇给过，这里做补充）
 	kbCtx := ""
 	if effectiveFiles {
 		kbQuery := strings.TrimSpace(intent.Query)
 		if kbQuery == "" {
 			kbQuery = in.Message
 		}
-		if hits, err := a.st.SearchFiles(u.ID, kbQuery, 4); err == nil && len(hits) > 0 {
-			kbHits = hits
+		if rep, err := a.searchKnowledgeForUser(r.Context(), u, kbQuery, []string{"file", "note"}, 4, "auto", sess.ProjectID); err == nil {
+			hits := knowledgeKBHitsFromReport(rep, 4)
 			var b strings.Builder
 			total := 0
 			for _, h := range hits {
+				key := h.SourceType + ":" + h.SourceID
 				seg := []rune(h.Snippet)
 				if total+len(seg) > 3200 {
 					break
 				}
 				total += len(seg)
-				b.WriteString(fmt.Sprintf("\n\n## 《%s》片段\n%s", h.Name, h.Snippet))
+				label := "《" + h.Name + "》"
+				if h.SourceType == "note" {
+					label = "《笔记：" + h.Name + "》"
+				}
+				b.WriteString(fmt.Sprintf("\n\n## %s片段\n%s", label, h.Snippet))
+				if !seenKB[key] {
+					seenKB[key] = true
+					kbHits = append(kbHits, h)
+				}
 			}
 			if b.Len() > 0 {
-				kbCtx = "\n\n# 从用户资料库自动检索到的片段（按相关度挑选，未必全部相关；引用时请注明出自哪个文件，看不到的内容不要编造）" + b.String()
+				kbCtx = "\n\n# 从用户资料库自动检索到的片段（按相关度挑选，未必全部相关；引用时请注明出自哪个文件/笔记，看不到的内容不要编造）" + b.String()
+			}
+			if rep.Warning != "" {
+				send(map[string]any{"type": "kb_status", "ok": true, "mode": rep.Mode, "warning": rep.Warning, "count": len(hits)})
 			}
 		}
 	}
 
+	if len(kbHits) > 6 {
+		kbHits = kbHits[:6]
+	}
 	if len(kbHits) > 0 {
 		send(map[string]any{"type": "kb", "items": kbHits})
 	}
@@ -683,9 +709,14 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	mOK = true
 	send(doneEv)
-	// 每轮后台静默抽取记忆（异步，不拖慢回复）
+	// 每轮后台静默抽取记忆（异步，不拖慢回复），带上项目范围与对话/附件来源。
 	if a.cfg.MemoryAuto {
-		go a.extractMemory(u.ID, in.Message, full.String())
+		firstFileID := ""
+		if len(docFiles) > 0 {
+			firstFileID = docFiles[0].ID
+		}
+		label := "对话《" + truncRunes(sess.Title, 24) + "》"
+		go a.extractMemoryWithSource(u.ID, in.Message, full.String(), sess.ProjectID, sess.ID, label, firstFileID, userMsg.ID)
 	}
 	// 接近窗口阈值时后台预压缩较早历史，下一次请求可直接命中滚动摘要缓存。
 	if chosen.ID != "" {

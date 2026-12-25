@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,14 +66,23 @@ type SourceRef struct {
 }
 
 type Memory struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	Kind      string `json:"kind"` // long | temp
-	Text      string `json:"text"`
-	Source    string `json:"source"`
-	CreatedAt int64  `json:"created_at"`
-	ExpiresAt int64  `json:"expires_at"`
-	UpdatedAt int64  `json:"updated_at,omitempty"`
+	ID              int64   `json:"id"`
+	UserID          int64   `json:"-"`
+	Kind            string  `json:"kind"` // long | temp
+	Text            string  `json:"text"`
+	Source          string  `json:"source"`
+	ProjectID       string  `json:"project_id,omitempty"`
+	Status          string  `json:"status,omitempty"` // active | archived | trash
+	Confidence      float64 `json:"confidence"`
+	SourceSessionID string  `json:"source_session_id,omitempty"`
+	SourceMessageID int64   `json:"source_message_id,omitempty"`
+	SourceLabel     string  `json:"source_label,omitempty"`
+	SourceFileID    string  `json:"source_file_id,omitempty"`
+	SourceFileName  string  `json:"source_file_name,omitempty"`
+	CreatedAt       int64   `json:"created_at"`
+	ExpiresAt       int64   `json:"expires_at"`
+	UpdatedAt       int64   `json:"updated_at,omitempty"`
+	ArchivedAt      int64   `json:"archived_at,omitempty"`
 }
 
 func Open(dataDir string) (*Store, error) {
@@ -143,6 +151,12 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.migrateExtras(); err != nil {
+		return nil, err
+	}
+	if err := s.migrateMemoryGovernance(); err != nil {
+		return nil, err
+	}
+	if err := s.migrateKnowledge(); err != nil {
 		return nil, err
 	}
 	if err := s.migrateAgent(); err != nil {
@@ -409,69 +423,6 @@ func (s *Store) GetMemoryDoc(userID int64) (string, error) {
 func (s *Store) SaveMemoryDoc(userID int64, doc string) error {
 	_, err := s.db.Exec(`INSERT INTO memory_docs(user_id, doc, updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET doc=excluded.doc, updated_at=excluded.updated_at`, userID, doc, time.Now().Unix())
 	return err
-}
-
-func (s *Store) AddMemory(userID int64, kind, text, source string) (Memory, error) {
-	if kind == "" {
-		kind = "long"
-	}
-	now := time.Now().Unix()
-	var exp int64
-	if kind == "temp" {
-		exp = now + 7*24*3600
-	}
-	res, err := s.db.Exec(`INSERT INTO memories(user_id, kind, text, source, created_at, expires_at, updated_at) VALUES(?,?,?,?,?,?,?)`, userID, kind, text, source, now, exp, now)
-	if err != nil {
-		return Memory{}, err
-	}
-	id, _ := res.LastInsertId()
-	return Memory{ID: id, UserID: userID, Kind: kind, Text: text, Source: source, CreatedAt: now, ExpiresAt: exp, UpdatedAt: now}, nil
-}
-
-func (s *Store) ListMemories(userID int64) ([]Memory, error) {
-	now := time.Now().Unix()
-	rows, err := s.db.Query(`SELECT id, user_id, kind, text, source, created_at, expires_at, IFNULL(updated_at,0) FROM memories WHERE user_id=? AND (expires_at=0 OR expires_at>?) ORDER BY id DESC`, userID, now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Memory{}
-	for rows.Next() {
-		var m Memory
-		if err := rows.Scan(&m.ID, &m.UserID, &m.Kind, &m.Text, &m.Source, &m.CreatedAt, &m.ExpiresAt, &m.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) DeleteMemory(userID, id int64) error {
-	_, err := s.db.Exec(`DELETE FROM memories WHERE id=? AND user_id=?`, id, userID)
-	return err
-}
-
-// MemoryForPrompt 拼出注入 system prompt 的记忆段。
-func (s *Store) MemoryForPrompt(userID int64) (string, error) {
-	doc, err := s.GetMemoryDoc(userID)
-	if err != nil {
-		return "", err
-	}
-	ms, err := s.ListMemories(userID)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	if strings.TrimSpace(doc) != "" {
-		b.WriteString("# 关于我\n" + strings.TrimSpace(doc) + "\n")
-	}
-	if len(ms) > 0 {
-		b.WriteString("# 记得的事\n")
-		for _, m := range ms {
-			b.WriteString(fmt.Sprintf("- [%s] %s\n", m.Kind, m.Text))
-		}
-	}
-	return b.String(), nil
 }
 
 // Close 关闭底层 SQLite 连接，服务优雅退出时刷盘并释放 WAL 锁。

@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
-更新时间：2026-12-25
-基线版本：`v1.14.0`
+更新时间：2026-12-26
+基线版本：`v1.15.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -32,6 +32,8 @@
 - 2026-12-25：M3-3 工作流运行观测与恢复已完成（v1.13.0）：复用既有 `workflow_runs`、AgentTask、`agent_events` usage、`usage_logs` 与工作流前端，新增 `workflow_snapshot` 运行时快照、`workflow_step_logs` 尝试级独立日志、运行级/步骤级 Token 与费用聚合、`GET /api/workflow-runs/{id}/logs` 兼容日志、`POST /api/workflow-runs/{id}/retry` 失败分支重跑（沿用原快照并把已完成步骤标记 `reused` 不再重跑或重复计费）以及 `GET /api/workflow-runs` 历史筛选与 CSV 导出；前端补齐运行统计、步骤指标、执行日志、重跑入口与原运行链接、历史筛选/导出与 390px 适配。
 - 2026-12-25：M3-4 工作流模板与导入导出已完成（v1.14.0）：在既有 DAG、调度、运行观测与 AgentTask 上扩展，复用 `normalizeWorkflowInput` / `normalizeWorkflowSteps` / `compileWorkflowSchema`（`google/jsonschema-go`）与 `createWorkflowForUser`，不另造执行器或校验器；内置 13 个模板（周报生产线、每日简报、审稿定稿、资料整理、定时备份检查、RSS 汇总、网页变更通知、会议纪要、内容选题策划、长文改写润色、邮件回复草拟、学习复习计划、代码变更审查），模板目录单源由 `GET /api/workflow-templates` 与 `/api/workflows` 的 `templates` 返回；`badseed.workflow/v1` JSON/YAML 导出（`GET /api/workflows/{id}/export`、`GET /api/workflow-templates/{key}/export`）不含 Webhook 密钥与订阅监控绑定；`POST /api/workflows/import` 严格解码、单文档校验、64 KB 上限，`dry_run` 预览规范化文档与重名提示，正式导入生成新 Webhook 凭据并清空本地监控绑定；未知字段、格式/版本错误、空内容、缺 prompt、非法 Schema、缺失依赖或循环依赖均 400 拒绝且不写库；前端升级为统一模板库（搜索、分类、套用、下载）、空态推荐模板、卡片导出面板与导入预览改名三步弹窗，并修复暂停/恢复定时覆盖触发器配置的问题；新增 `workflow_templates_test.go` 覆盖模板往返/API 运行/导入导出凭据隔离/14 类非法导入拒绝，`go vet`、全量 Go 测试、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过。
 
+- 2026-12-26：M4 记忆、知识与资料库已完成（v1.15.0）：新增共享 `internal/textindex` 分词/查询/向量编解码，主库 `knowledge_chunks` + SQLite FTS5 `knowledge_fts` + `knowledge_meta` 统一索引资料、笔记与活跃记忆；上传/OCR/重新解析/删除/改目录标签/笔记与记忆变更自动增量更新，支持 200–2000 字分块配置、全量重建、索引覆盖与向量状态显示；`GET/PUT /api/knowledge/index`、`POST /api/knowledge/index/rebuild`、`GET /api/knowledge/search`、`POST /api/knowledge/embed` 提供跨来源分组召回与融合排序，复用既有 `user_code_search_settings` BYOK embedding 配置与 `embedTextsOpenAI`，未配置或上游失败自动回退本地 FTS5 关键词+同义词检索；聊天资料库检索、附件可点击引用与 `kb_search` 工具统一接入，支持笔记/记忆引用跳转；记忆新增项目范围、置信度、来源会话/消息/文件、状态与 `memory_versions`，实现全局与项目记忆隔离（项目会话读取全局+当前项目，全局会话不读项目）、归档/恢复/回收站/永久删除、版本历史与恢复、重复合并建议、按范围清空；文件新增 `POST /api/files/bulk` 批量目录/标签/删除并支持选中最多 3 个文件带引用提问；文档服务与 Go 兜底补齐 HTML 抽取（PDF/DOCX/XLSX/PPTX/MD/HTML）；前端 Files/Memory/Chat 完成桌面与 390px 适配；`knowledge_memory_test.go`、`docs_service/test_server.py` 补测，`go vet`、全量 Go 测试（111 个测试文件 / 375 个 Test 函数）、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过。
+
 ## 0. 结论先行
 
 Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对话与工作区智能体、bwrap 严格沙箱、bash AST 策略、MCP 官方 Go SDK、Skills / hooks / Python 插件、工作流、改试卷、记忆、资料库、PWA 离线、Go SDK、badseed-cli、备份恢复与线上运维都有真实实现，不是空壳。
@@ -42,7 +44,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 2. **长任务运行治理**：多智能体并行（v1.4.4）、持久队列/步骤级断点恢复（v1.4.5）、交互式 PTY 终端（v1.4.6）、沙箱网络/资源治理（v1.4.7）、提示注入/工具输出隔离（v1.4.8）与任务预算/模型兼容（v1.4.9）已补齐；仍缺更强提示注入隔离与子智能体级细粒度预算联动等。
 3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）、语义代码搜索（v1.6.0）与 LSP 全量能力（workspace symbols、documentSymbol、rename、codeAction、批量 references、诊断缓存与配置向导，v1.7.0）已补齐；仍缺远程工作区（后置 M9）与更深的多文件重构编排。
 4. **工作流编排深度**：工作流 DAG（v1.11.0）、触发器与调度（v1.12.0）、运行观测恢复（v1.13.0）以及模板与导入导出生态（13 个内置模板、`badseed.workflow/v1` JSON/YAML 导入导出与严格 JSON Schema 校验，v1.14.0）已补齐；后续按真实使用反馈扩展模板与场景，不再缺核心编排能力。
-5. **记忆与知识库检索**：仍是分词 + 同义词评分，缺 SQLite FTS5 / 向量混合检索、索引管理、归档/回收站、来源追溯。
+5. **记忆与知识库检索**：SQLite FTS5 全文索引 + 可选 BYOK embedding 混合检索、同义词召回、索引生命周期、分块配置与重建、记忆归档/回收站/版本历史/来源/置信度/重复建议/项目隔离与带引用提问均已补齐（v1.15.0）；后续按真实资料规模继续打磨分块与重排策略。
 6. **插件生态分发与治理**：有 Agent Plugins 1.0 专项市场，但缺远程目录、版本更新、校验签名、权限清单与插件 UI 承载规范。
 7. **安全与资源治理**：bwrap、命令策略与脚本正文预检（v1.4.2）、工作区网络白名单代理与 cgroup 资源配额（v1.4.7）、提示注入结构隔离与高风险确认（v1.4.8）及任务预算/模型兼容/国内厂商预设（v1.4.9）已补齐；子智能体 token 计入主任务预算并统一停止，仍缺更强提示注入隔离等。
 8. **可观测性、评测与供应链**：指标在内存里、客户端事件是环形缓冲；缺 OTel/Prometheus、持久化错误、Agent 评测集、依赖扫描与 SBOM。
@@ -56,7 +58,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 1. 当前基线与优势
 
-| 维度 | 当前状态（v1.14.0） | 说明 |
+| 维度 | 当前状态（v1.15.0） | 说明 |
 |---|---|---|
 | 形态 | Go 单二进制 + SQLite + React SPA + PWA | 单机部署轻，已有 Docker Compose / systemd / Nginx 模板 |
 | 智能体 | 原生工具循环、Plan 只读、审批、目标验收员、8 种角色、read/write 子智能体 | 不能并行派发多个子智能体；子智能体同步阻塞 |
@@ -65,10 +67,10 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 上下文 | 模型摘要压缩 + 确定性回退、cl100k/o200k tokenizer、usage 计费、BYOK 健康冷却 | 缺语义检索、代码库索引 |
 | 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills、Agent Plugins 1.0 专项市场 | 缺远程插件商店、签名与权限清单 |
 | 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0；起步模板与进度/保存体验，v1.11.1；Webhook 入站验签与幂等、RSS/监控与任务完成触发、每流程时区/中国法定工作日历，v1.12.0；步骤独立日志与耗时/模型/Token/费用观测、失败分支重跑沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板、可移植文档 JSON/YAML 导入导出与严格 Schema 校验，v1.14.0） | 核心编排与模板生态已齐；后续按真实使用反馈扩展模板与场景 |
-| 记忆与资料 | 自动记忆提取、候选确认、合并、隐私模式；资料库关键词 + 同义词检索 | 缺 FTS5/向量索引、归档恢复、项目级记忆 |
+| 记忆与资料 | 记忆归档/恢复/回收站、版本历史、来源、置信度、重复合并建议、项目/全局隔离（v1.15.0）；资料/笔记/记忆统一 FTS5 + 可选 BYOK embedding 混合检索、索引生命周期与块配置、带引用提问与高亮（v1.15.0） | 知识底座已齐；后续按真实规模调优分块与排序 |
 | 教学 | 改试卷助手：整卷标注、框选打分、复核、班级批改、错题集、家长分享、XLSX | 独有护城河，继续维护 |
 | 客户端 | 响应式 Web/PWA、Go SDK、badseed-cli、badseed-ops | CLI 能力不完整；缺 OpenAPI 契约与外部协议 |
-| 测试与运维 | 110 个 Go 测试文件 / 371 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | E2E 依赖真实模型；LIVE 运维记录单独维护 |
+| 测试与运维 | 111 个 Go 测试文件 / 375 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | E2E 依赖真实模型；LIVE 运维记录单独维护 |
 
 ## 2. 对标差距矩阵
 
@@ -82,7 +84,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 终端体验 | 交互式 PTY、TUI / Web 终端、任务恢复 | ◐ terminal 后台日志 + 输入接口，无完整 PTY/xterm 体验 | ○ PTY + xterm.js、会话持久化（P1） |
 | 任务可靠 | thread-store、断点恢复、后台任务队列、多实例事件总线 | ◐ SQLite 任务状态、事件总线、任务中心、失败“接着做” | ○ 持久队列、步骤级 checkpoint、自动恢复（P0/P1） |
 | 工作流 | 多步骤/条件/并行/定时/人工确认/运行回看 | ◐ 顺序步骤 + 人工确认 + 定时 | ○ DAG、并行、分支、重试、超时、Webhook/事件触发（P1） |
-| 记忆/知识 | 分层记忆、语义检索、项目级上下文 | ◐ 关键词 + 同义词、候选确认、合并、隐私模式 | ○ FTS5/embedding 混合检索、归档恢复、来源追溯（P1） |
+| 记忆/知识 | 分层记忆、语义检索、项目级上下文 | ✅ FTS5 + 可选 BYOK embedding 混合检索、索引生命周期、记忆归档/回收站/版本/来源/置信度/重复建议/项目隔离（v1.15.0） | 后续按真实资料规模优化分块与重排 |
 | 模型与计费 | 多 provider、原生协议、token/费用预算、fallback | ● OpenAI 兼容 + BYOK + 能力矩阵 + 冷却 + 计费 | ◐ 国内厂商预设、结构化输出、预算上限、原生协议延后（P2） |
 | 插件生态 | 插件市场、权限声明、UI 扩展、版本/更新、签名校验 | ◐ Agent Plugins 1.0 专项市场 + Python 插件 + MCP | ○ 远程目录、权限清单、版本更新、签名/校验、插件界面规范（P1/P2） |
 | 安全沙箱 | 网络策略、资源配额、脚本分析、提示注入防护 | ● bwrap 严格隔离 + bash AST 策略 + SSRF | ◐ 网络白名单、cgroup/rlimit、脚本预检、提示注入防护（P1） |
@@ -146,16 +148,16 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M3-3 ✅ | 运行观测与恢复（v1.13.0 已完成） | 复用既有 `workflow_runs`、AgentTask、`agent_events` usage、`usage_logs`、审批/取消/通知与工作流前端，不另造执行器或日志系统：`workflow_runs` 新增 `retry_of` 与 `workflow_snapshot`（创建运行时保存流程定义 JSON，等待确认/重跑沿用运行时快照，编辑流程不影响既有运行）；新增 `workflow_step_logs` 每次尝试记录 run/workflow/step/attempt/status/task/session/model/prompt_tokens/completion_tokens/cost_micro/started_at/finished_at/duration_ms/error/reason，跳过、条件错误与输出 Schema 错误记 attempt=0，取消时 pending/approved 步骤补 cancelled 日志、在途步骤由协程记录，重试等待取消不重复计费；Token 取任务 usage 事件（BYOK 也可见），平台费用按步骤独立会话汇总 `usage_logs`；步骤结果新增 `duration_ms/model/prompt_tokens/completion_tokens/cost_micro/reused`，运行聚合排除沿用步骤；`GET /api/workflow-runs/{id}/logs` 对旧运行按步骤结果合成兼容日志；`POST /api/workflow-runs/{id}/retry` 仅允许失败/已停止运行，沿用原快照把原 done 步骤标记 `reused` 后只重跑失败/未完成及下游，记录 `trigger_source=retry`、`trigger_label=原运行 #ID` 与 `retry_of`，活跃运行 409；`GET /api/workflow-runs` 扩展 `workflow_id/status/trigger_source/q/from/to/limit/format=csv` 筛选与 17 列 UTF-8 BOM CSV 导出（默认最多 5000 行）；前端运行详情展示开始/结束/用时/Token/费用、步骤指标与沿用标识、每次尝试日志（模型/耗时/Token/费用/错误或跳过原因）、失败/已停止运行「重跑失败分支」与原运行链接，历史运行提供关键词/状态/触发来源/时间范围筛选、重置与导出 CSV | 复用既有 `workflow_runs` / AgentTask / `agent_events` / `usage_logs` / 审批取消通知 / 工作流前端；步骤日志只用 SQLite 新表，不引入外部日志或队列 | 失败分支重跑只执行失败步骤与其下游，已完成分支沿用旧结果且不重复计 Token/费用；每次尝试的起止、耗时、模型、Token、费用与错误/跳过原因可查；旧运行日志可兼容读取；取消传播到子任务并留下日志；历史筛选与 CSV 导出结果一致；`go vet`、全量 `go test ./...`、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过 |
 | M3-4 ✅ | 模板与导入导出（v1.14.0 已完成） | 在既有工作流 DAG、调度、运行观测与 AgentTask 上扩展，复用 `normalizeWorkflowInput` / `normalizeWorkflowSteps` / `compileWorkflowSchema`（`google/jsonschema-go`）与 `createWorkflowForUser`，不另造执行器或校验器：内置 13 个 2–3 步模板（周报生产线、每日简报、审稿定稿、资料整理、定时备份检查、RSS 汇总、网页变更通知、会议纪要、内容选题策划、长文改写润色、邮件回复草拟、学习复习计划、代码变更审查），`GET /api/workflow-templates` 与 `/api/workflows` 的 `templates` 单源返回产品目录；定义 `badseed.workflow/v1` 可移植文档（format/version/name/description/schedule/hour/minute/timezone/enabled/max_parallel/input_schema/steps/triggers），`GET /api/workflows/{id}/export?format=json|yaml`、`GET /api/workflow-templates/{key}/export?format=json|yaml` 导出 JSON/YAML 附件（不含 Webhook token/secret 与 `trigger_watch_ids`），`POST /api/workflows/import` 支持 `format` 自动识别、`dry_run` 预览与 `name_conflict`，正式导入通过统一 `createWorkflowForUser` 建流程并生成新 Webhook 凭据；JSON `DisallowUnknownFields`、YAML `KnownFields(true)` 与单文档检查，64 KB 上限，未知字段、错误格式/版本、空内容、缺 prompt、非法输入/输出 Schema、缺失依赖与循环依赖均 400 拒绝且不写库（中文字段名与 YAML 行号提示）；前端统一模板库弹窗（搜索、6 类筛选、13 个模板、套用、下载 JSON/YAML）、空态双列推荐、编辑器模板条、流程卡片导出面板与导入预览改名三步弹窗，并修复暂停/恢复定时 PUT 漏带时区与触发器字段导致配置被覆盖的问题 | 复用既有工作流校验器 `google/jsonschema-go`、DAG 规范化、`createWorkflowForUser`、Radix Dialog 与既有模板/卡片样式，不引入新执行器、校验器或弹窗库 | 13 个模板全部通过规范化与 JSON/YAML 往返校验；非法导入被拒绝且不写库；模板创建后 3 步内可完成运行（`TestWorkflowTemplateAPIAndRun`）；导出导入往返保留调度/Schema/公开触发开关并隔离 Webhook 密钥与监控绑定；`go vet`、全量 `go test ./...`、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过 |
 
-### M4 记忆、知识与资料库（P1）
+### M4 记忆、知识与资料库（P1，已完成 v1.15.0）
 
 目标：从“关键词命中”升级为可解释、可维护的个人知识底座。
 
 | ID | 任务 | 具体做法 | 依赖/生态 | 验收 |
 |---|---|---|---|---|
-| M4-1 | 混合检索 | SQLite FTS5 全文索引 + 可选 embedding 向量检索 + 现有同义词召回；按资料/笔记/记忆分别召回并融合排序 | FTS5、sqlite-vec/成熟向量方案 | 资料库搜索速度明显提升；引用带文件名/偏移/片段，可定位高亮 |
-| M4-2 | 索引生命周期 | 上传/重新解析/删除自动增量更新；失败可重建；大文件分块可配置；索引状态显示 | 现有 files/notes API | 上传 50 个文件后可显示索引状态并重建；删除文件不残留命中 |
-| M4-3 | 记忆治理 | 记忆归档/恢复/回收站、版本历史、来源链接、置信度、重复合并建议、项目级记忆与全局记忆隔离 | 现有 memory 表与 API | 删除可恢复；一条记忆可追溯到来源对话/文件；项目记忆不污染其他项目 |
-| M4-4 | 知识与资料体验 | 文件夹/标签批量操作、从文件直接“带引用提问”、笔记/文件/产物统一引用；文档解析格式覆盖 PDF/DOCX/XLSX/PPTX/MD/HTML | 现有 docs_service | 从资料库选中 3 个文件直接发起对话，回答带可点击引用 |
+| M4-1 ✅ | 混合检索（v1.15.0 已完成） | 新增主库 `knowledge_chunks` + SQLite FTS5 `knowledge_fts` + `knowledge_meta`，共享 `internal/textindex` 分词/查询/向量编解码；资料/笔记/记忆分别分组召回并按关键词+同义词 / FTS+向量融合排序，复用既有 BYOK embedding 配置与 `embedTextsOpenAI`，失败自动回退关键词；引用带来源类型、ID、偏移与片段，聊天与资料库界面可跳转定位高亮 | FTS5、现有 BYOK embedding 设置与 `textindex` 共享包；不引入新向量库或第二套执行器 | 资料库内容检索命中并定位高亮；跨资料/笔记/记忆分组结果正确；向量混合检索命中与上游失败回退由 `TestKnowledgeHybridEmbeddingAndFallback` 覆盖；`go vet`、全量 Go 测试与真实浏览器验收通过 |
+| M4-2 ✅ | 索引生命周期（v1.15.0 已完成） | 文件上传 / OCR / 重新解析 / 删除 / 目录标签、笔记增删改、记忆增改/归档/恢复/删除均自动增量维护索引；`GET/PUT /api/knowledge/index`、`POST /api/knowledge/index/rebuild`、`POST /api/knowledge/embed` 提供覆盖状态、200–2000 字分块、全量重建与待向量生成；老数据懒初始化；前端 Files 页展示索引状态与重建/分块/向量操作 | 现有 files/notes/memories 存储层与共享 BYOK embedding 配置 | 上传 50 个文件可显示索引状态并重建（`TestKnowledgeIndexLifecycleSearchRebuildAndBulk`）；删除文件/笔记不残留命中；HTML 抽取与批量目录/标签/删除通过测试 |
+| M4-3 ✅ | 记忆治理（v1.15.0 已完成） | 在既有 memories / memory_candidates 上扩展项目范围、状态、置信度、来源会话/消息/文件字段与 `memory_versions`；支持归档、恢复、回收站、永久删除、版本历史回读、来源对话/文件链接、置信度编辑、重复合并建议与按范围清空；项目会话读取全局+当前项目，全局会话不读项目记忆，删除项目时项目记忆移入回收站 | 现有 memory 表/API 与知识索引，不另建记忆存储 | 删除可恢复、版本可回退、来源可跳转；项目记忆不污染其他项目（`TestMemoryGovernanceSourcesVersionsAndProjectIsolation`）；真实浏览器验证范围/归档/回收站/版本/重复合并 |
+| M4-4 ✅ | 知识与资料体验（v1.15.0 已完成） | 新增 `POST /api/files/bulk` 批量目录/标签/删除；Files 页多选后可「带引用提问」预填最多 3 个附件与资料库开关，聊天返回附件与检索片段的可点击引用（资料/笔记/记忆可跳转，附件引用默认展开）；`docs_service` 补充 HTML 正文抽取，与 Go 兜底共同覆盖 PDF/DOCX/XLSX/PPTX/MD/HTML | 现有 docs_service、Files/Notes/Chat 组件与 message_files 引用链路 | 从资料库选中 3 个文件直接发起对话并返回 3 条可点击引用（`TestChatSelectedFilesReturnClickableCitations`）；批量整理/删除与 HTML/四类生成文档抽取往返测试通过；390px 验收无横向溢出 |
 
 ### M5 插件、技能与 MCP 生态（P1/P2）
 
@@ -221,7 +223,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 第 2 批 | M1-2 并行子智能体 + M1-4 PTY + M1-6/7 策略与注入防护 + M1-8 预算/厂商预设 | P1 | 约 5–7 人日 | 并行任务可取消/聚合；PTY 可用；安全测试通过 |
 | 第 3 批 | M2 代码索引/LSP/多项目/Git 闭环 | P1 | 约 6–9 人日 | 真实中型仓库可索引、检索、rename、分支对比 |
 | 第 4 批 | M3 DAG 工作流与触发器 | P1 | 约 4–6 人日 | 并行/条件/重试/Webhook 模板全通过 |
-| 第 5 批 | M4 FTS5/向量检索/记忆治理 | P1 | 约 4–6 人日 | 资料检索与引用可追溯；记忆可归档恢复 |
+| 第 5 批 ✅ | M4 FTS5/向量检索/记忆治理（v1.15.0 已完成） | P1 | 约 4–6 人日 | 资料检索与引用可追溯；记忆可归档恢复 |
 | 第 6 批 | M5 插件目录/权限/技能 + M6 CLI/OpenAPI/前端工程化 | P2 | 约 5–8 人日 | 插件可升级校验；CLI 全流程；前端工程检查通过 |
 | 第 7 批 | M7 可观测/评测/供应链/备份演练 + M8 定位强化 | P1/P2 | 约 4–6 人日 | 指标可追踪、发布有评测基线、运维手册完整 |
 
@@ -236,10 +238,9 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 5. 文档、CHANGELOG、能力清单、帮助页同步更新；版本号遵循 SemVer（当前 1.x 阶段：常规修复 PATCH，新增兼容能力 MINOR，不兼容清理 MAJOR）。
 6. 发布前跑：`go vet ./... && go test ./... -count=1`、`npm run build`、关键 E2E；部署后核对 `/api/health` 版本、sandbox 状态与真实页面回归。
 
-## 6. 当前最建议立刻启动的 4 件事
+## 6. 当前最建议立刻启动的 3 件事
 
-1. **M4 记忆、知识与资料库**：SQLite FTS5 + 可选 embedding 混合检索、索引生命周期、记忆归档/恢复/来源与项目级隔离、文件带引用提问。
-2. **M5 插件、技能与 MCP 生态**：远程目录、包校验与权限清单、JSON Schema 配置表单、Skills/角色库与可选 Badseed MCP Server。
-3. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归。
-4. **M7/M8 运维硬化与定位强化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练，以及改试卷助手、多模型对比等长期项。
+1. **M5 插件、技能与 MCP 生态**：远程目录、包校验与权限清单、JSON Schema 配置表单、Skills/角色库与可选 Badseed MCP Server（M4 已于 v1.15.0 完成）。
+2. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归。
+3. **M7/M8 运维硬化与定位强化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练，以及改试卷助手、多模型对比等长期项。
 M9 远程工作区仍按既定约定后置，不纳入本轮。

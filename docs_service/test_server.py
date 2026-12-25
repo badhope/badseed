@@ -23,11 +23,26 @@ class ParseAndExtractTest(unittest.TestCase):
 
     def test_extract_text(self):
         self.assertEqual(server.extract_text("a.md", "# 你好".encode()), "# 你好")
+        html_text = server.extract_text("page.html", b"<html><head><title>T</title><style>.x{}</style></head><body><h1>Hello</h1><script>evil()</script><p>World &amp; more</p></body></html>")
+        self.assertIn("Hello", html_text)
+        self.assertIn("World & more", html_text)
+        self.assertNotIn("evil", html_text)
         with self.assertRaises(ValueError):
             server.extract_text("a.doc", b"legacy")
         with self.assertRaises(ValueError):
             server.extract_text("a.bin", b"\x00\x01")
         self.assertEqual(server.extract_text("empty.pdf", b""), "")
+
+    def test_extract_generated_formats_roundtrip(self):
+        content = "Hello\n- Item one\n| A | B |\n|---|---|\n| 1 | 2 |"
+        for kind in ("docx", "pptx", "xlsx", "pdf"):
+            try:
+                data = server.GEN[kind][0]("Roundtrip", content)
+            except ImportError:
+                continue
+            text = server.extract_text("roundtrip." + kind, data)
+            self.assertIn("Hello", text, kind)
+            self.assertIn("Item one", text, kind)
 
     def test_generate_optional_formats(self):
         content = "# 一\n- 内容\n| A | B |\n|---|---|\n| 1 | 2 |"

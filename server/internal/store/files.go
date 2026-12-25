@@ -42,6 +42,9 @@ func (s *Store) AddFile(f FileRow) (FileRow, error) {
 	_, err := s.db.Exec(`INSERT INTO user_files(id, user_id, name, kind, size, rel_path, session_id, created_at, text, tags, folder) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		f.ID, f.UserID, f.Name, f.Kind, f.Size, f.RelPath, f.SessionID, f.CreatedAt, f.Text, f.Tags, f.Folder)
 	f.TextLen = len([]rune(f.Text))
+	if err == nil {
+		_ = s.IndexFile(f.UserID, f.ID)
+	}
 	return f, err
 }
 
@@ -77,6 +80,7 @@ func (s *Store) GetFile(userID int64, id string) (FileRow, error) {
 }
 
 func (s *Store) DeleteFile(userID int64, id string) error {
+	_ = s.DeleteKnowledgeSource(userID, "file", id)
 	_, err := s.db.Exec(`DELETE FROM user_files WHERE id=? AND user_id=?`, id, userID)
 	return err
 }
@@ -90,11 +94,17 @@ func (s *Store) TotalSize(userID int64) (int64, error) {
 // UpdateFileText 把抽取/识别出来的正文写回文件记录（供再次识别或对话引用）。
 func (s *Store) UpdateFileText(userID int64, id, text string) error {
 	_, err := s.db.Exec(`UPDATE user_files SET text=? WHERE id=? AND user_id=?`, text, id, userID)
+	if err == nil {
+		_ = s.IndexFile(userID, id)
+	}
 	return err
 }
 
 // UpdateFileMeta 更新文件的标签、目录（资料库整理）。
 func (s *Store) UpdateFileMeta(userID int64, id, tags, folder string) error {
 	_, err := s.db.Exec(`UPDATE user_files SET tags=?, folder=? WHERE id=? AND user_id=?`, strings.TrimSpace(tags), strings.TrimSpace(folder), id, userID)
+	if err == nil {
+		_ = s.IndexFile(userID, id)
+	}
 	return err
 }

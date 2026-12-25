@@ -561,15 +561,28 @@ func (a *API) execTool(ctx context.Context, u store.User, name string, args map[
 		return b.String(), "联网搜索：" + truncRunes(q, 20)
 	case "kb_search":
 		q := argStr(args, "query")
-		hits, _ := a.st.SearchFiles(u.ID, q, 4)
-		if len(hits) == 0 {
+		rep, err := a.searchKnowledgeForUser(ctx, u, q, []string{"file", "note", "memory"}, 4, "auto", "")
+		if err != nil {
+			return "知识检索失败：" + err.Error(), "资料库检索：" + truncRunes(q, 20)
+		}
+		if len(rep.Results) == 0 {
 			return "资料库里没有找到相关内容。", "资料库检索：" + truncRunes(q, 20)
 		}
 		var b strings.Builder
-		for _, h := range hits {
-			fmt.Fprintf(&b, "《%s》%s\n", h.Name, h.Snippet)
+		if rep.Warning != "" {
+			fmt.Fprintf(&b, "提示：%s\n", rep.Warning)
 		}
-		return b.String(), "资料库检索：" + truncRunes(q, 20)
+		for _, h := range rep.Results {
+			label := "《" + h.Title + "》"
+			switch h.SourceType {
+			case "note":
+				label = "《笔记：" + h.Title + "》"
+			case "memory":
+				label = "《记忆：" + h.Title + "》"
+			}
+			fmt.Fprintf(&b, "%s%s（来源：%s，位置 %d）\n", label, h.Snippet, h.Source, h.Offset)
+		}
+		return b.String(), "知识检索：" + truncRunes(q, 20)
 	case "list_files":
 		files, _ := a.st.ListFiles(u.ID, 30)
 		if len(files) == 0 {

@@ -38,7 +38,7 @@ type Msg = {
   context?: { compacted: boolean; dropped: number; kept: number; summary_chars?: number }
   sources?: Source[]
   webStatus?: { state: "searching" | "done"; ok: boolean; count?: number; message?: string }
-  kb?: { file_id: string; name: string; snippet: string; offset?: number }[]
+  kb?: { file_id?: string; note_id?: number; memory_id?: number; source_type?: string; source_id?: string; name: string; snippet: string; offset?: number }[]
   reasoning?: string
   thoughtMs?: number
   streaming?: boolean
@@ -401,6 +401,16 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       if (draft) { localStorage.removeItem("bs_note_draft"); setInput(draft); setTimeout(() => { taRef.current?.focus(); autosize() }, 50) }
       const seed = localStorage.getItem("bs_chat_seed")
       if (seed) { localStorage.removeItem("bs_chat_seed"); setInput(seed); setTimeout(() => { taRef.current?.focus(); autosize() }, 50) }
+      const seedFiles = localStorage.getItem("bs_chat_files")
+      if (seedFiles) {
+        localStorage.removeItem("bs_chat_files")
+        try {
+          const arr = JSON.parse(seedFiles)
+          if (Array.isArray(arr)) {
+            setDocs(arr.filter((f: any) => f && f.id && f.name).slice(0, 3).map((f: any) => ({ id: String(f.id), name: String(f.name), text_len: Number(f.text_len) || 0 })))
+          }
+        } catch { /* 忽略损坏的引用列表 */ }
+      }
       if (!draft && !seed) {
         const saved = localStorage.getItem("bs_chat_draft")
         if (saved) { setInput(saved); setTimeout(() => { taRef.current?.focus(); autosize() }, 50) }
@@ -2042,11 +2052,19 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                       </>
                     )}
                     {!!m.kb?.length && (
-                      <details className="kb-used">
-                        <summary><BookOpen size={14} aria-hidden="true" /> 引用了资料库里的 {m.kb.length} 段内容：{Array.from(new Set(m.kb.map((k) => k.name))).join("、")}</summary>
+                      <details className="kb-used" open={m.kb.every((k) => k.source_type === "file" && (k.offset || 0) === 0) && m.kb.length <= 3}>
+                        <summary><BookOpen size={14} aria-hidden="true" /> 引用了资料库里的 {m.kb.length} 段内容：{Array.from(new Set(m.kb.map((k) => (k.source_type === "note" ? "笔记：" : "") + k.name))).join("、")}</summary>
                         {m.kb.map((k, i) => (
-                          <button className="kb-hit kb-link" key={i} onClick={() => { window.location.href = "/library?tab=files&focus=" + encodeURIComponent(k.file_id) + "&offset=" + (k.offset || 0) + "&snippet=" + encodeURIComponent((k.snippet || "").slice(0, 240)) }} title="打开原文并高亮这段">
-                            <div className="kb-name">《{k.name}》 <span className="small muted">点击看原文 ›</span></div>
+                          <button className="kb-hit kb-link" key={i} onClick={() => {
+                            if (k.source_type === "note") {
+                              window.location.href = "/library?tab=notes&note=" + encodeURIComponent(String(k.note_id || "")) + "&sq=" + encodeURIComponent(k.name || "")
+                            } else if (k.source_type === "memory") {
+                              window.location.href = "/library?tab=memory&sq=" + encodeURIComponent((k.snippet || k.name || "").slice(0, 40))
+                            } else {
+                              window.location.href = "/library?tab=files&focus=" + encodeURIComponent(k.file_id || "") + "&offset=" + (k.offset || 0) + "&snippet=" + encodeURIComponent((k.snippet || "").slice(0, 240))
+                            }
+                          }} title="打开原文并高亮这段">
+                            <div className="kb-name">{k.source_type === "note" ? "笔记《" + k.name + "》" : "《" + k.name + "》"} <span className="small muted">点击看原文 ›</span></div>
                             <div className="kb-snip">{k.snippet}</div>
                           </button>
                         ))}

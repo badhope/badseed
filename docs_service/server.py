@@ -5,6 +5,7 @@
 import io
 import json
 import re
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import os
@@ -171,6 +172,48 @@ def gen_pdf(title, content):
     return buf.getvalue()
 
 
+class _HTMLTextExtractor(HTMLParser):
+    """用标准库 HTMLParser 抽取网页正文，忽略脚本与样式。"""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif tag in ("p", "div", "section", "article", "header", "footer", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "br"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self.skip > 0:
+            self.skip -= 1
+        elif tag in ("p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self.skip == 0:
+            self.parts.append(data)
+
+    def text(self):
+        lines = []
+        for raw in "".join(self.parts).splitlines():
+            line = " ".join(raw.split()).strip()
+            if line:
+                lines.append(line)
+        return "\n".join(lines).strip()
+
+
+def _html_to_text(data):
+    parser = _HTMLTextExtractor()
+    try:
+        parser.feed(data.decode("utf-8", errors="ignore"))
+        parser.close()
+    except Exception:
+        return ""
+    return parser.text()
+
+
 def extract_text(name, data):
     """从上传文件里抽取纯文本，供对话当上下文用。"""
     ext = os.path.splitext(name or "")[1].lower()
@@ -224,6 +267,8 @@ def extract_text(name, data):
                 parts.append(f"## 工作表：{ws.title}\n" + "\n".join(lines))
         wb.close()
         return "\n\n".join(parts)
+    if ext in (".html", ".htm"):
+        return _html_to_text(data)
     if ext in (".txt", ".md", ".csv", ".json", ".log"):
         return data.decode("utf-8", errors="ignore").strip()
     raise ValueError("不支持抽取该类型：" + ext)

@@ -36,17 +36,16 @@ func (a *API) handleAcceptMemoryCandidate(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, "参数错误")
 		return
 	}
-	c, err := a.st.GetMemoryCandidate(u.ID, id)
-	if err != nil {
+	if _, err := a.st.GetMemoryCandidate(u.ID, id); err != nil {
 		writeErr(w, 404, "候选不存在")
 		return
 	}
-	if _, err := a.st.AddMemory(u.ID, c.Kind, c.Text, "auto"); err != nil {
+	m, err := a.st.AcceptMemoryCandidate(u.ID, id)
+	if err != nil {
 		writeErr(w, 500, "保存失败")
 		return
 	}
-	_ = a.st.DeleteMemoryCandidate(u.ID, id)
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "item": a.enrichMemoryFile(u.ID, m)})
 }
 
 func (a *API) handleDeleteMemoryCandidate(w http.ResponseWriter, r *http.Request, u store.User) {

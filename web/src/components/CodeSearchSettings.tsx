@@ -16,7 +16,7 @@ type SettingsView = {
   user_model?: { id: string; name: string; base_url: string; model: string; key_hint: string }
 }
 
-/** 代码语义搜索（M2-2）：默认本地关键词检索；开启后用用户自带的 embedding 模型做混合检索。 */
+/** 语义搜索（兼容代码与知识库）：默认本地关键词检索；开启后用用户自带的 embedding 模型做混合检索。 */
 export function CodeSearchSettings({ models }: Props) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -127,13 +127,13 @@ export function CodeSearchSettings({ models }: Props) {
   return (
     <div className="cap-block" style={{ marginTop: 16, borderTop: "1px solid var(--line, rgba(127,127,127,.2))", paddingTop: 14 }}>
       <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
-        <b className="small">代码语义搜索</b>
+        <b className="small">语义搜索（代码与资料库）</b>
         <span className={`badge ${view?.effective ? "accent" : ""}`}>
           {loading ? "加载中…" : view?.effective ? "关键词 + 向量混合" : "本地关键词（FTS5）"}
         </span>
       </div>
       <p className="small muted" style={{ margin: "6px 0 10px" }}>
-        智能体用 codeindex search 查代码时，默认只做本地关键词检索（中文注释也能搜，不联网）。开启后复用你已保存的模型来源调用 /embeddings，把代码块发给下面这个模型地址生成向量；关闭或调用失败会自动退回关键词检索，不会上传到平台。
+        智能体用 codeindex 查代码、或在资料库里检索资料/笔记/记忆时，默认只做本地 FTS5 关键词检索（中文也能搜，不联网）。开启后复用你已保存的模型来源调用 /embeddings，为代码块与知识片段生成向量，把文本发给下面这个模型地址；关闭或调用失败会自动退回关键词检索，不会上传到平台。资料库里的「生成语义向量」按钮也复用这份配置。
       </p>
       {loading ? (
         <div className="small muted">正在读取设置…</div>

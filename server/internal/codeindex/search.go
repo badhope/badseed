@@ -3,7 +3,6 @@ package codeindex
 import (
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -11,7 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
+
+	"badseed.local/internal/textindex"
 )
 
 // ---- 语义代码搜索（M2-2）：SQLite FTS5 关键词 + 可选 BYOK embedding 向量检索 ----
@@ -95,152 +95,14 @@ const (
 	vectorCandidate = 100
 )
 
-// TokenizeCode 把源码/自然语言切分成适合 FTS5 的词项：
-// ASCII 标识符按 camelCase / snake_case / 路径分隔拆词并小写；中文切成单字 + 二元组，避免 unicode61 把整句当成一个词。
-func TokenizeCode(text string) []string {
-	var out []string
-	var ascii []rune
-	var cjk []rune
-	flushASCII := func() {
-		if len(ascii) == 0 {
-			return
-		}
-		word := string(ascii)
-		ascii = ascii[:0]
-		out = append(out, splitASCIIWord(word)...)
-	}
-	flushCJK := func() {
-		if len(cjk) == 0 {
-			return
-		}
-		run := cjk
-		cjk = nil
-		for _, r := range run {
-			out = append(out, string(r))
-		}
-		for i := 0; i+1 < len(run); i++ {
-			out = append(out, string(run[i:i+2]))
-		}
-	}
-	for _, r := range text {
-		switch {
-		case r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)):
-			flushCJK()
-			ascii = append(ascii, r)
-		case r >= 0x4E00 && r <= 0x9FFF:
-			flushASCII()
-			cjk = append(cjk, r)
-		default:
-			flushASCII()
-			flushCJK()
-		}
-	}
-	flushASCII()
-	flushCJK()
-	return out
-}
+// TokenizeCode 与知识库共享 textindex 分词，保留旧导出名避免破坏已有调用。
+func TokenizeCode(text string) []string { return textindex.Tokenize(text) }
 
-func splitASCIIWord(word string) []string {
-	if word == "" {
-		return nil
-	}
-	var out []string
-	add := func(s string) {
-		s = strings.ToLower(s)
-		if s == "" || isAllDigits(s) {
-			return
-		}
-		if len([]rune(s)) >= 2 {
-			out = append(out, s)
-		}
-	}
-	add(word)
-	// camelCase / PascalCase / 缩写词边界：loginRate / HTTPServer
-	rs := []rune(word)
-	start := 0
-	for i := 1; i < len(rs); i++ {
-		prev, cur := rs[i-1], rs[i]
-		nextLower := i+1 < len(rs) && unicode.IsLower(rs[i+1])
-		if (unicode.IsLower(prev) && unicode.IsUpper(cur)) ||
-			(unicode.IsUpper(prev) && unicode.IsUpper(cur) && nextLower) ||
-			(unicode.IsLetter(prev) && unicode.IsDigit(cur)) ||
-			(unicode.IsDigit(prev) && unicode.IsLetter(cur)) {
-			add(strings.ToLower(string(rs[start:i])))
-			start = i
-		}
-	}
-	add(strings.ToLower(string(rs[start:])))
-	return out
-}
+// QueryTokens 与知识库共享查询词提取与停用词规则。
+func QueryTokens(query string) []string { return textindex.QueryTokens(query) }
 
-func isAllDigits(s string) bool {
-	for _, r := range s {
-		if !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return len(s) > 0
-}
-
-func dedupeStrings(in []string, max int) []string {
-	seen := make(map[string]bool, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-		if max > 0 && len(out) >= max {
-			break
-		}
-	}
-	return out
-}
-
-var queryStopWords = map[string]bool{
-	"the": true, "a": true, "an": true, "is": true, "are": true, "was": true, "were": true,
-	"be": true, "been": true, "to": true, "of": true, "in": true, "on": true, "at": true,
-	"for": true, "and": true, "or": true, "not": true, "with": true, "from": true, "by": true,
-	"as": true, "it": true, "this": true, "that": true, "how": true, "what": true,
-	"where": true, "which": true, "who": true, "when": true, "why": true, "do": true,
-	"does": true, "did": true, "can": true, "could": true, "should": true, "would": true,
-	"please": true, "find": true, "show": true, "me": true,
-	"在哪": true, "哪里": true, "怎么": true, "如何": true, "什么": true, "请问": true,
-	"帮我": true, "查找": true, "寻找": true, "一下": true, "哪儿": true, "位置": true,
-	"的": true, "了": true, "吗": true, "呢": true, "是": true, "在": true,
-}
-
-// QueryTokens 从自然语言或标识符查询里提取用于检索与打分的词项（去停用词、去重）。
-func QueryTokens(query string) []string {
-	raw := TokenizeCode(query)
-	out := make([]string, 0, len(raw))
-	hasMulti := false
-	for _, t := range raw {
-		if queryStopWords[t] {
-			continue
-		}
-		if len([]rune(t)) >= 2 {
-			hasMulti = true
-		}
-		out = append(out, t)
-	}
-	// 查询里已经有二元/多字词时，单字只会带来噪声（例如“存在”“在”命中无关中文注释），统一丢掉。
-	if hasMulti {
-		filtered := out[:0]
-		for _, t := range out {
-			if len([]rune(t)) >= 2 {
-				filtered = append(filtered, t)
-			}
-		}
-		out = filtered
-	}
-	return dedupeStrings(out, 24)
-}
-
-func tokensJoined(tokens []string) string {
-	return strings.Join(dedupeStrings(tokens, 0), " ")
-}
+func tokensJoined(tokens []string) string         { return textindex.JoinTokens(tokens) }
+func dedupeStrings(in []string, max int) []string { return textindex.DedupeStrings(in, max) }
 
 func splitSourceLines(raw []byte) []string {
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -409,54 +271,12 @@ func deleteFileChunks(ctx context.Context, tx *sql.Tx, root, path string) error 
 	return nil
 }
 
-// ---- 向量编码 ----
+// ---- 向量编码（共享 textindex 的规范化与小端 BLOB 编解码） ----
 
-func normalizeVec(v []float32) ([]float32, float64) {
-	var norm float64
-	for _, x := range v {
-		norm += float64(x) * float64(x)
-	}
-	norm = math.Sqrt(norm)
-	if norm == 0 {
-		return v, 0
-	}
-	out := make([]float32, len(v))
-	for i, x := range v {
-		out[i] = float32(float64(x) / norm)
-	}
-	return out, norm
-}
-
-func encodeVec(v []float32) []byte {
-	n, _ := normalizeVec(v)
-	b := make([]byte, len(n)*4)
-	for i, x := range n {
-		binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(x))
-	}
-	return b
-}
-
-func decodeVec(b []byte) []float32 {
-	if len(b) == 0 || len(b)%4 != 0 {
-		return nil
-	}
-	out := make([]float32, len(b)/4)
-	for i := range out {
-		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
-	}
-	return out
-}
-
-func dotVec(a, b []float32) float64 {
-	if len(a) == 0 || len(a) != len(b) {
-		return 0
-	}
-	var s float64
-	for i := range a {
-		s += float64(a[i]) * float64(b[i])
-	}
-	return s
-}
+func normalizeVec(v []float32) ([]float32, float64) { return textindex.NormalizeVec(v) }
+func encodeVec(v []float32) []byte                  { return textindex.EncodeVec(v) }
+func decodeVec(b []byte) []float32                  { return textindex.DecodeVec(b) }
+func dotVec(a, b []float32) float64                 { return textindex.DotVec(a, b) }
 
 func embedInput(path, symbol, content string) string {
 	head := "文件：" + path
@@ -738,20 +558,7 @@ func allQueryTokensMatch(c *searchCand, qTokens []string) bool {
 	return true
 }
 
-func ftsExpr(qTokens []string) string {
-	parts := make([]string, 0, len(qTokens))
-	for _, t := range qTokens {
-		if t == "" {
-			continue
-		}
-		if isASCII(t) && len(t) >= 3 {
-			parts = append(parts, `"`+t+`"*`)
-		} else {
-			parts = append(parts, `"`+t+`"`)
-		}
-	}
-	return strings.Join(parts, " OR ")
-}
+func ftsExpr(qTokens []string) string { return textindex.FTSExpr(qTokens) }
 
 func clausePath(prefix string) string {
 	if prefix == "" {

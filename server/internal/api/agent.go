@@ -1430,8 +1430,12 @@ func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reason
 			sys += "\n\n可用子智能体模型（仅当用户要求用别的模型、并行分工或交叉审查时，在 task 工具的 model 参数里填这些 ID；留空沿用当前模型）：\n" + mb.String()
 		}
 	}
-	if mem, err := a.st.MemoryForPromptWithQuery(u.ID, prompt); err == nil && strings.TrimSpace(mem) != "" {
-		sys += "\n\n用户的长期记忆（自然参考，不必复述）：\n" + mem
+	projectID := ""
+	if sess, err := a.st.GetSession(u.ID, sessionID); err == nil {
+		projectID = sess.ProjectID
+	}
+	if mem, err := a.st.MemoryForPromptWithQueryScoped(u.ID, prompt, projectID); err == nil && strings.TrimSpace(mem) != "" {
+		sys += "\n\n用户的长期记忆（自然参考，不必复述；项目记忆只在当前项目生效）：\n" + mem
 	}
 	msgs := []map[string]any{{"role": "system", "content": sys}}
 	hist, _ := a.st.ListMessages(u.ID, sessionID)
@@ -2026,7 +2030,12 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		go a.deliverTaskCallback(u.ID, task.ID)
 		go a.dispatchTaskDoneTrigger(u.ID, task, result)
 		if a.cfg.MemoryAuto {
-			go a.extractMemory(u.ID, task.Prompt, result)
+			projectID, label := "", "智能体任务"
+			if sess, err := a.st.GetSession(u.ID, task.SessionID); err == nil {
+				projectID = sess.ProjectID
+				label = "任务《" + truncRunes(sess.Title, 24) + "》"
+			}
+			go a.extractMemoryWithSource(u.ID, task.Prompt, result, projectID, task.SessionID, label, "", 0)
 		}
 	}
 

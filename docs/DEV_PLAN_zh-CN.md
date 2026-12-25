@@ -1,7 +1,7 @@
 # Badseed 开发期计划与测试口径
 
-更新时间：2026-12-25  
-当前版本：`v1.14.0`
+更新时间：2026-12-26
+当前版本：`v1.15.0`
 当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
 
 ## 一、当前阶段原则
@@ -23,6 +23,7 @@
 | 改工作流触发器与调度 | `CGO_ENABLED=1 go test ./internal/workdays ./internal/store -run 'TestChinaOfficialCalendar|TestNextWorkflowRunTimezoneAndWorkday' -count=1`、`go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（触发面板、Webhook 签名与重复回调幂等、轮换、运行来源展示） | 不请求真实外部 Webhook/监控地址，不写入线上主工作区；节假日数据只来自内嵌官方年度安排，不猜未公布年份调休 |
 | 改工作流运行观测/重跑/历史导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（步骤日志与多次尝试、Token/费用统计、沿用上次与失败分支重跑、历史筛选与导出 CSV） | 不依赖真实模型跑 UI 冒烟（重跑集成由假模型测试覆盖），不写入线上主工作区 |
 | 改工作流模板与导入导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`（含模板目录校验、模板 API 创建并运行、JSON/YAML 导出导入往返、非法导入拒绝）；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（模板库搜索/分类与套用保存、导出 JSON/YAML、非法导入被拒、重名预览改名并导入、定时开关保留触发器） | 不把 Webhook 密钥/订阅绑定写进导出文件；不在线上主工作区写入测试流程；不引入新执行器或独立校验器 |
+| 改知识库/混合检索/记忆治理 | `CGO_ENABLED=1 go test ./internal/store ./internal/api -run 'TestKnowledge|TestMemoryGovernance|TestChatSelectedFiles' -count=1`，`go vet ./...`；`cd docs_service && python3 -m unittest test_server.py`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（内容检索与高亮、索引状态/分块重建、批量标签/删除、选 3 文件带引用提问、项目/全局记忆范围、版本历史与重复建议） | 不依赖真实模型跑 UI（向量混合检索与失败回退用本地假 `/embeddings` 测试覆盖）；不把真实 embedding Key 或测试数据写进仓库/线上 |
 | 改文件预览/差异复核/回收站 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestInspectFile|TestTrashFile|TestTaskFileReview|TestRevertTaskSelection|TestAgentTaskReview|TestWorkspaceFilePreviewStream' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（大文件截断/二进制 hex/图片尺寸/批量复核/冲突/回收站恢复） | 不写入线上主工作区，不把临时测试账号或数据提交进仓库 |
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |
 | 修 bug | 补一条能复现该 bug 的回归测试 | 不顺手扩成全量测试工程 |

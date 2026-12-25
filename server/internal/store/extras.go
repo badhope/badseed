@@ -344,7 +344,9 @@ func (s *Store) AddNote(userID int64, title, content, sessionID string, messageI
 		return Note{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Note{ID: id, UserID: userID, Title: title, Content: content, SessionID: sessionID, MessageID: messageID, CreatedAt: now, UpdatedAt: now}, nil
+	n := Note{ID: id, UserID: userID, Title: title, Content: content, SessionID: sessionID, MessageID: messageID, CreatedAt: now, UpdatedAt: now}
+	_ = s.IndexNote(userID, id)
+	return n, nil
 }
 
 func (s *Store) ListNotes(userID int64) ([]Note, error) {
@@ -385,10 +387,12 @@ func (s *Store) UpdateNote(userID, id int64, title, content string) (Note, error
 	if err != nil {
 		return Note{}, err
 	}
+	_ = s.IndexNote(userID, id)
 	return s.GetNote(userID, id)
 }
 
 func (s *Store) DeleteNote(userID, id int64) error {
+	_ = s.DeleteKnowledgeSource(userID, "note", idIntString(id))
 	_, err := s.db.Exec(`DELETE FROM notes WHERE id=? AND user_id=?`, id, userID)
 	return err
 }

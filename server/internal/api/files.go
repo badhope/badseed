@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -38,7 +40,7 @@ func kindOf(name string) string {
 		return "sheet"
 	case ".ppt", ".pptx":
 		return "slides"
-	case ".md", ".txt":
+	case ".md", ".txt", ".html", ".htm":
 		return "text"
 	}
 	return "file"
@@ -98,6 +100,35 @@ func cleanUploadName(raw string) string {
 	return name
 }
 
+var htmlScriptStyleRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
+var htmlTagRe = regexp.MustCompile(`(?s)<[^>]+>`)
+
+// fallbackExtractText 在文档服务不可用时尽量保留纯文本与网页正文，保证资料库仍可检索。
+func fallbackExtractText(name string, data []byte) string {
+	if !utf8.Valid(data) {
+		return ""
+	}
+	raw := string(data)
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".htm":
+		raw = htmlScriptStyleRe.ReplaceAllString(raw, " ")
+		raw = htmlTagRe.ReplaceAllString(raw, "\n")
+		raw = html.UnescapeString(raw)
+		lines := strings.Split(raw, "\n")
+		out := make([]string, 0, len(lines))
+		for _, ln := range lines {
+			ln = strings.TrimSpace(strings.Join(strings.Fields(ln), " "))
+			if ln != "" {
+				out = append(out, ln)
+			}
+		}
+		return strings.TrimSpace(strings.Join(out, "\n"))
+	case ".csv", ".txt", ".md", ".json", ".log":
+		return strings.TrimSpace(raw)
+	}
+	return ""
+}
+
 func (a *API) saveUserFile(u store.User, name, sessionID string, data []byte) (store.FileRow, error) {
 	name = cleanUploadName(name)
 	if sessionID != "" {
@@ -124,10 +155,8 @@ func (a *API) saveUserFile(u store.User, name, sessionID string, data []byte) (s
 		text = a.extractText(name, data)
 	}
 	if strings.TrimSpace(text) == "" && (kind == "text" || kind == "sheet") {
-		// 文档服务不可用时，纯文本/CSV 直接按 UTF-8 读取兜底
-		if utf8.Valid(data) {
-			text = strings.TrimSpace(string(data))
-		}
+		// 文档服务不可用时，纯文本/CSV/HTML 直接兜底抽取
+		text = fallbackExtractText(name, data)
 	}
 	return a.st.AddFile(store.FileRow{ID: id, UserID: u.ID, Name: name, Kind: kind, Size: int64(len(data)), RelPath: rel, SessionID: sessionID, Text: text})
 }
@@ -313,8 +342,8 @@ func (a *API) handleFileReextract(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	text := a.extractText(f.Name, data)
-	if strings.TrimSpace(text) == "" && (f.Kind == "text" || f.Kind == "sheet") && utf8.Valid(data) {
-		text = strings.TrimSpace(string(data))
+	if strings.TrimSpace(text) == "" && (f.Kind == "text" || f.Kind == "sheet") {
+		text = fallbackExtractText(f.Name, data)
 	}
 	if strings.TrimSpace(text) == "" {
 		writeErr(w, 422, "没有解析出正文：该文件可能是扫描件、加密文档或格式暂不支持；图片可点「识别文字」走 OCR")
@@ -325,4 +354,142 @@ func (a *API) handleFileReextract(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	writeJSON(w, 200, map[string]any{"file_id": f.ID, "name": f.Name, "chars": len([]rune(text)), "text": text})
+}
+
+// handleBulkFiles 对资料库选中文件批量修改目录/标签或删除，索引随存储层自动更新。
+func (a *API) handleBulkFiles(w http.ResponseWriter, r *http.Request, u store.User) {
+	var in struct {
+		IDs      []string `json:"ids"`
+		Action   string   `json:"action"`
+		Folder   *string  `json:"folder"`
+		Tags     *string  `json:"tags"`
+		TagsMode string   `json:"tags_mode"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	if in.Action == "" {
+		in.Action = "meta"
+	}
+	if in.Action != "meta" && in.Action != "delete" {
+		writeErr(w, 400, "action 只支持 meta / delete")
+		return
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(in.IDs))
+	for _, id := range in.IDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		writeErr(w, 400, "请先选择文件")
+		return
+	}
+	if len(ids) > 200 {
+		writeErr(w, 400, "一次最多处理 200 个文件")
+		return
+	}
+	if in.Action == "meta" && in.Folder == nil && in.Tags == nil {
+		writeErr(w, 400, "没有要修改的目录或标签")
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(in.TagsMode))
+	if mode == "" {
+		mode = "replace"
+	}
+	if mode != "replace" && mode != "append" && mode != "remove" {
+		writeErr(w, 400, "tags_mode 只支持 replace / append / remove")
+		return
+	}
+	updated, deleted, skipped := 0, 0, 0
+	for _, id := range ids {
+		f, err := a.st.GetFile(u.ID, id)
+		if err != nil {
+			skipped++
+			continue
+		}
+		if in.Action == "delete" {
+			_ = os.Remove(filepath.Join(a.cfg.DataDir, "files", f.RelPath))
+			if err := a.st.DeleteFile(u.ID, id); err != nil {
+				skipped++
+				continue
+			}
+			deleted++
+			continue
+		}
+		folder := f.Folder
+		if in.Folder != nil {
+			folder = strings.TrimSpace(*in.Folder)
+			if len([]rune(folder)) > 60 {
+				writeErr(w, 400, "目录名最多 60 字")
+				return
+			}
+		}
+		tags := f.Tags
+		if in.Tags != nil {
+			tags = mergeFileTags(f.Tags, *in.Tags, mode)
+		}
+		if err := a.st.UpdateFileMeta(u.ID, id, tags, folder); err != nil {
+			skipped++
+			continue
+		}
+		updated++
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "updated": updated, "deleted": deleted, "skipped": skipped})
+}
+
+func splitFileTags(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n' || r == '\t' })
+	out := []string{}
+	seen := map[string]bool{}
+	for _, f := range fields {
+		f = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f), "#"))
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+	}
+	return out
+}
+
+func mergeFileTags(current, input, mode string) string {
+	cur := splitFileTags(current)
+	next := splitFileTags(input)
+	switch mode {
+	case "append":
+		seen := map[string]bool{}
+		for _, t := range cur {
+			seen[t] = true
+		}
+		for _, t := range next {
+			if !seen[t] {
+				seen[t] = true
+				cur = append(cur, t)
+			}
+		}
+	case "remove":
+		drop := map[string]bool{}
+		for _, t := range next {
+			drop[t] = true
+		}
+		kept := cur[:0]
+		for _, t := range cur {
+			if !drop[t] {
+				kept = append(kept, t)
+			}
+		}
+		cur = kept
+	default:
+		cur = next
+	}
+	if len(cur) > 12 {
+		cur = cur[:12]
+	}
+	return strings.Join(cur, ",")
 }

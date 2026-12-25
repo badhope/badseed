@@ -97,6 +97,22 @@ func (s *Store) DeleteProject(userID int64, id string) error {
 		return err
 	}
 	_, _ = s.db.Exec(`UPDATE sessions SET project_id='' WHERE user_id=? AND project_id=?`, userID, id)
+	// 项目记忆随项目删除一起移入回收站，避免遗留成其他项目/全局可见的记忆。
+	rows, qerr := s.db.Query(`SELECT id FROM memories WHERE user_id=? AND project_id=? AND COALESCE(status,'active')='active'`, userID, id)
+	var memIDs []int64
+	if qerr == nil {
+		for rows.Next() {
+			var mid int64
+			if rows.Scan(&mid) == nil {
+				memIDs = append(memIDs, mid)
+			}
+		}
+		rows.Close()
+	}
+	for _, mid := range memIDs {
+		_ = s.trashMemory(userID, mid, "project_delete")
+	}
+	_, _ = s.db.Exec(`DELETE FROM memory_candidates WHERE user_id=? AND project_id=?`, userID, id)
 	_, err := s.db.Exec(`DELETE FROM projects WHERE id=? AND user_id=?`, id, userID)
 	return err
 }

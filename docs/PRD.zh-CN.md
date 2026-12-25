@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.14.0（2026-12-25）
+版本：v1.15.0（2026-12-26）
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -22,11 +22,12 @@
 | --- | --- |
 | 模型与供应商 | 平台多渠道池与回退、用户自定义模型、模型健康探测（额度 / 鉴权 / 限流）、上下文与视觉属性、按模型单价计费 |
 | 会话与消息 | SSE 流式输出、停止、错误重试、版本回退、分支、置顶 / 归档 / 标签、全历史搜索、批量管理、分享、导出、对比 |
-| 上下文 | 系统与助手提示词、工具白名单、`AGENTS.md`、资料库 RAG、个人资料与相关记忆、附件 OCR、长上下文自动压缩与超长重试 |
+| 上下文 | 系统与助手提示词、工具白名单、`AGENTS.md`、资料库 RAG（资料/笔记/记忆 FTS5 + 可选 BYOK embedding 混合检索、引用偏移与高亮，v1.15.0）、个人资料与相关记忆（项目级与全局隔离）、附件 OCR、长上下文自动压缩与超长重试 |
 | 工具引擎 | 智能体工具 `ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / task / mcp__*`；`task` 支持同步/后台并行子智能体、独立模型与轮数/超时预算、`status/join/cancel/list` 与父子任务树；参数校验、输出截断、超时、只读与写操作审批分级；工作区沙箱网络（允许 / 白名单代理 / 断网）与 cgroup v2 CPU、内存、PID、命令超时、磁盘配额治理；工具输出统一标记为不可信数据并隔离提示注入，疑似注入后高风险操作强制人工确认；单任务 Token / 金额 / 轮数 / 时长预算与超限停止、模型非法工具调用与空响应自动重试及中文报错；国内主流 OpenAI 兼容厂商接入预设；LSP 查询与自动格式化（诊断缓存、workspace/document symbols、跨文件 rename、codeAction 预览/应用、批量 references，配置向导与安装指引；`format` 优先 LSP edits，LSP 不可用时符号/大纲回退 codeindex）；基于 tree-sitter 的增量代码索引 `codeindex`（Go/TS/TSX/JS/Python 的符号、调用/类型引用、import，按文件 hash 增量，独立 SQLite 持久化，忽略规则与 2 万文件上限）与索引驱动的 `repomap`（模块摘要、入口文件、测试映射、热点调用/依赖、文件符号地图）；代码语义搜索 `codeindex search`（默认本地 SQLite FTS5 + 中英文分词，支持自然语言/关键词并返回文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，BYOK、隐私优先、可关闭，关闭或失败自动退回关键词）；Git 工具 `git_read`（status / diff / log / branch_list / worktree_list / branch_diff / remote_list / pr_draft）与 `git_write`（init / commit / branch_create / branch_switch / worktree_add / worktree_remove / fetch / pull / push / pr_create），push 与 pr_create 在任何模式都强制人工确认且不能被“记住允许”绕过 |
 | 智能体与权限 | 多轮 tool loop（最多 24 轮）、后台任务、取消、审批等待、拒绝后换方案、先规划只读模式、子智能体委派与后台并行（任务树、聚合、取消、独立预算）、任务级快照与逐文件 / 逐编辑版本回滚、工作区 Skills / 钩子 / Python 插件 |
 | 工作区与产物 | 每用户隔离、路径逃逸防护、实时事件流、产物列表 / 预览 / 下载；**多项目工作区**（项目 = 独立目录，独立 `AGENTS.md` / 策略 / hooks / 技能 / LSP / 索引 / 产物 / 站点发布；工作区项目切换器与当前目录提示；项目任务持久化 `workdir`，并行任务、快照回滚与版本按项目隔离；旧项目兼容主工作区；删除项目保护用户文件）；**Git 与协作闭环**（fetch --prune、仅快进的 pull、普通 push、三点分支对比、确定性 PR/MR 草稿与仓库面板协作区；GitHub/GitLab 用 `gh`/`glab` 登录态或环境变量令牌，Gitee/GitCode 用环境变量令牌 API；不在服务端保存或回显明文凭据，无凭据给配置指引，push 和创建草稿 PR/MR 必须显式确认）；**文件与差异体验**（大文件/二进制/图片预览：文本/HTML 最多 256KB 截断提示下载，二进制前 256 字节十六进制摘要，图片类型与像素尺寸，PDF/文件流式读取支持 Range；任务改动按文件折叠复核、逐 hunk/整文件/全选批量接受与拒绝、冲突刷新提示；删除文件进入最近删除并可恢复） |
-| 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除、全量清空、隐私模式 |
+| 记忆与个人化 | 自我介绍、自动记忆提取三档（自动 / 确认 / 关闭）、候选确认、检索、合并、删除（软删除进回收站）、全量清空、隐私模式；归档 / 恢复 / 回收站、版本历史与回退、来源对话/文件链接、置信度、重复合并建议、项目级与全局记忆隔离（v1.15.0） |
+| 知识库与资料 | 资料/笔记/记忆统一知识索引（`knowledge_chunks` + SQLite FTS5 + 可选 BYOK embedding + 同义词召回）；上传 / OCR / 重新解析 / 删除 / 笔记与记忆变更自动增量更新；索引状态、分块大小配置、重建与向量生成；文件夹/标签批量整理、多选删除、选 3 个文件带引用提问；HTML / MD / PDF / DOCX / XLSX / PPTX 正文抽取（v1.15.0） |
 | 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、输入/输出 JSON Schema、独立步骤上下文与 `{{steps.id.output}}` 引用，v1.11.0；起步模板与运行进度体验 v1.11.1；Webhook 入站验签/幂等、RSS/网页监控与任务完成触发、每流程时区与中国法定工作日历，v1.12.0；步骤独立执行日志与模型/耗时/Token/费用观测、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与 `badseed.workflow/v1` 可移植文档、搜索/分类模板库、JSON/YAML 导入导出、导入预览与重名建议、导出不含凭据，v1.14.0）、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
 | 客户端与交付 | 响应式 Web + 可安装 PWA（桌面 / 移动外壳）、主题切换、快捷键（Ctrl/⌘+K、/）、移动端抽屉与安全区、文件资料库、笔记与 PDF、只读分享、助手与技能中心、API 令牌（full / tasks / read 作用域）+ Go SDK + `badseed-cli` 无头客户端（SSE `watch` / `run`、文件写删上传、回调） |
 | 治理与运维 | 邮箱登录与访客、每日免费额度、余额 / 充值 / 兑换码 / 支付、管理后台 11 模块、备份恢复、评测、2FA、审计、用户数据导出、工作区沙箱策略与资源状态自检、健康检查与版本 |
@@ -47,6 +48,7 @@
 
 - 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复；任务队列、租约心跳与每次工具调用断点落 SQLite，服务重启自动续跑未完成任务，改动类未决调用不自动重跑。
 - 工作区：`GET /api/workspace/files`、`GET /api/workspace/file?path=`、`PUT /api/workspace/file`（原始字节或 JSON）、`DELETE /api/workspace/file?path=`、`POST /api/workspace/upload`（multipart，10MB）；禁止 `.badseed` 与路径逃逸。Git 协作：`GET /api/workspace/git/remotes`、`GET /api/workspace/git/compare?base=&head=&remote=`、`POST /api/workspace/git/fetch`、`POST /api/workspace/git/pull`、`POST /api/workspace/git/push`（必须 `confirm=true`）、`POST /api/workspace/git/pr-draft`（仅生成草稿与凭据指引）、`POST /api/workspace/git/pr`（必须 `confirm=true`；无凭据返回指引）；均支持 `project_id` / `bs_ws_project` 项目上下文。
+- 知识库与记忆治理（v1.15.0）：`GET /api/knowledge/index`（索引状态与共享 embedding 状态，不含密钥）、`PUT /api/knowledge/index`（分块 200–2000 字并重建）、`POST /api/knowledge/index/rebuild`、`GET /api/knowledge/search?q=&types=file,note,memory&mode=auto|keyword|hybrid&limit=&project_id=`（跨资料/笔记/记忆分组与融合结果，带来源/偏移/片段/分数）、`POST /api/knowledge/embed`（用已开启的 BYOK embedding 生成待处理向量，失败自动回退关键词）；`POST /api/files/bulk`（批量目录/标签/删除）；记忆 `GET /api/memory?project_id=`、`POST /api/memory/items`（支持 project_id/confidence/来源字段）、`POST /api/memory/items/{id}/archive|restore`、`DELETE /api/memory/trash/{id}`、`GET /api/memory/items/{id}/versions` 与 `POST .../versions/{version_id}/restore`，删除默认移入回收站。
 - 工作流：工作流定义与运行沿用 `/api/workflows`；新增 `GET /api/workflow-runs/{id}/logs`（步骤级尝试日志，旧运行自动从步骤结果合成）、`POST /api/workflow-runs/{id}/retry`（仅失败/已停止运行可按原运行快照重跑，已完成步骤沿用结果，活跃运行 409）与 `GET /api/workflow-runs` 的 `workflow_id/status/trigger_source/q/from/to/limit/format=csv` 筛选与 CSV 导出。模板与导入导出：`GET /api/workflow-templates`、`GET /api/workflow-templates/{key}/export?format=json|yaml`、`GET /api/workflows/{id}/export?format=json|yaml`、`POST /api/workflows/import`（JSON 包装 `{format:"json"|"yaml"|"",content,dry_run}`，严格字段/单文档/64 KB 上限并复用现有步骤与 JSON Schema 校验；导出不含 Webhook 密钥与订阅监控绑定，预览返回 `name_conflict` 与规范化文档）。
 - 完成回调：创建任务时传公网 `callback_url`，响应返回一次性 `callback_secret`；终态后 POST `task.finished`，头含 `X-Badseed-Event` / `X-Badseed-Task` / `X-Badseed-Signature: sha256=HMAC(secret, body)`，失败重试 2 次，只投递一次。
 - 令牌作用域：`full` 全部接口；`tasks` 智能体任务写操作 + 工作区只读 + `me`/`models`；`read` 仅 GET/HEAD。仅支持 `Authorization: Bearer`（旧 `X-API-Key` 已移除）。
@@ -54,5 +56,6 @@
 ## 5. 质量与验收要求
 
 - 后端：`go test ./...`、`go vet ./...` 必须通过；关键链路具备单元或集成测试（模型健康、上下文压缩、工具流、工作区、技能、智能体执行与审批、快照回滚、LSP / 格式化、Python 插件、逐编辑版本、API 令牌、Go SDK）。
+- 知识库与记忆治理：资料/笔记/记忆 FTS5 关键词检索、可选 BYOK embedding 混合检索与失败回退；索引增量更新与删除清理、分块配置与重建；记忆版本/归档/回收站/来源/置信度/重复建议与项目隔离。
 - 前端：`npm run build` 通过；桌面（1440×900）与移动端（390×844、@2x）逐页检查无横向溢出、无控制台错误；侧栏、历史抽屉、编辑区、对比页、工作区顶栏等滚动与布局正常。
 - 发布：按语义化版本递增 `MAJOR.MINOR.PATCH` 版本号，`bash deploy/deploy.sh` 上线后检查 `/api/health` 版本并做线上真实点击验证。

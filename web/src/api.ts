@@ -101,9 +101,48 @@ export type MemoryItem = {
   kind: "long" | "temp"
   text: string
   source: string
+  project_id?: string
+  status?: "active" | "archived" | "trash"
+  confidence?: number
+  source_session_id?: string
+  source_message_id?: number
+  source_label?: string
+  source_file_id?: string
+  source_file_name?: string
   created_at: number
   expires_at: number
   updated_at?: number
+  archived_at?: number
+}
+
+export type MemoryVersion = {
+  id: number
+  memory_id: number
+  action: string
+  kind: "long" | "temp"
+  text: string
+  source: string
+  confidence: number
+  created_at: number
+}
+
+export type KnowledgeHit = {
+  source_type: "file" | "note" | "memory"
+  source_id: string
+  file_id?: string
+  note_id?: number
+  memory_id?: number
+  title: string
+  snippet: string
+  offset: number
+  score: number
+  keyword_score?: number
+  vector_score?: number
+  source: string
+  folder?: string
+  tags?: string
+  project_id?: string
+  memory_kind?: string
 }
 
 export type ApiErrorKind = "http" | "timeout" | "offline" | "network" | "bad_response" | "aborted"
