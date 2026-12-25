@@ -13,8 +13,7 @@ import (
 	"badseed.local/internal/workspace"
 )
 
-func (a *API) workspaceWriteTarget(u store.User, rel string) (string, string, error) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+func (a *API) workspaceWriteTarget(root, rel string) (string, string, error) {
 	_ = workspace.EnsureRoot(root)
 	full, clean, err := workspace.Resolve(root, rel)
 	if err != nil {
@@ -32,6 +31,10 @@ func (a *API) workspaceWriteTarget(u store.User, rel string) (string, string, er
 // handleWorkspaceFileWrite 写入/覆盖工作区文件。
 // 两种传参：?path=xxx 请求体为原始字节；或 JSON {"path":"xxx","content":"文本"}。
 func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	var rel, content string
 	if qp := strings.TrimSpace(r.URL.Query().Get("path")); qp != "" {
 		rel = qp
@@ -56,7 +59,7 @@ func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u
 		}
 		rel, content = in.Path, in.Content
 	}
-	full, clean, err := a.workspaceWriteTarget(u, rel)
+	full, clean, err := a.workspaceWriteTarget(root, rel)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -65,7 +68,7 @@ func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u
 		writeErr(w, 400, "目标是一个目录，不能当文件写入")
 		return
 	}
-	if err := workspace.CheckWriteQuota(workspace.Root(a.cfg.DataDir, u.ID), full, len(content)); err != nil {
+	if err := workspace.CheckWriteQuota(root, full, len(content)); err != nil {
 		writeErr(w, 413, err.Error())
 		return
 	}
@@ -82,7 +85,11 @@ func (a *API) handleWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, u
 
 // handleWorkspaceFileDelete 删除工作区里的单个文件（不删目录、不碰 .badseed）。
 func (a *API) handleWorkspaceFileDelete(w http.ResponseWriter, r *http.Request, u store.User) {
-	full, clean, err := a.workspaceWriteTarget(u, r.URL.Query().Get("path"))
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	full, clean, err := a.workspaceWriteTarget(root, r.URL.Query().Get("path"))
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -105,6 +112,10 @@ func (a *API) handleWorkspaceFileDelete(w http.ResponseWriter, r *http.Request, 
 
 // handleWorkspaceUpload 上传文件到工作区（multipart 字段 file，可选 path 目标路径或目录前缀）。
 func (a *API) handleWorkspaceUpload(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		writeErr(w, 400, "上传内容不合法或超过 10MB")
@@ -126,7 +137,7 @@ func (a *API) handleWorkspaceUpload(w http.ResponseWriter, r *http.Request, u st
 		target = name
 	} else if strings.HasSuffix(target, "/") {
 		target = filepath.ToSlash(filepath.Join(target, name))
-	} else if st, e := os.Stat(filepath.Join(workspace.Root(a.cfg.DataDir, u.ID), filepath.FromSlash(target))); e == nil && st.IsDir() {
+	} else if st, e := os.Stat(filepath.Join(root, filepath.FromSlash(target))); e == nil && st.IsDir() {
 		target = filepath.ToSlash(filepath.Join(target, name))
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 10<<20+1))
@@ -134,12 +145,12 @@ func (a *API) handleWorkspaceUpload(w http.ResponseWriter, r *http.Request, u st
 		writeErr(w, 413, "文件超过 10MB")
 		return
 	}
-	full, clean, err := a.workspaceWriteTarget(u, target)
+	full, clean, err := a.workspaceWriteTarget(root, target)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := workspace.CheckWriteQuota(workspace.Root(a.cfg.DataDir, u.ID), full, len(data)); err != nil {
+	if err := workspace.CheckWriteQuota(root, full, len(data)); err != nil {
 		writeErr(w, 413, err.Error())
 		return
 	}

@@ -131,7 +131,10 @@ type skillOut struct {
 }
 
 func (a *API) handleListSkills(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	_ = workspace.SeedBuiltinSkills(root)
 	list := workspace.DiscoverSkills(root)
@@ -168,7 +171,10 @@ func (a *API) handleSaveSkill(w http.ResponseWriter, r *http.Request, u store.Us
 		writeErr(w, 400, "技能说明最多 20000 个字")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	if cur := workspace.DiscoverSkills(root); len(cur) >= 30 {
 		exists := false
@@ -196,7 +202,10 @@ func (a *API) handleDeleteSkill(w http.ResponseWriter, r *http.Request, u store.
 		writeErr(w, 400, "技能名称不合法")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	if err := workspace.DeleteSkill(root, name); err != nil {
 		writeErr(w, 400, "删除技能失败："+err.Error())
 		return

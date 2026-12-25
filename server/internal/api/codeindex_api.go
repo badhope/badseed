@@ -11,7 +11,6 @@ import (
 
 	"badseed.local/internal/codeindex"
 	"badseed.local/internal/store"
-	"badseed.local/internal/workspace"
 )
 
 func codeIndexDBPath(cfgDataDir string) string { return codeindex.DBPath(cfgDataDir) }
@@ -29,7 +28,10 @@ func codeIndexQueryInt(r *http.Request, key string, def int) int {
 }
 
 func (a *API) handleCodeIndexStatus(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	st, err := codeindex.Status(codeIndexDBPath(a.cfg.DataDir), root)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "读取代码索引状态失败：" + err.Error()})
@@ -66,7 +68,10 @@ func (a *API) handleCodeIndexBuild(w http.ResponseWriter, r *http.Request, u sto
 		opts.MaxFileSize = in.MaxFileSize
 	}
 	opts.Force = in.Force
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	rep, err := codeindex.BuildContext(r.Context(), codeIndexDBPath(a.cfg.DataDir), root, opts)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -90,7 +95,10 @@ func (a *API) handleCodeIndexSymbols(w http.ResponseWriter, r *http.Request, u s
 	if limit > 200 {
 		limit = 200
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	syms, err := codeindex.ListSymbols(codeIndexDBPath(a.cfg.DataDir), root, q, path, limit)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "查询代码符号失败：" + err.Error()})
@@ -116,7 +124,10 @@ func (a *API) handleCodeIndexRefs(w http.ResponseWriter, r *http.Request, u stor
 	if limit > 300 {
 		limit = 300
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	refs, err := codeindex.FindRefs(codeIndexDBPath(a.cfg.DataDir), root, name, path, limit)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "查询代码引用失败：" + err.Error()})
@@ -135,7 +146,10 @@ func (a *API) handleCodeIndexImports(w http.ResponseWriter, r *http.Request, u s
 	if limit > 300 {
 		limit = 300
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	imps, err := codeindex.ListImports(codeIndexDBPath(a.cfg.DataDir), root, path, module, limit)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "查询 import 失败：" + err.Error()})

@@ -55,16 +55,16 @@ func (a *API) handleAgentTaskVersionRestore(w http.ResponseWriter, r *http.Reque
 	root := agentTaskRoot(workspace.Root(a.cfg.DataDir, u.ID), task)
 	// 与任务回滚一致：主工作区只允许恢复最近一次任务的版本；独立工作树里的并行任务互不影响。
 	if task.Worktree == "" {
-		if latestID := a.st.LatestMainAgentTaskID(u.ID); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestMainAgentTaskID(u.ID, task.Workdir); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能恢复最近一次主工作区任务的版本，请先处理更新的主任务")
 			return
 		}
 	} else {
-		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Worktree) {
+		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Workdir, task.Worktree) {
 			writeErr(w, 409, "该工作树里还有任务正在运行，等结束后才能恢复版本")
 			return
 		}
-		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Worktree); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Workdir, task.Worktree); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能恢复该工作树里最近一次任务的版本，请先处理更新的任务")
 			return
 		}

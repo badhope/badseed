@@ -212,7 +212,10 @@ func resolveLSPServer(root, ext string) (LSPServerConfig, error) {
 }
 
 func (a *API) handleGetLSP(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	cfg, err := loadLSPConfig(root)
 	if err != nil {
@@ -235,7 +238,10 @@ func (a *API) handlePutLSP(w http.ResponseWriter, r *http.Request, u store.User)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	if _, err := workspace.WriteInternal(root, ".badseed/lsp.json", string(raw)+"\n"); err != nil {

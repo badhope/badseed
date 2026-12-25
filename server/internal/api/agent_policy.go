@@ -10,7 +10,10 @@ import (
 )
 
 func (a *API) handleGetPolicy(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	p, err := execpolicy.Load(root)
 	if err != nil {
@@ -37,7 +40,10 @@ func (a *API) handlePutPolicy(w http.ResponseWriter, r *http.Request, u store.Us
 		writeErr(w, 400, err.Error())
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	if _, err := workspace.WriteInternal(root, ".badseed/policy.json", string(raw)+"\n"); err != nil {

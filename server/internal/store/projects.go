@@ -10,6 +10,7 @@ type Project struct {
 	ID        string `json:"id"`
 	UserID    int64  `json:"-"`
 	Name      string `json:"name"`
+	Dir       string `json:"dir,omitempty"` // 项目独立工作目录（相对用户工作区根）；空表示兼容旧项目的共享主工作区
 	Threads   int    `json:"threads"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
@@ -17,7 +18,7 @@ type Project struct {
 
 func (s *Store) ListProjects(userID int64) ([]Project, error) {
 	rows, err := s.db.Query(`
-SELECT p.id, p.user_id, p.name, p.created_at, p.updated_at,
+SELECT p.id, p.user_id, p.name, COALESCE(p.dir,''), p.created_at, p.updated_at,
   (SELECT COUNT(*) FROM sessions s WHERE s.user_id=p.user_id AND s.project_id=p.id) AS threads
 FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 	if err != nil {
@@ -27,7 +28,7 @@ FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 	out := []Project{}
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.CreatedAt, &p.UpdatedAt, &p.Threads); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.CreatedAt, &p.UpdatedAt, &p.Threads); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -37,8 +38,8 @@ FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 
 func (s *Store) GetProject(userID int64, id string) (Project, error) {
 	var p Project
-	err := s.db.QueryRow(`SELECT id, user_id, name, created_at, updated_at FROM projects WHERE id=? AND user_id=?`, id, userID).
-		Scan(&p.ID, &p.UserID, &p.Name, &p.CreatedAt, &p.UpdatedAt)
+	err := s.db.QueryRow(`SELECT id, user_id, name, COALESCE(dir,''), created_at, updated_at FROM projects WHERE id=? AND user_id=?`, id, userID).
+		Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return p, errors.New("项目不存在")
 	}
@@ -59,8 +60,10 @@ func (s *Store) CreateProject(userID int64, name string) (Project, error) {
 		return Project{}, errors.New("已有同名项目")
 	}
 	now := time.Now().Unix()
-	p := Project{ID: NewID(), UserID: userID, Name: name, CreatedAt: now, UpdatedAt: now}
-	if _, err := s.db.Exec(`INSERT INTO projects(id, user_id, name, created_at, updated_at) VALUES(?,?,?,?,?)`, p.ID, p.UserID, p.Name, p.CreatedAt, p.UpdatedAt); err != nil {
+	id := NewID()
+	// 新项目默认拥有独立工作目录；目录名用项目 ID（稳定、无重名、不受改名影响），旧项目迁移后 dir 仍为空以保持共享主工作区兼容。
+	p := Project{ID: id, UserID: userID, Name: name, Dir: "projects/" + id, CreatedAt: now, UpdatedAt: now}
+	if _, err := s.db.Exec(`INSERT INTO projects(id, user_id, name, dir, created_at, updated_at) VALUES(?,?,?,?,?,?)`, p.ID, p.UserID, p.Name, p.Dir, p.CreatedAt, p.UpdatedAt); err != nil {
 		return Project{}, err
 	}
 	return p, nil
@@ -96,6 +99,13 @@ func (s *Store) DeleteProject(userID int64, id string) error {
 	_, _ = s.db.Exec(`UPDATE sessions SET project_id='' WHERE user_id=? AND project_id=?`, userID, id)
 	_, err := s.db.Exec(`DELETE FROM projects WHERE id=? AND user_id=?`, id, userID)
 	return err
+}
+
+// HasActiveAgentTaskInWorkdir 判断某个项目目录是否还有运行中的任务，避免删除项目/目录时误伤后台任务。
+func (s *Store) HasActiveAgentTaskInWorkdir(userID int64, workdir string) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM agent_tasks WHERE user_id=? AND COALESCE(workdir,'')=? AND status IN ('queued','running','waiting')`, userID, workdir).Scan(&n)
+	return n > 0
 }
 
 func (s *Store) SetSessionProject(userID int64, sessionID, projectID string) error {

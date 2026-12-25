@@ -28,7 +28,8 @@ type AgentTask struct {
 	BudgetSeconds     int          `json:"budget_seconds,omitempty"`
 	Role              string       `json:"role,omitempty"`
 	RolledBack        bool         `json:"rolled_back,omitempty"`
-	Worktree          string       `json:"worktree,omitempty"` // 并行任务使用的隔离工作树相对路径（空=主工作区）
+	Workdir           string       `json:"workdir,omitempty"`  // 项目独立工作目录（相对用户工作区根；空=主工作区）
+	Worktree          string       `json:"worktree,omitempty"` // 并行任务使用的隔离工作树相对路径（基于 Workdir，空=主工作区）
 	WorktreeMerged    bool         `json:"worktree_merged,omitempty"`
 	WorktreeDiscarded bool         `json:"worktree_discarded,omitempty"`
 	CreatedAt         int64        `json:"created_at"`
@@ -99,6 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_task ON agent_events(task_id, id);
 		`ALTER TABLE agent_tasks ADD COLUMN role TEXT NOT NULL DEFAULT 'general'`,
 		`ALTER TABLE agent_tasks ADD COLUMN specialty TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agent_tasks ADD COLUMN worktree TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE agent_tasks ADD COLUMN workdir TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agent_tasks ADD COLUMN worktree_merged INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN worktree_discarded INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN reasoning TEXT NOT NULL DEFAULT 'auto'`,
@@ -198,6 +200,12 @@ func (s *Store) SetAgentTaskBudget(taskID string, tokens int, costMicro int64, r
 	return err
 }
 
+// SetAgentTaskWorkdir 记录任务所属项目的独立工作目录（空=主工作区）。
+func (s *Store) SetAgentTaskWorkdir(taskID, workdir string) error {
+	_, err := s.db.Exec(`UPDATE agent_tasks SET workdir=? WHERE id=?`, workdir, taskID)
+	return err
+}
+
 // SetAgentTaskWorktree 记录并行任务使用的隔离工作树相对路径。
 func (s *Store) SetAgentTaskWorktree(taskID, worktree string) error {
 	_, err := s.db.Exec(`UPDATE agent_tasks SET worktree=? WHERE id=?`, worktree, taskID)
@@ -225,42 +233,42 @@ func (s *Store) MarkAgentTaskWorktreeDiscarded(taskID string, discarded bool) er
 }
 
 // HasActiveAgentTaskInWorktree 判断某个工作树上是否还有正在执行的任务，防止误删运行中的工作树。
-func (s *Store) HasActiveAgentTaskInWorktree(userID int64, worktree string) bool {
+func (s *Store) HasActiveAgentTaskInWorktree(userID int64, workdir, worktree string) bool {
 	var n int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM agent_tasks WHERE user_id=? AND worktree=? AND status IN ('queued','running','waiting')`, userID, worktree).Scan(&n)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM agent_tasks WHERE user_id=? AND COALESCE(workdir,'')=? AND worktree=? AND status IN ('queued','running','waiting')`, userID, workdir, worktree).Scan(&n)
 	return n > 0
 }
 
 // MarkWorktreeMerged 把同一工作树下的所有任务都标记为已合并（同一线程续写会共享一份工作树）。
-func (s *Store) MarkWorktreeMerged(userID int64, worktree string) error {
-	_, err := s.db.Exec(`UPDATE agent_tasks SET worktree_merged=1 WHERE user_id=? AND worktree=?`, userID, worktree)
+func (s *Store) MarkWorktreeMerged(userID int64, workdir, worktree string) error {
+	_, err := s.db.Exec(`UPDATE agent_tasks SET worktree_merged=1 WHERE user_id=? AND COALESCE(workdir,'')=? AND worktree=?`, userID, workdir, worktree)
 	return err
 }
 
 // MarkWorktreeDiscarded 把同一工作树下的所有任务都标记为已丢弃。
-func (s *Store) MarkWorktreeDiscarded(userID int64, worktree string) error {
-	_, err := s.db.Exec(`UPDATE agent_tasks SET worktree_discarded=1 WHERE user_id=? AND worktree=?`, userID, worktree)
+func (s *Store) MarkWorktreeDiscarded(userID int64, workdir, worktree string) error {
+	_, err := s.db.Exec(`UPDATE agent_tasks SET worktree_discarded=1 WHERE user_id=? AND COALESCE(workdir,'')=? AND worktree=?`, userID, workdir, worktree)
 	return err
 }
 
 // LatestWorktreeTaskID 返回某个独立工作树里最近一次任务的 ID（同一线程续写会共享同一工作树）。
-func (s *Store) LatestWorktreeTaskID(userID int64, worktree string) string {
+func (s *Store) LatestWorktreeTaskID(userID int64, workdir, worktree string) string {
 	var id string
-	_ = s.db.QueryRow(`SELECT id FROM agent_tasks WHERE user_id=? AND worktree=? ORDER BY rowid DESC LIMIT 1`, userID, worktree).Scan(&id)
+	_ = s.db.QueryRow(`SELECT id FROM agent_tasks WHERE user_id=? AND COALESCE(workdir,'')=? AND worktree=? ORDER BY rowid DESC LIMIT 1`, userID, workdir, worktree).Scan(&id)
 	return id
 }
 
 // ReusableWorktree 判断某个会话是否能沿用上一次未合并的独立工作树：
 // 仅当该会话最近一次任务就在独立工作树里、任务已结束、工作树未合并也未丢弃时返回其路径，否则返回空字符串。
-func (s *Store) ReusableWorktree(userID int64, sessionID string) string {
+func (s *Store) ReusableWorktree(userID int64, sessionID, workdir string) string {
 	if sessionID == "" {
 		return ""
 	}
 	var wt string
 	err := s.db.QueryRow(`SELECT worktree FROM agent_tasks
 WHERE id = (SELECT id FROM agent_tasks WHERE user_id=? AND session_id=? ORDER BY rowid DESC LIMIT 1)
-  AND user_id=? AND COALESCE(worktree,'')<>'' AND COALESCE(worktree_merged,0)=0 AND COALESCE(worktree_discarded,0)=0
-  AND status NOT IN ('queued','running','waiting')`, userID, sessionID, userID).Scan(&wt)
+  AND user_id=? AND COALESCE(workdir,'')=? AND COALESCE(worktree,'')<>'' AND COALESCE(worktree_merged,0)=0 AND COALESCE(worktree_discarded,0)=0
+  AND status NOT IN ('queued','running','waiting')`, userID, sessionID, userID, workdir).Scan(&wt)
 	if err != nil {
 		return ""
 	}
@@ -284,7 +292,7 @@ func (s *Store) ListAgentTasksBySpecialty(userID int64, specialty string, limit 
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	rows, err := s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND specialty=? ORDER BY rowid DESC LIMIT ?`, userID, specialty, limit)
+	rows, err := s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND specialty=? ORDER BY rowid DESC LIMIT ?`, userID, specialty, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +301,7 @@ func (s *Store) ListAgentTasksBySpecialty(userID int64, specialty string, limit 
 	for rows.Next() {
 		var t AgentTask
 		var rolled, merged, discarded, goal, offline int
-		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
 			return nil, err
 		}
 		t.RolledBack = rolled != 0
@@ -386,8 +394,8 @@ func (s *Store) GetAgentTask(userID int64, id string) (AgentTask, error) {
 	var t AgentTask
 	var rolled int
 	var merged, discarded, goal, offline int
-	err := s.db.QueryRow(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, callback_secret, callback_at, callback_error, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE id=? AND user_id=?`, id, userID).
-		Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.CallbackSecret, &t.CallbackAt, &t.CallbackError, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds)
+	err := s.db.QueryRow(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, callback_secret, callback_at, callback_error, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE id=? AND user_id=?`, id, userID).
+		Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.CallbackSecret, &t.CallbackAt, &t.CallbackError, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, errors.New("任务不存在")
 	}
@@ -410,9 +418,9 @@ func (s *Store) ListAgentTasks(userID int64, sessionID string, limit int, withEv
 	var rows *sql.Rows
 	var err error
 	if sessionID != "" {
-		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND session_id=? ORDER BY rowid ASC LIMIT ?`, userID, sessionID, limit)
+		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND session_id=? ORDER BY rowid ASC LIMIT ?`, userID, sessionID, limit)
 	} else {
-		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT ?`, userID, limit)
+		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT ?`, userID, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -422,7 +430,7 @@ func (s *Store) ListAgentTasks(userID int64, sessionID string, limit int, withEv
 	for rows.Next() {
 		var t AgentTask
 		var rolled, merged, discarded, goal, offline int
-		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
 			return nil, err
 		}
 		t.RolledBack = rolled != 0
@@ -443,11 +451,11 @@ func (s *Store) ListAgentTasks(userID int64, sessionID string, limit int, withEv
 	return out, nil
 }
 
-// LatestMainAgentTaskID 返回该用户最近一次在主工作区运行的任务 ID（不含独立工作树任务）。
-// 主工作区按用户共享，回滚/版本恢复的限制只应看主工作区任务，不能被互不影响的并行任务打断。
-func (s *Store) LatestMainAgentTaskID(userID int64) string {
+// LatestMainAgentTaskID 返回该用户在指定工作目录（项目）里最近一次主工作区任务 ID（不含独立工作树任务）。
+// 每个项目目录相互隔离，回滚/版本恢复的限制只应看同一目录下的主任务，不能被其他项目或并行任务打断。
+func (s *Store) LatestMainAgentTaskID(userID int64, workdir string) string {
 	var id string
-	_ = s.db.QueryRow(`SELECT id FROM agent_tasks WHERE user_id=? AND COALESCE(worktree,'')='' ORDER BY rowid DESC LIMIT 1`, userID).Scan(&id)
+	_ = s.db.QueryRow(`SELECT id FROM agent_tasks WHERE user_id=? AND COALESCE(workdir,'')=? AND COALESCE(worktree,'')='' ORDER BY rowid DESC LIMIT 1`, userID, workdir).Scan(&id)
 	return id
 }
 

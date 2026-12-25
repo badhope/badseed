@@ -59,21 +59,41 @@ func (a *API) handlePublishWorkspaceSite(w http.ResponseWriter, r *http.Request,
 		writeErr(w, 400, err.Error())
 		return
 	}
-	wsRoot := workspace.Root(a.cfg.DataDir, u.ID)
+	mainRoot := workspace.Root(a.cfg.DataDir, u.ID)
+	wsRoot, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(wsRoot)
 	dir, cleanDir, err := workspace.Resolve(wsRoot, sitePath)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	localPath := cleanDir
 	sitePath = cleanDir
+	titleBase := localPath
+	// 站点表里的 Path 统一存相对用户主工作区根的路径，项目内发布的站点自动带上项目目录前缀。
+	if wsRoot != mainRoot {
+		projRel, rerr := filepath.Rel(mainRoot, wsRoot)
+		if rerr != nil {
+			writeErr(w, 500, "解析项目目录失败")
+			return
+		}
+		projRel = filepath.ToSlash(projRel)
+		if sitePath == "." || sitePath == "" {
+			sitePath = projRel
+		} else {
+			sitePath = path.Join(projRel, sitePath)
+		}
+	}
 	if st, serr := os.Stat(dir); serr != nil || !st.IsDir() {
 		writeErr(w, 400, "站点目录不存在")
 		return
 	}
 	indexRel := "index.html"
-	if sitePath != "." && sitePath != "" {
-		indexRel = path.Join(sitePath, "index.html")
+	if localPath != "." && localPath != "" {
+		indexRel = path.Join(localPath, "index.html")
 	}
 	indexFull, _, ierr := workspace.Resolve(wsRoot, indexRel)
 	if ierr != nil {
@@ -86,10 +106,10 @@ func (a *API) handlePublishWorkspaceSite(w http.ResponseWriter, r *http.Request,
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
-		if sitePath == "." {
+		if titleBase == "." {
 			title = "我的网站"
 		} else {
-			title = path.Base(sitePath)
+			title = path.Base(titleBase)
 		}
 	}
 	if len([]rune(title)) > 60 {

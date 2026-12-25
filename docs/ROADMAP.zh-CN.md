@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-25  
-基线版本：`v1.7.0`  
+基线版本：`v1.8.0`  
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -19,6 +19,7 @@
 
 - 2026-12-25：M2-2 语义代码搜索已完成（v1.6.0）：在增量索引上新增代码块与 SQLite FTS5 全文索引，自实现中英文分词（camelCase/snake_case/路径 + 中文单字/二元组），关键词检索完全本地；新增 `codeindex search`（自然语言/关键词，结果带文件、行号、符号与片段）与 `embed`（用户自带 OpenAI 兼容 `/embeddings` 分批生成向量）；用户级 BYOK 设置默认关闭，开启后做关键词 + 向量混合检索，关闭、未生成向量或上游失败自动退回关键词；旧索引首次打开自动补建代码块；前端设置页新增「代码语义搜索」区；1 万文件首次索引约 3.5 秒、增量约 0.17 秒。
 
+- 2026-12-25：M2-5 多项目工作区已完成（v1.8.0）：复用既有 `projects` 表与 `workspace.Root`，新项目自动拥有 `projects/<项目ID>` 独立工作目录（旧项目保持共享主工作区兼容），`agent_tasks.workdir` 持久化项目绑定；文件、终端、Git、策略、hooks、插件、沙箱、LSP、工作区技能、代码索引、快照 diff/回滚/版本与站点发布全部按项目根隔离（`project_id` 参数优先、同源 Cookie 兜底，未归属项目拒绝）；并行工作树与最近主任务回滚按项目目录隔离；删除项目遇到运行中任务或用户文件会拒绝并保留产物；前端新增项目工作区切换器与当前工作目录提示，切换时清理旧产物/预览并防止过期响应覆盖；双项目并行任务、同线程续写、隔离与站点前缀测试全部通过。
 - 2026-12-25：M2-3 LSP 能力补齐已完成（v1.7.0）：在既有 `internal/lsp` 客户端和 `.badseed/lsp.json` 上新增 workspace/symbol、documentSymbol、rename、codeAction 与批量 references，codeAction 支持 resolve、executeCommand 与反向 workspace/applyEdit，落盘前做工作区边界与回滚保护；诊断增加文件级缓存并支持强制刷新；无 LSP 时符号/大纲复用 `codeindex` 回退；`format` 优先 LSP edits；6 类语言服务器目录与安装指引接入 API 和助手页配置向导（含一键安装入口）；写类 LSP 操作纳入审批、Plan 只读、提示注入确认与断点恢复保护；真实 gopls / typescript-language-server 验证 Go/TS 跨文件重命名与代码操作。
 
 ## 0. 结论先行
@@ -50,7 +51,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 形态 | Go 单二进制 + SQLite + React SPA + PWA | 单机部署轻，已有 Docker Compose / systemd / Nginx 模板 |
 | 智能体 | 原生工具循环、Plan 只读、审批、目标验收员、8 种角色、read/write 子智能体 | 不能并行派发多个子智能体；子智能体同步阻塞 |
 | 工具 | 文件读写/编辑/apply_patch、grep/glob、bash、terminal、git、websearch、webfetch、diagnose、lsp、format、repomap、skill、MCP | 缺浏览器、交互式 PTY、代码索引、Notebook 等 |
-| 工作区 | 每用户独立目录、bwrap 严格隔离、符号链接边界、快照/逐编辑版本/逐 hunk 回滚、worktree API、预览与站点发布 | 缺多项目工作区、网络策略、资源配额 |
+| 工作区 | 每用户独立目录、bwrap 严格隔离、符号链接边界、快照/逐编辑版本/逐 hunk 回滚、worktree API、预览与站点发布；多项目独立目录与项目切换器（v1.8.0） | 多项目、网络策略、资源配额均已补齐 |
 | 上下文 | 模型摘要压缩 + 确定性回退、cl100k/o200k tokenizer、usage 计费、BYOK 健康冷却 | 缺语义检索、代码库索引 |
 | 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills、Agent Plugins 1.0 专项市场 | 缺远程插件商店、签名与权限清单 |
 | 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、顺序工作流 | 缺 DAG/并行/条件/重试/事件触发 |
@@ -120,7 +121,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M2-2 ✅ | 语义代码搜索（v1.6.0 已完成） | 代码块 + SQLite FTS5 关键词检索（中文单字/二元组 + ASCII camelCase/snake_case/路径拆词，本地零联网），结果带文件/行号/区间/符号/片段；可选用户自带 embedding 模型（复用已保存模型来源的 OpenAI 兼容 `/embeddings`，默认关闭、BYOK）做向量 + 关键词混合检索，关闭/未向量化/失败自动退回关键词；`codeindex search` / `embed` 工具与设置页配置、测试、分批生成向量；向量为归一化 float32 BLOB 存独立索引库；旧索引自动补建代码块 | 复用 modernc SQLite FTS5（已验证支持 MATCH/bm25）与现有 BYOK 模型存储/SSRF 防护客户端；不引入额外向量库依赖 | `TestKeywordSearchChineseAndEnglish` 覆盖“登录限流在哪”返回 `auth/login.go` 行号与中文片段；关闭 embedding 仍可关键词检索；`TestHybridSearchByokEmbeddingLifecycle` 用伪 embedding 验证排序、回退与模型切换；API 测试用本地假 `/embeddings` 服务验证 BYOK/关闭不联网/失败回退；1 万文件首次约 3.5 秒、增量约 0.17 秒 |
 | M2-3 ✅ | LSP 能力补齐（v1.7.0 已完成） | 在既有 `internal/lsp` 与 `.badseed/lsp.json` 上新增 `workspace_symbol`、`document_symbols`、`rename`（prepareRename + 跨文件 WorkspaceEdit）、`code_action`（预览 / apply，支持 resolve、executeCommand 与反向 workspace/applyEdit，落盘边界校验与失败回滚）、批量 `references`（最多 30 位置、连接复用、排序去重）、诊断缓存（TTL 10 分钟、`refresh=true` 强制刷新）；`format` 优先 LSP edits；无 LSP 时复用 `codeindex` 回退符号/大纲；6 类服务器目录、手动安装指引、一键安装入口与助手页配置向导（已安装状态、填入推荐配置、高级 JSON）；写入型 LSP 调用纳入审批 / Plan 只读 / 提示注入确认 / 断点恢复保护 | 复用 `go.lsp.dev/jsonrpc2`、既有 LSP 客户端与 `.badseed/lsp.json`、`codeindex`；不新建第二套 LSP 或索引 | 真实 gopls 与 typescript-language-server 验证 Go/TS 跨文件 rename、组织 import 与新建文件 codeAction；未安装 server 时 API / 工具返回明确安装命令；`go vet`、全量 `go test`、前端 tsc 与构建通过 |
 | M2-4 ✅ | repomap 升级（v1.5.0 已完成） | 旧正则 `repomap` 已删除；改为自动增量更新索引后生成代码地图，含模块摘要、入口文件、测试映射、热点调用/常用依赖与文件符号地图，支持关键词（含正文命中）与子目录过滤 | 复用 M2-1 `codeindex` 索引 | 1 万文件索引后稳定生成；可按关键词/目录过滤；单次构建增量约 0.18 秒 |
-| M2-5 | 多项目工作区 | 用户可创建/切换多个项目目录，每个项目独立 `AGENTS.md`、策略、索引、依赖与产物；工作区 UI 项目切换器 | 复用 projects 表与 workspace.Root | 同一账号两个项目并行任务互不串文件；切换项目状态不混 |
+| M2-5 ✅ | 多项目工作区（v1.8.0 已完成） | 用户可创建/切换多个项目目录（`projects.dir = projects/<项目ID>`，旧项目 `dir=''` 兼容主工作区），每个项目独立 `AGENTS.md`、策略、hooks、插件、技能、LSP 配置、代码索引、快照/版本、产物与站点发布；`agent_tasks.workdir` 持久化项目目录，同线程续写继承；`project_id` 参数优先、Cookie `bs_ws_project` 兜底，未知项目拒绝；删除项目保护运行中任务与用户文件；工作区 UI 项目切换器与当前工作目录提示，切换时清空旧项目视图并防止旧响应覆盖 | 复用 projects 表、workspace.Root 与既有任务/工作树/索引机制，不新建第二套目录或索引 | 同一账号两个项目并行任务互不串文件；同线程续写不回落主工作区；切换项目状态不混；`go vet`、全量 `go test`、前端 tsc 与构建通过 |
 | M2-6 | Git 与协作闭环 | 补齐 fetch/pull/push（push 必须确认）、分支对比、PR/MR 草稿生成；优先通过 provider CLI/API（gh/glab 或 GitCode/Gitee API）做连接器，不在服务端保存明文密码 | 现有 git 工具 + 外部 CLI/API | 可查看分支差异、生成 PR 描述并推送；无凭据时给配置指引 |
 | M2-7 | 文件与差异体验 | 大文件/二进制/图片预览、diff 按文件折叠、hunk 评论已有基础上补批量接受/拒绝、冲突提示、删除文件恢复 | 现有 diff/version API | 修改 10 个文件后可逐文件复核并一键回滚；冲突有明确提示 |
 

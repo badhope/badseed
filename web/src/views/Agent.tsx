@@ -109,7 +109,16 @@ function checkpointResumeText(t: AgentTask, stages: TaskCheckpoint[]): string {
 type Project = {
   id: string
   name: string
+  dir?: string
   threads: number
+}
+
+// 当前工作区项目上下文：服务端优先读 project_id 参数，未显式传参的原始链接 / iframe / EventSource 靠这个同源 Cookie 识别项目目录。
+const WORKSPACE_PROJECT_COOKIE = "bs_ws_project"
+function setWorkspaceProjectCookie(projectId: string) {
+  if (typeof document === "undefined") return
+  if (projectId) document.cookie = `${WORKSPACE_PROJECT_COOKIE}=${encodeURIComponent(projectId)}; path=/; max-age=2592000; SameSite=Lax`
+  else document.cookie = `${WORKSPACE_PROJECT_COOKIE}=; path=/; max-age=0; SameSite=Lax`
 }
 
 type AgentRole = {
@@ -353,6 +362,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [renameVal, setRenameVal] = useState("")
   const [projects, setProjects] = useState<Project[]>([])
   const [projectFilter, setProjectFilter] = useState<"all" | "__none__" | string>("all")
+  // 真正生效的“当前工作区目录”：具体项目 id，或空字符串表示主工作区。
+  const [activeProjectId, setActiveProjectId] = useState("")
   const [isolated, setIsolated] = useState(false)
   const [mergeBusy, setMergeBusy] = useState("")
   const [discardBusy, setDiscardBusy] = useState("")
@@ -421,6 +432,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const agentTaRef = useRef<HTMLTextAreaElement | null>(null)
   const sheetDragYRef = useRef<number | null>(null)
   const filesSigRef = useRef("")
+  const filesReqSeqRef = useRef(0)
+  const runtimeReqSeqRef = useRef(0)
   const statusSigRef = useRef("")
   const agentDraftLoadedRef = useRef(false)
 
@@ -486,18 +499,40 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
 
   function selectSession(sid: string) {
     setSessionId(sid); setPreview(null); setPreviewFile(null); setLivePort(null); setPreviewWide(false); setPicking(false); setMobileExecOpen(false); setMobileProjectsOpen(false); setMobilePanelOpen(false); setErr(""); setNotice(""); setTaskDiff(null); setTaskDiffErr("")
+    const s = sessions.find((x) => x.session_id === sid)
+    if (s) {
+      const target = s.project_id || ""
+      if (target !== activeProjectId) setActiveProjectId(target)
+    }
+  }
+
+  // 项目切换器：切项目即切工作区根目录；当前会话不属于新目录时退出会话，避免把 A 项目的线程状态带进 B 项目。
+  function switchProject(value: string) {
+    setNotice(""); setMobileProjectsOpen(false)
+    setProjectFilter(value)
+    const target = value === "all" || value === "__none__" ? "" : value
+    setActiveProjectId(target)
+    const cur = sessions.find((x) => x.session_id === sessionId)
+    const curProj = cur?.project_id || ""
+    if (sessionId && curProj !== target) {
+      setSessionId(""); setTasks([]); statusSigRef.current = ""
+      setTaskDiff(null); setTaskDiffErr(""); setErr("")
+    }
   }
 
   async function createProject() {
-    const name = (await uiPrompt({ title: "新建项目", description: "项目用来把相关任务归到一组（比如「官网改版」），不是多个目录；并行工作树由「并行」开关单独控制。", placeholder: "项目名称", confirmText: "创建" }))?.trim()
+    const name = (await uiPrompt({ title: "新建项目", description: "每个项目有独立工作目录、AGENTS.md、策略、索引、技能与产物；创建后下方项目切换器会切到新项目。并行工作树仍由「并行」开关单独控制。", placeholder: "项目名称", confirmText: "创建" }))?.trim()
     if (!name) return
     setErr(""); setNotice("")
     try {
       const d = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name }) })
       await loadProjects()
+      setWorkspaceProjectCookie(d.project.id)
+      setActiveProjectId(d.project.id)
       setProjectFilter(d.project.id)
+      setSessionId(""); setTasks([]); statusSigRef.current = ""
       await loadSessions(sessQ, sessView, d.project.id)
-      setNotice(`已创建项目「${d.project.name}」`)
+      setNotice(`已创建项目「${d.project.name}」，已进入项目独立工作目录`)
     } catch (e: any) { setErr(e.message || "创建项目失败") }
   }
 
@@ -523,6 +558,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setErr(""); setNotice("")
     try {
       await api(`/api/projects/${cur.id}`, { method: "DELETE" })
+      setWorkspaceProjectCookie("")
+      if (activeProjectId === cur.id) { setActiveProjectId(""); setSessionId(""); setTasks([]); statusSigRef.current = "" }
       setProjectFilter("all")
       await Promise.all([loadProjects(), loadSessions(sessQ, sessView, "all")])
       setNotice(`已删除项目「${cur.name}」，其中的任务已回到未分组`)
@@ -609,8 +646,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   }
 
   async function loadFiles(force = false) {
+    const seq = ++filesReqSeqRef.current
     try {
       const d = await api<{ files: WFile[] }>("/api/workspace/files")
+      if (seq !== filesReqSeqRef.current) return // 丢弃切换项目前发出的旧目录响应，避免文件列表串项目
       const allFiles = d.files || []
       const skills = Array.from(new Set(allFiles.map((f) => {
         const m = f.path.match(/^skills\/([^/]+)\/SKILL\.md$/)
@@ -703,8 +742,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
         if (seed) localStorage.removeItem("bs_agent_seed")
         if (resume) localStorage.removeItem("bs_agent_resume")
       } catch { /* 忽略 */ }
-      const [, list] = await Promise.all([loadFiles(true), loadSessions(), loadProjects()])
+      const [list] = await Promise.all([loadSessions(), loadProjects()])
       const wantSession = (initialSessionId || "").trim()
+      const firstProject = list.find((x) => x.session_id === wantSession)?.project_id || list[0]?.project_id || ""
+      if (firstProject) setActiveProjectId(firstProject)
       if (wantSession) {
         setSessionId(wantSession)
         if (resume) {
@@ -731,6 +772,17 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       agentDraftLoadedRef.current = true
     })()
   }, [])
+
+  // 切换项目目录：同步 Cookie，清空上一个项目的文件/预览/差异，重新读取新目录的产物与运行状态。
+  useEffect(() => {
+    setWorkspaceProjectCookie(activeProjectId)
+    filesSigRef.current = ""
+    setFiles([]); setWorkspaceSkills([])
+    setPreview(null); setPreviewFile(null); setPreviewWide(false); setPicking(false); setLivePort(null)
+    setTaskDiff(null); setTaskDiffErr("")
+    void loadFiles(true)
+    void loadRuntime()
+  }, [activeProjectId])
 
   // 工作区任务描述草稿：长任务写一半刷新 / 误关页面后自动恢复。
   useEffect(() => {
@@ -815,7 +867,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setMobileExecOpen(false)
     setErr(""); setNotice("")
     try {
-      const projectId = projectFilter !== "all" && projectFilter !== "__none__" ? projectFilter : ""
+      const projectId = activeProjectId
       const d = await api<{ task: AgentTask; session_id: string }>("/api/agent/tasks", {
         method: "POST",
         body: JSON.stringify({
@@ -1100,11 +1152,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   }
 
   async function loadRuntime() {
+    const seq = ++runtimeReqSeqRef.current
     try {
       const d = await api<RuntimeInfo>("/api/workspace/runtime")
+      if (seq !== runtimeReqSeqRef.current) return // 丢弃切换项目前发出的旧目录状态
       setRt(d)
     } catch (e: any) {
-      setRtMsg(e?.message || "读取工作区运行状态失败")
+      if (seq === runtimeReqSeqRef.current) setRtMsg(e?.message || "读取工作区运行状态失败")
     }
   }
 
@@ -1466,10 +1520,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           <button className="btn small" onClick={() => void startNew()}>＋ 新任务</button>
         </div>
         <div className={`agent-mobile-projbar ${mobileProjectsOpen ? "open" : ""}`}>
-          <select className="input agent-sel agent-proj-jump" value={projectFilter} onChange={(e) => { setProjectFilter(e.target.value); setNotice(""); setMobileProjectsOpen(false) }} aria-label="按项目筛选任务（移动端）" title="按项目筛选任务">
-            <option value="all">全部项目</option>
-            <option value="__none__">未分组</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.threads}）</option>)}
+          <select className="input agent-sel agent-proj-jump" value={projectFilter} onChange={(e) => switchProject(e.target.value)} aria-label="切换项目工作区（移动端）" title="切换项目工作区">
+            <option value="all">全部任务 · 主工作区</option>
+            <option value="__none__">未分组 · 主工作区</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>项目目录：{p.name}（{p.threads}）</option>)}
           </select>
           <button type="button" className="btn ghost small" onClick={() => void createProject()} aria-label="新建项目（移动端）" title="新建项目"><IconPlus size={13} /></button>
           {projectFilter !== "all" && projectFilter !== "__none__" && (
@@ -1510,10 +1564,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
             <button className="btn ghost small" onClick={() => void loadSessions()} title="刷新任务记录"><IconRefresh size={13} /></button>
           </div>
           <div className="agent-side-projects">
-            <select className="agent-ctl agent-proj-sel" value={projectFilter} onChange={(e) => { setProjectFilter(e.target.value); setNotice("") }} aria-label="按项目筛选任务" title="按项目筛选任务">
-              <option value="all">全部项目</option>
-              <option value="__none__">未分组</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.threads}）</option>)}
+            <select className="agent-ctl agent-proj-sel" value={projectFilter} onChange={(e) => switchProject(e.target.value)} aria-label="切换项目工作区" title="切换项目工作区">
+              <option value="all">全部任务 · 主工作区</option>
+              <option value="__none__">未分组 · 主工作区</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>项目目录：{p.name}（{p.threads}）</option>)}
             </select>
             <button type="button" className="sess-act" onClick={() => void createProject()} title="新建项目" aria-label="新建项目"><IconPlus size={12} /></button>
             {projectFilter !== "all" && projectFilter !== "__none__" && (
@@ -1522,6 +1576,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 <button type="button" className="sess-act" onClick={() => void deleteProject()} title="删除项目" aria-label="删除项目"><IconTrash size={12} /></button>
               </>
             )}
+          </div>
+          <div className="agent-side-proj-now small muted" title="智能体的读写、终端、索引与策略都限定在当前目录内">
+            当前工作目录：<b>{activeProjectId ? (projects.find((p) => p.id === activeProjectId)?.name || "项目目录") : "主工作区"}</b>
+            {activeProjectId && <span> · {projects.find((p) => p.id === activeProjectId)?.dir || "独立目录"}</span>}
           </div>
           <div className="agent-side-search">
             <IconSearch size={13} />

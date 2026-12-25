@@ -82,7 +82,10 @@ func (a *API) handleWorkspacePreview(w http.ResponseWriter, r *http.Request, u s
 		writeErr(w, 400, "端口不合法")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	if !workspace.TerminalAllowsPreviewPort(root, port) {
 		writeErr(w, 403, "只能预览本工作区终端里检测到的本地端口；请先在终端启动服务（例如 npm run dev 或 python3 -m http.server 8000）")
 		return

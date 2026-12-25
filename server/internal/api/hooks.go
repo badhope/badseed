@@ -97,7 +97,10 @@ func loadWorkspaceHooks(root string) ([]WorkspaceHook, error) {
 }
 
 func (a *API) handleGetHooks(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	hooks, err := loadWorkspaceHooks(root)
 	if err != nil {
@@ -123,7 +126,10 @@ func (a *API) handlePutHooks(w http.ResponseWriter, r *http.Request, u store.Use
 		writeErr(w, 400, err.Error())
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	raw, _ := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
 	if _, err := workspace.WriteInternal(root, ".badseed/hooks.json", string(raw)+"\n"); err != nil {

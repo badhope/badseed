@@ -1241,7 +1241,7 @@ func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
 	return name == "lsp" && lspActionWrites(args)
 }
 
-func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool) []map[string]any {
+func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool, root string) []map[string]any {
 	sys := agentSystemPrompt
 	if role, ok := agentRoleByID(roleID); ok && role.Prompt != "" {
 		sys += "\n\n当前角色：" + role.Name + "\n" + role.Prompt
@@ -1260,7 +1260,6 @@ func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reason
 	if sandboxOffline {
 		sys += "\n\n当前任务已开启「断网严格模式」：命令与终端都在无外网网络命名空间内运行，websearch、webfetch 和工作区 MCP 浏览器等联网工具已被禁用；请不要尝试访问公网或调用这些工具，专注使用本地文件与离线命令完成任务。"
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
 	_ = workspace.SeedBuiltinSkills(root)
 	if raw, err := workspace.Read(root, "AGENTS.md", 1, 400); err == nil && strings.TrimSpace(raw) != "" {
 		sys += "\n\n工作区 AGENTS.md 里的项目约定（执行任务时必须遵守）：\n" + truncRunes(raw, 8000)
@@ -1617,7 +1616,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	if resumed {
 		msgs = savedCP.Messages
 	} else {
-		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline)
+		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline, root)
 		if planOnly {
 			if sys, ok := msgs[0]["content"].(string); ok {
 				msgs[0]["content"] = sys + "\n\n当前运行在「先规划」只读模式：你只能使用只读工具调研（ls / read / grep / glob / webfetch / diagnose / lsp / task / skill / todowrite），不能写文件、执行命令或调用 MCP。请读完相关文件和项目约定后，给出清晰、可执行的实施计划（步骤、涉及文件、验证方式），不要假装已经修改；用户确认后会切到自动或确认模式再执行。"
@@ -2421,15 +2420,15 @@ func (a *API) agentTaskMap(u store.User, t store.AgentTask) map[string]any {
 		// 同一线程续写会共享同一份工作树：工作树里有任务未结束时不能合并/丢弃/回滚；
 		// 回滚只允许该工作树里最近一次任务（旧任务快照之后可能已有新任务改动，回滚会误伤）。
 		alive := !t.WorktreeMerged && !t.WorktreeDiscarded
-		activeHere := a.st.HasActiveAgentTaskInWorktree(u.ID, t.Worktree)
-		latestHere := a.st.LatestWorktreeTaskID(u.ID, t.Worktree) == t.ID
+		activeHere := a.st.HasActiveAgentTaskInWorktree(u.ID, t.Workdir, t.Worktree)
+		latestHere := a.st.LatestWorktreeTaskID(u.ID, t.Workdir, t.Worktree) == t.ID
 		m["can_rollback"] = finished && !t.RolledBack && alive && snapshotReady && !activeHere && latestHere
 		m["can_merge_worktree"] = finished && alive && t.Status == "done" && !t.RolledBack && !activeHere
 		m["can_discard_worktree"] = finished && alive && !activeHere
 	} else {
 		// 主工作区按用户共享：只有该用户最近一次主任务且已结束才可以回滚，避免旧任务覆盖后续改动；
 		// 并行任务在独立工作树里运行，不会影响主工作区，因此不参与这里的“最近一次”判断。
-		latestID := a.st.LatestMainAgentTaskID(u.ID)
+		latestID := a.st.LatestMainAgentTaskID(u.ID, t.Workdir)
 		m["can_rollback"] = t.ID == latestID && finished && !t.RolledBack && snapshotReady
 	}
 	if lv, ok := agentLive.Load(t.ID); ok {
@@ -2604,23 +2603,38 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		}
 	}
 	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" {
+		// 在同一项目的线程里继续对话：请求未显式带 project_id 时也沿用会话已绑定的项目目录。
+		projectID = strings.TrimSpace(sess.ProjectID)
+	}
+	workdir := ""
 	if projectID != "" {
-		if _, perr := a.st.GetProject(u.ID, projectID); perr != nil {
+		proj, perr := a.st.GetProject(u.ID, projectID)
+		if perr != nil {
 			releaseQuota()
 			writeErr(w, 400, "项目不存在")
 			return
+		}
+		if proj.Dir != "" {
+			workdir, _ = cleanProjectRelDir(proj.Dir)
 		}
 	}
 	_, _ = a.st.AddMessage(sess.ID, "user", msg, "")
 	if projectID != "" {
 		_ = a.st.SetSessionProject(u.ID, sess.ID, projectID)
 	}
+	mainRoot := workspace.Root(a.cfg.DataDir, u.ID)
+	taskBase := projectDirRoot(mainRoot, workdir)
+	if err := workspace.EnsureRoot(taskBase); err != nil {
+		releaseQuota()
+		writeErr(w, 500, "项目工作目录不可用："+err.Error())
+		return
+	}
 	// 同一线程续写：必须在创建新任务之前查上一次任务，否则最新一条就是刚创建的 queued 任务本身。
-	wtMain := workspace.Root(a.cfg.DataDir, u.ID)
 	reuseWt := ""
 	if in.Isolated {
-		if cand := a.st.ReusableWorktree(u.ID, sess.ID); cand != "" {
-			if st, err := os.Stat(filepath.Join(wtMain, filepath.FromSlash(cand))); err == nil && st.IsDir() {
+		if cand := a.st.ReusableWorktree(u.ID, sess.ID, workdir); cand != "" {
+			if st, err := os.Stat(filepath.Join(taskBase, filepath.FromSlash(cand))); err == nil && st.IsDir() {
 				reuseWt = cand
 			}
 		}
@@ -2630,6 +2644,10 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		releaseQuota()
 		writeErr(w, 500, "创建任务失败")
 		return
+	}
+	if workdir != "" {
+		_ = a.st.SetAgentTaskWorkdir(task.ID, workdir)
+		task.Workdir = workdir
 	}
 	task.Reasoning = reasoning
 	task.Goal = in.Goal
@@ -2646,7 +2664,7 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		rel := reuseWt
 		if rel == "" {
 			var werr error
-			rel, werr = a.createParallelWorktree(wtMain, task.ID)
+			rel, werr = a.createParallelWorktree(taskBase, task.ID)
 			if werr != nil {
 				_ = a.st.UpdateAgentTaskStatus(task.ID, "error", "", "创建并行工作树失败："+werr.Error(), 0)
 				releaseQuota()
@@ -2760,16 +2778,16 @@ func (a *API) handleAgentTaskRollback(w http.ResponseWriter, r *http.Request, u 
 	// 主工作区按用户共享，而不是按会话隔离；只允许撤销该用户最近一次主任务，
 	// 否则旧会话的回滚快照会覆盖新会话刚产生的改动。独立工作树里的并行任务互不影响，可独立撤销。
 	if task.Worktree == "" {
-		if latestID := a.st.LatestMainAgentTaskID(u.ID); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestMainAgentTaskID(u.ID, task.Workdir); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能撤销最近一次主工作区任务的改动，请先处理更新的主任务")
 			return
 		}
 	} else {
-		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Worktree) {
+		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Workdir, task.Worktree) {
 			writeErr(w, 409, "该工作树里还有任务正在运行，等结束后才能撤销改动")
 			return
 		}
-		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Worktree); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Workdir, task.Worktree); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能撤销该工作树里最近一次任务的改动，请先处理更新的任务")
 			return
 		}
@@ -2821,7 +2839,10 @@ func (a *API) handleAgentTaskRollback(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (a *API) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	files, err := workspace.Tree(root, 600)
 	if err != nil {
 		writeErr(w, 500, "读取工作区失败")
@@ -2831,7 +2852,10 @@ func (a *API) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request, u sto
 }
 
 func (a *API) handleWorkspaceFile(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	rel := r.URL.Query().Get("path")
 	raw, clean, err := workspace.ReadRaw(root, rel)
 	if err != nil {

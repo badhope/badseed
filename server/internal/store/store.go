@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS usage_daily(user_id INTEGER NOT NULL, day TEXT NOT NU
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_projects_user ON projects(user_id, created_at);`)
+	_, _ = s.db.Exec(`ALTER TABLE projects ADD COLUMN dir TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sources TEXT NOT NULL DEFAULT ''`)
 	return err
 }

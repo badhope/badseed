@@ -12,7 +12,10 @@ import (
 
 // handleSandboxPolicy 读取/保存当前用户工作区沙箱策略（网络模式、白名单、CPU/内存/PID/时长/磁盘配额）。
 func (a *API) handleSandboxPolicy(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		policy, err := workspace.LoadSandboxPolicy(root)

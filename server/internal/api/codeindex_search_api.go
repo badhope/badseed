@@ -308,7 +308,10 @@ func (a *API) handleCodeIndexSearch(w http.ResponseWriter, r *http.Request, u st
 		writeJSON(w, 400, map[string]any{"error": "缺少查询内容 q"})
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	limit := codeIndexQueryInt(r, "limit", 8)
 	if limit > 30 {
 		limit = 30
@@ -380,7 +383,10 @@ func (a *API) handleCodeIndexEmbed(w http.ResponseWriter, r *http.Request, u sto
 		writeJSON(w, 400, map[string]any{"error": "尚未开启或未配置好向量检索：" + firstNonEmpty(eff.Reason, "请先到设置里开启并选择 embedding 模型")})
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	dbPath := codeIndexDBPath(a.cfg.DataDir)
 	// 先同步一次增量索引，确保对待向量化的文件是最新版本。
 	if _, err := codeindex.BuildContext(r.Context(), dbPath, root, codeindex.DefaultBuildOptions()); err != nil {

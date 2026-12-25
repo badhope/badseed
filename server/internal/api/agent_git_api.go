@@ -39,7 +39,10 @@ func lspToolStatus() map[string]any {
 }
 
 func (a *API) handleWorkspaceRuntime(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	worktrees := []workspace.GitWorktree{}
 	if st := workspace.GitStatus(root); st.IsRepo {
 		if list, err := workspace.GitWorktreeList(root); err == nil {
@@ -60,12 +63,18 @@ func (a *API) handleWorkspaceRuntime(w http.ResponseWriter, r *http.Request, u s
 }
 
 func (a *API) handleWorkspaceGitStatus(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	writeJSON(w, 200, workspace.GitStatus(root))
 }
 
 func (a *API) handleWorkspaceGitDiff(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	diff, err := workspace.GitDiff(root, r.URL.Query().Get("path"), r.URL.Query().Get("staged") == "1")
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -75,7 +84,10 @@ func (a *API) handleWorkspaceGitDiff(w http.ResponseWriter, r *http.Request, u s
 }
 
 func (a *API) handleWorkspaceGitLog(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	out, err := workspace.GitLog(root, limit)
 	if err != nil {
@@ -86,7 +98,10 @@ func (a *API) handleWorkspaceGitLog(w http.ResponseWriter, r *http.Request, u st
 }
 
 func (a *API) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	msg, err := workspace.GitInit(root)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -103,7 +118,10 @@ func (a *API) handleWorkspaceGitCommit(w http.ResponseWriter, r *http.Request, u
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	msg, err := workspace.GitCommit(root, body.Message, true)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -122,7 +140,10 @@ func (a *API) handleWorkspaceGitBranch(w http.ResponseWriter, r *http.Request, u
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	var msg string
 	var err error
 	if body.Action == "switch" {
@@ -146,10 +167,13 @@ func (a *API) handleWorkspaceGitWorktree(w http.ResponseWriter, r *http.Request,
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	if body.Action == "remove" {
 		rel := ".badseed/worktrees/" + strings.TrimSpace(body.Name)
-		if a.st.HasActiveAgentTaskInWorktree(u.ID, rel) {
+		if a.st.HasActiveAgentTaskInWorktree(u.ID, workdirForRoot(workspace.Root(a.cfg.DataDir, u.ID), root), rel) {
 			writeErr(w, 409, "有任务正在使用这个工作树，请先停止或等待任务结束")
 			return
 		}
@@ -170,7 +194,10 @@ func (a *API) handleWorkspaceGitWorktree(w http.ResponseWriter, r *http.Request,
 }
 
 func (a *API) handleWorkspaceTerminalsList(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	writeJSON(w, 200, map[string]any{"terminals": workspace.TerminalList(root)})
 }
 
@@ -186,7 +213,10 @@ func (a *API) handleWorkspaceTerminalStart(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	var (
 		info workspace.TerminalInfo
 		err  error
@@ -217,7 +247,10 @@ func (a *API) handleWorkspaceTerminalWrite(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 400, "缺少终端任务 id")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	info, err := workspace.TerminalWrite(root, strings.TrimSpace(body.ID), body.Data)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -241,7 +274,10 @@ func (a *API) handleWorkspaceTerminalResize(w http.ResponseWriter, r *http.Reque
 		writeErr(w, 400, "缺少终端任务 id")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	info, err := workspace.TerminalResize(root, strings.TrimSpace(body.ID), body.Cols, body.Rows)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -252,7 +288,10 @@ func (a *API) handleWorkspaceTerminalResize(w http.ResponseWriter, r *http.Reque
 
 // handleWorkspaceTerminalStream 用 SSE 实时推送 PTY 输出；支持 Last-Event 式 since 续传与断线重连。
 func (a *API) handleWorkspaceTerminalStream(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	since := int64(-1)
 	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
@@ -334,7 +373,10 @@ func (a *API) handleWorkspaceTerminalStream(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *API) handleWorkspaceTerminalOutput(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	id := r.URL.Query().Get("id")
 	off, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if off == 0 && r.URL.Query().Get("offset") == "" {
@@ -361,7 +403,10 @@ func (a *API) handleWorkspaceTerminalInput(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 400, "缺少终端任务 id")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	info, err := workspace.TerminalInput(root, strings.TrimSpace(body.ID), body.Input)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -378,7 +423,10 @@ func (a *API) handleWorkspaceTerminalStop(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, "请求格式不正确")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	info, err := workspace.TerminalStop(root, body.ID)
 	if err != nil {
 		writeErr(w, 404, err.Error())

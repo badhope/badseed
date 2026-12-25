@@ -92,7 +92,10 @@ func loadWorkspacePlugins(root string) ([]loadedPlugin, error) {
 }
 
 func (a *API) handleListPlugins(w http.ResponseWriter, r *http.Request, u store.User) {
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	entries, _ := os.ReadDir(pluginsDir(root))
 	out := []WorkspacePlugin{}
@@ -137,7 +140,10 @@ func (a *API) handleSavePlugin(w http.ResponseWriter, r *http.Request, u store.U
 		writeErr(w, 400, "插件需要定义 handle(event, ctx) 或 task_start / tool_before / tool_after / task_complete 中的一个函数")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	_ = workspace.EnsureRoot(root)
 	existing, _ := loadWorkspacePlugins(root)
 	if len(existing) >= 20 {
@@ -166,7 +172,10 @@ func (a *API) handleDeletePlugin(w http.ResponseWriter, r *http.Request, u store
 		writeErr(w, 400, "插件名称不合法")
 		return
 	}
-	root := workspace.Root(a.cfg.DataDir, u.ID)
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
 	path := filepath.Join(pluginsDir(root), name+".py")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		writeErr(w, 400, "删除插件失败："+err.Error())

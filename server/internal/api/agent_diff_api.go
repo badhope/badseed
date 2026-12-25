@@ -56,10 +56,10 @@ func (a *API) handleAgentTaskDiff(w http.ResponseWriter, r *http.Request, u stor
 	canRollback := false
 	if task.Worktree != "" {
 		alive := !task.WorktreeMerged && !task.WorktreeDiscarded
-		latestHere := a.st.LatestWorktreeTaskID(u.ID, task.Worktree) == task.ID
-		canRollback = finished && !task.RolledBack && alive && latestHere && !a.st.HasActiveAgentTaskInWorktree(u.ID, task.Worktree)
+		latestHere := a.st.LatestWorktreeTaskID(u.ID, task.Workdir, task.Worktree) == task.ID
+		canRollback = finished && !task.RolledBack && alive && latestHere && !a.st.HasActiveAgentTaskInWorktree(u.ID, task.Workdir, task.Worktree)
 	} else {
-		canRollback = a.st.LatestMainAgentTaskID(u.ID) == task.ID && finished && !task.RolledBack
+		canRollback = a.st.LatestMainAgentTaskID(u.ID, task.Workdir) == task.ID && finished && !task.RolledBack
 	}
 	writeJSON(w, 200, map[string]any{
 		"path":         clean,
@@ -101,16 +101,16 @@ func (a *API) handleAgentTaskRevertHunk(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if task.Worktree == "" {
-		if latestID := a.st.LatestMainAgentTaskID(u.ID); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestMainAgentTaskID(u.ID, task.Workdir); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能还原最近一次主工作区任务的改动，请先处理更新的主任务")
 			return
 		}
 	} else {
-		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Worktree) {
+		if a.st.HasActiveAgentTaskInWorktree(u.ID, task.Workdir, task.Worktree) {
 			writeErr(w, 409, "该工作树里还有任务正在运行，等结束后才能还原改动")
 			return
 		}
-		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Worktree); latestID != "" && latestID != task.ID {
+		if latestID := a.st.LatestWorktreeTaskID(u.ID, task.Workdir, task.Worktree); latestID != "" && latestID != task.ID {
 			writeErr(w, 400, "只能还原该工作树里最近一次任务的改动，请先处理更新的任务")
 			return
 		}
