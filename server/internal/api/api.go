@@ -211,6 +211,8 @@ func (a *API) Handler() http.Handler {
 
 func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/site/status", a.handleSiteStatus)
+	// 工作流 Webhook 入站触发是唯一无需登录的工作流接口，由地址令牌 + HMAC 签名 + 时间窗保护。
+	a.mux.HandleFunc("POST /api/workflow-hooks/{token}", a.handleWorkflowWebhook)
 	a.mux.HandleFunc("POST /api/try/chat", a.handleTryChat)
 	a.mux.HandleFunc("GET /s/{id}", a.handleSharePage)
 	a.mux.HandleFunc("GET /sites/{slug}", a.handleWorkspaceSitePage)
@@ -301,6 +303,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("PUT /api/workflows/{id}", a.loginOnly(a.handleWorkflowUpdate))
 	a.mux.HandleFunc("DELETE /api/workflows/{id}", a.loginOnly(a.handleWorkflowDelete))
 	a.mux.HandleFunc("POST /api/workflows/{id}/run", a.loginOnly(a.handleWorkflowRun))
+	a.mux.HandleFunc("POST /api/workflows/{id}/webhook/rotate", a.loginOnly(a.handleWorkflowWebhookRotate))
 	a.mux.HandleFunc("GET /api/workflow-runs", a.loginOnly(a.handleWorkflowRunsList))
 	a.mux.HandleFunc("GET /api/workflow-runs/{id}", a.loginOnly(a.handleWorkflowRunGet))
 	a.mux.HandleFunc("POST /api/workflow-runs/{id}/approve", a.loginOnly(a.handleWorkflowRunApprove))

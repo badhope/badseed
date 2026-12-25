@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -22,97 +23,169 @@ type Workflow struct {
 	Enabled     bool   `json:"enabled"`
 	InputSchema string `json:"input_schema,omitempty"`
 	MaxParallel int    `json:"max_parallel"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	Timezone    string `json:"timezone"`
+	// TriggerWatchIDs is a JSON array of watch IDs that trigger this workflow on RSS/page changes.
+	TriggerWatchIDs   string `json:"-"`
+	TriggerOnTaskDone bool   `json:"trigger_on_task_done"`
+	WebhookEnabled    bool   `json:"webhook_enabled"`
+	WebhookToken      string `json:"webhook_token,omitempty"`
+	WebhookSecret     string `json:"webhook_secret,omitempty"`
+	CreatedAt         int64  `json:"created_at"`
+	UpdatedAt         int64  `json:"updated_at"`
 }
 
 // WorkflowRun 是一次工作流执行；StepsJSON 保存每一步的状态、结果与任务 ID。
 type WorkflowRun struct {
-	ID           int64  `json:"id"`
-	WorkflowID   int64  `json:"workflow_id"`
-	UserID       int64  `json:"-"`
-	Status       string `json:"status"` // queued | running | waiting | done | error | cancelled
-	Input        string `json:"input"`
-	CurrentStep  int    `json:"current_step"`
-	WaitingStep  int    `json:"waiting_step"` // -1 表示没有待确认步骤
-	StepsJSON    string `json:"-"`
-	SessionID    string `json:"session_id"`
-	Error        string `json:"error"`
-	CreatedAt    int64  `json:"created_at"`
-	StartedAt    int64  `json:"started_at"`
-	FinishedAt   int64  `json:"finished_at"`
-	WorkflowName string `json:"workflow_name,omitempty"`
+	ID            int64  `json:"id"`
+	WorkflowID    int64  `json:"workflow_id"`
+	UserID        int64  `json:"-"`
+	Status        string `json:"status"` // queued | running | waiting | done | error | cancelled
+	Input         string `json:"input"`
+	CurrentStep   int    `json:"current_step"`
+	WaitingStep   int    `json:"waiting_step"` // -1 表示没有待确认步骤
+	StepsJSON     string `json:"-"`
+	SessionID     string `json:"session_id"`
+	Error         string `json:"error"`
+	CreatedAt     int64  `json:"created_at"`
+	StartedAt     int64  `json:"started_at"`
+	FinishedAt    int64  `json:"finished_at"`
+	TriggerSource string `json:"trigger_source"`
+	TriggerLabel  string `json:"trigger_label,omitempty"`
+	WorkflowName  string `json:"workflow_name,omitempty"`
 }
 
 func (s *Store) migrateWorkflows() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS workflows(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
   steps TEXT NOT NULL, schedule TEXT NOT NULL DEFAULT 'none', hour INTEGER NOT NULL DEFAULT 8, minute INTEGER NOT NULL DEFAULT 0,
-  next_at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  next_at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  input_schema TEXT NOT NULL DEFAULT '', max_parallel INTEGER NOT NULL DEFAULT 4,
+  timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai', webhook_enabled INTEGER NOT NULL DEFAULT 0,
+  webhook_token TEXT NOT NULL DEFAULT '', webhook_secret TEXT NOT NULL DEFAULT '',
+  trigger_watch_ids TEXT NOT NULL DEFAULT '[]', trigger_on_task_done INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_workflows_user ON workflows(user_id, id DESC);
 CREATE TABLE IF NOT EXISTS workflow_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, user_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
   input TEXT NOT NULL DEFAULT '', current_step INTEGER NOT NULL DEFAULT 0, waiting_step INTEGER NOT NULL DEFAULT -1,
   steps TEXT NOT NULL DEFAULT '[]', session_id TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0, finished_at INTEGER NOT NULL DEFAULT 0);
+  created_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0, finished_at INTEGER NOT NULL DEFAULT 0,
+  trigger_source TEXT NOT NULL DEFAULT 'manual', trigger_label TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user ON workflow_runs(user_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, id DESC);`)
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, id DESC);
+CREATE TABLE IF NOT EXISTS workflow_trigger_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  source TEXT NOT NULL, dedupe_key TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'claimed', run_id INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_trigger_dedupe ON workflow_trigger_events(workflow_id, source, dedupe_key);
+CREATE INDEX IF NOT EXISTS idx_workflow_trigger_wf ON workflow_trigger_events(workflow_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_trigger_created ON workflow_trigger_events(created_at);`)
 	if err != nil {
 		return err
 	}
-	// 旧库平滑升级：DAG 工作流增加输入 Schema 与并行上限，旧工作流保持默认值（4 路并行、不限制输入格式）。
+	// 旧库平滑升级：DAG/触发配置/运行来源列按需补齐，默认值保持旧工作流行为。
 	for _, q := range []string{
 		`ALTER TABLE workflows ADD COLUMN input_schema TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE workflows ADD COLUMN max_parallel INTEGER NOT NULL DEFAULT 4`,
+		`ALTER TABLE workflows ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai'`,
+		`ALTER TABLE workflows ADD COLUMN webhook_enabled INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workflows ADD COLUMN webhook_token TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workflows ADD COLUMN webhook_secret TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workflows ADD COLUMN trigger_watch_ids TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE workflows ADD COLUMN trigger_on_task_done INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workflow_runs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'`,
+		`ALTER TABLE workflow_runs ADD COLUMN trigger_label TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, _ = s.db.Exec(q)
 	}
+	_, _ = s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_workflows_webhook_token ON workflows(webhook_token) WHERE webhook_token != ''`)
 	return nil
 }
 
-func workflowNextAt(schedule string, hour, minute int, from time.Time) int64 {
-	if schedule == "none" || schedule == "" {
-		return 0
-	}
-	return NextAIJobRun(schedule, hour, minute, from)
-}
-
-const workflowCols = `id, user_id, name, description, steps, schedule, hour, minute, next_at, enabled, IFNULL(input_schema,''), IFNULL(max_parallel,4), created_at, updated_at`
+const workflowCols = `id, user_id, name, description, steps, schedule, hour, minute, next_at, enabled, IFNULL(input_schema,''), IFNULL(max_parallel,4), IFNULL(timezone,'Asia/Shanghai'), IFNULL(webhook_enabled,0), IFNULL(webhook_token,''), IFNULL(webhook_secret,''), IFNULL(trigger_watch_ids,'[]'), IFNULL(trigger_on_task_done,0), created_at, updated_at`
 
 func scanWorkflow(sc interface{ Scan(...any) error }) (Workflow, error) {
 	var w Workflow
-	var en int
-	err := sc.Scan(&w.ID, &w.UserID, &w.Name, &w.Description, &w.StepsJSON, &w.Schedule, &w.Hour, &w.Minute, &w.NextAt, &en, &w.InputSchema, &w.MaxParallel, &w.CreatedAt, &w.UpdatedAt)
+	var en, webhookEn, taskDone int
+	err := sc.Scan(&w.ID, &w.UserID, &w.Name, &w.Description, &w.StepsJSON, &w.Schedule, &w.Hour, &w.Minute, &w.NextAt, &en, &w.InputSchema, &w.MaxParallel, &w.Timezone, &webhookEn, &w.WebhookToken, &w.WebhookSecret, &w.TriggerWatchIDs, &taskDone, &w.CreatedAt, &w.UpdatedAt)
 	w.Enabled = en != 0
+	w.WebhookEnabled = webhookEn != 0
+	w.TriggerOnTaskDone = taskDone != 0
 	if w.MaxParallel <= 0 {
 		w.MaxParallel = 4
+	}
+	if strings.TrimSpace(w.Timezone) == "" {
+		w.Timezone = "Asia/Shanghai"
+	}
+	if strings.TrimSpace(w.TriggerWatchIDs) == "" {
+		w.TriggerWatchIDs = "[]"
 	}
 	return w, err
 }
 
-func (s *Store) AddWorkflow(userID int64, name, description, stepsJSON, schedule string, hour, minute int, inputSchema string, maxParallel int) (Workflow, error) {
-	now := time.Now()
-	next := workflowNextAt(schedule, hour, minute, now)
-	if maxParallel <= 0 {
-		maxParallel = 4
+// WorkflowParams are the editable workflow fields persisted by Create/UpdateWorkflow.
+type WorkflowParams struct {
+	Name                string
+	Description         string
+	StepsJSON           string
+	Schedule            string
+	Hour                int
+	Minute              int
+	InputSchema         string
+	MaxParallel         int
+	Timezone            string
+	TriggerWatchIDsJSON string
+	TriggerOnTaskDone   bool
+	WebhookEnabled      bool
+	WebhookToken        string
+	WebhookSecret       string
+}
+
+func normalizeWorkflowParams(in *WorkflowParams) {
+	if in.MaxParallel <= 0 {
+		in.MaxParallel = 4
 	}
-	res, err := s.db.Exec(`INSERT INTO workflows(user_id, name, description, steps, schedule, hour, minute, next_at, enabled, input_schema, max_parallel, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)`,
-		userID, name, description, stepsJSON, schedule, hour, minute, next, inputSchema, maxParallel, now.Unix(), now.Unix())
+	if strings.TrimSpace(in.Timezone) == "" {
+		in.Timezone = "Asia/Shanghai"
+	}
+	if strings.TrimSpace(in.TriggerWatchIDsJSON) == "" {
+		in.TriggerWatchIDsJSON = "[]"
+	}
+}
+
+func (s *Store) CreateWorkflow(userID int64, in WorkflowParams) (Workflow, error) {
+	normalizeWorkflowParams(&in)
+	now := time.Now()
+	next := NextWorkflowRun(in.Schedule, in.Hour, in.Minute, in.Timezone, now)
+	we, td := 0, 0
+	if in.WebhookEnabled {
+		we = 1
+	}
+	if in.TriggerOnTaskDone {
+		td = 1
+	}
+	res, err := s.db.Exec(`INSERT INTO workflows(user_id, name, description, steps, schedule, hour, minute, next_at, enabled, input_schema, max_parallel, timezone, webhook_enabled, webhook_token, webhook_secret, trigger_watch_ids, trigger_on_task_done, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)`,
+		userID, in.Name, in.Description, in.StepsJSON, in.Schedule, in.Hour, in.Minute, next, in.InputSchema, in.MaxParallel, in.Timezone, we, in.WebhookToken, in.WebhookSecret, in.TriggerWatchIDsJSON, td, now.Unix(), now.Unix())
 	if err != nil {
 		return Workflow{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Workflow{ID: id, UserID: userID, Name: name, Description: description, StepsJSON: stepsJSON, Schedule: schedule, Hour: hour, Minute: minute, NextAt: next, Enabled: true, InputSchema: inputSchema, MaxParallel: maxParallel, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}, nil
+	return Workflow{ID: id, UserID: userID, Name: in.Name, Description: in.Description, StepsJSON: in.StepsJSON, Schedule: in.Schedule, Hour: in.Hour, Minute: in.Minute, NextAt: next, Enabled: true, InputSchema: in.InputSchema, MaxParallel: in.MaxParallel, Timezone: in.Timezone, TriggerWatchIDs: in.TriggerWatchIDsJSON, TriggerOnTaskDone: in.TriggerOnTaskDone, WebhookEnabled: in.WebhookEnabled, WebhookToken: in.WebhookToken, WebhookSecret: in.WebhookSecret, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}, nil
 }
 
-func (s *Store) UpdateWorkflow(userID, id int64, name, description, stepsJSON, schedule string, hour, minute int, inputSchema string, maxParallel int) error {
+func (s *Store) UpdateWorkflow(userID, id int64, in WorkflowParams) error {
+	normalizeWorkflowParams(&in)
 	now := time.Now()
-	next := workflowNextAt(schedule, hour, minute, now)
-	if maxParallel <= 0 {
-		maxParallel = 4
+	next := NextWorkflowRun(in.Schedule, in.Hour, in.Minute, in.Timezone, now)
+	we, td := 0, 0
+	if in.WebhookEnabled {
+		we = 1
 	}
-	res, err := s.db.Exec(`UPDATE workflows SET name=?, description=?, steps=?, schedule=?, hour=?, minute=?, next_at=?, input_schema=?, max_parallel=?, updated_at=? WHERE id=? AND user_id=?`,
-		name, description, stepsJSON, schedule, hour, minute, next, inputSchema, maxParallel, now.Unix(), id, userID)
+	if in.TriggerOnTaskDone {
+		td = 1
+	}
+	res, err := s.db.Exec(`UPDATE workflows SET name=?, description=?, steps=?, schedule=?, hour=?, minute=?, next_at=?, input_schema=?, max_parallel=?, timezone=?, webhook_enabled=?, webhook_token=?, webhook_secret=?, trigger_watch_ids=?, trigger_on_task_done=?, updated_at=? WHERE id=? AND user_id=?`,
+		in.Name, in.Description, in.StepsJSON, in.Schedule, in.Hour, in.Minute, next, in.InputSchema, in.MaxParallel, in.Timezone, we, in.WebhookToken, in.WebhookSecret, in.TriggerWatchIDsJSON, td, now.Unix(), id, userID)
 	if err != nil {
 		return err
 	}
@@ -153,6 +226,7 @@ func (s *Store) DeleteWorkflow(userID, id int64) error {
 	if _, err := tx.Exec(`DELETE FROM workflow_runs WHERE workflow_id=? AND user_id=?`, id, userID); err != nil {
 		return err
 	}
+	_, _ = tx.Exec(`DELETE FROM workflow_trigger_events WHERE workflow_id=? AND user_id=?`, id, userID)
 	return tx.Commit()
 }
 
@@ -203,23 +277,29 @@ func (s *Store) AdvanceWorkflow(id int64, nextAt int64) {
 	_, _ = s.db.Exec(`UPDATE workflows SET next_at=?, updated_at=? WHERE id=?`, nextAt, time.Now().Unix(), id)
 }
 
-const workflowRunCols = `r.id, r.workflow_id, r.user_id, r.status, r.input, r.current_step, r.waiting_step, r.steps, r.session_id, r.error, r.created_at, r.started_at, r.finished_at, IFNULL(w.name,'')`
+const workflowRunCols = `r.id, r.workflow_id, r.user_id, r.status, r.input, r.current_step, r.waiting_step, r.steps, r.session_id, r.error, r.created_at, r.started_at, r.finished_at, IFNULL(r.trigger_source,'manual'), IFNULL(r.trigger_label,''), IFNULL(w.name,'')`
 
 func scanWorkflowRun(sc interface{ Scan(...any) error }) (WorkflowRun, error) {
 	var r WorkflowRun
-	err := sc.Scan(&r.ID, &r.WorkflowID, &r.UserID, &r.Status, &r.Input, &r.CurrentStep, &r.WaitingStep, &r.StepsJSON, &r.SessionID, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.WorkflowName)
+	err := sc.Scan(&r.ID, &r.WorkflowID, &r.UserID, &r.Status, &r.Input, &r.CurrentStep, &r.WaitingStep, &r.StepsJSON, &r.SessionID, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TriggerSource, &r.TriggerLabel, &r.WorkflowName)
+	if strings.TrimSpace(r.TriggerSource) == "" {
+		r.TriggerSource = "manual"
+	}
 	return r, err
 }
 
-func (s *Store) CreateWorkflowRun(userID, workflowID int64, input, sessionID string) (WorkflowRun, error) {
+func (s *Store) CreateWorkflowRun(userID, workflowID int64, input, sessionID, triggerSource, triggerLabel string) (WorkflowRun, error) {
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`INSERT INTO workflow_runs(workflow_id, user_id, status, input, session_id, steps, created_at) VALUES(?,?,?,?,?,?,?)`,
-		workflowID, userID, "queued", input, sessionID, "[]", now)
+	if strings.TrimSpace(triggerSource) == "" {
+		triggerSource = "manual"
+	}
+	res, err := s.db.Exec(`INSERT INTO workflow_runs(workflow_id, user_id, status, input, session_id, steps, created_at, trigger_source, trigger_label) VALUES(?,?,?,?,?,?,?,?,?)`,
+		workflowID, userID, "queued", input, sessionID, "[]", now, triggerSource, triggerLabel)
 	if err != nil {
 		return WorkflowRun{}, err
 	}
 	id, _ := res.LastInsertId()
-	return WorkflowRun{ID: id, WorkflowID: workflowID, UserID: userID, Status: "queued", Input: input, SessionID: sessionID, WaitingStep: -1, CreatedAt: now}, nil
+	return WorkflowRun{ID: id, WorkflowID: workflowID, UserID: userID, Status: "queued", Input: input, SessionID: sessionID, WaitingStep: -1, CreatedAt: now, TriggerSource: triggerSource, TriggerLabel: triggerLabel}, nil
 }
 
 func (s *Store) GetWorkflowRun(userID, id int64) (WorkflowRun, error) {

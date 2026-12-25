@@ -129,7 +129,7 @@ func TestWorkflowValidationAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := a.startWorkflowRun(u, wf, "")
+	run, err := a.startWorkflowRun(u, wf, "", "manual", "")
 	if err != nil {
 		t.Fatal(err)
 	}

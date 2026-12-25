@@ -57,6 +57,11 @@ type workflowInput struct {
 	Enabled     *bool          `json:"enabled,omitempty"`
 	InputSchema string         `json:"input_schema"`
 	MaxParallel int            `json:"max_parallel"`
+	Timezone    string         `json:"timezone"`
+	// Trigger configuration. TriggerWatchIDs lists RSS/page watches owned by the caller.
+	WebhookEnabled    bool    `json:"webhook_enabled"`
+	TriggerWatchIDs   []int64 `json:"trigger_watch_ids"`
+	TriggerOnTaskDone bool    `json:"trigger_on_task_done"`
 }
 
 var (
@@ -85,9 +90,21 @@ func normalizeWorkflowInput(in *workflowInput) error {
 	switch in.Schedule {
 	case "", "none":
 		in.Schedule = "none"
-	case "daily", "weekday", "weekly":
+	case "daily", "weekday", "workday", "weekly":
 	default:
-		return errors.New("定时方式只能是 none / daily / weekday / weekly")
+		return errors.New("定时方式只能是 none / daily / weekday / workday / weekly")
+	}
+	in.Timezone = strings.TrimSpace(in.Timezone)
+	if in.Timezone == "" {
+		in.Timezone = "Asia/Shanghai"
+	}
+	if len(in.Timezone) > 64 {
+		return errors.New("时区名称过长")
+	}
+	if _, tz, tzErr := store.WorkflowTimezone(in.Timezone); tzErr != nil {
+		return errors.New("时区不正确：请使用 IANA 时区名，例如 Asia/Shanghai")
+	} else {
+		in.Timezone = tz
 	}
 	if in.Hour < 0 || in.Hour > 23 || in.Minute < 0 || in.Minute > 59 {
 		return errors.New("定时时间的小时需在 0–23、分钟需在 0–59")
@@ -118,10 +135,21 @@ func workflowMap(w store.Workflow) map[string]any {
 	if maxParallel <= 0 {
 		maxParallel = 4
 	}
+	watchIDs := []int64{}
+	_ = json.Unmarshal([]byte(w.TriggerWatchIDs), &watchIDs)
+	if watchIDs == nil {
+		watchIDs = []int64{}
+	}
+	tz := w.Timezone
+	if strings.TrimSpace(tz) == "" {
+		tz = "Asia/Shanghai"
+	}
 	return map[string]any{
 		"id": w.ID, "name": w.Name, "description": w.Description, "steps": steps,
 		"schedule": w.Schedule, "hour": w.Hour, "minute": w.Minute, "next_at": w.NextAt,
-		"enabled": w.Enabled, "input_schema": w.InputSchema, "max_parallel": maxParallel,
+		"enabled": w.Enabled, "input_schema": w.InputSchema, "max_parallel": maxParallel, "timezone": tz,
+		"webhook_enabled": w.WebhookEnabled, "webhook_token": w.WebhookToken, "webhook_secret": w.WebhookSecret,
+		"trigger_watch_ids": watchIDs, "trigger_on_task_done": w.TriggerOnTaskDone,
 		"created_at": w.CreatedAt, "updated_at": w.UpdatedAt,
 	}
 }
@@ -137,6 +165,7 @@ func workflowRunMap(r store.WorkflowRun) map[string]any {
 		"input": r.Input, "current_step": r.CurrentStep, "waiting_step": r.WaitingStep, "steps": steps,
 		"session_id": r.SessionID, "error": r.Error, "created_at": r.CreatedAt,
 		"started_at": r.StartedAt, "finished_at": r.FinishedAt,
+		"trigger_source": r.TriggerSource, "trigger_label": r.TriggerLabel,
 	}
 }
 
@@ -184,6 +213,7 @@ func (a *API) handleWorkflowsList(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	runs, _ := a.st.ListWorkflowRuns(u.ID, 0, 30)
+	watches, _ := a.st.ListWatches(u.ID)
 	out := make([]map[string]any, 0, len(wfs))
 	for _, wf := range wfs {
 		out = append(out, workflowMap(wf))
@@ -192,7 +222,7 @@ func (a *API) handleWorkflowsList(w http.ResponseWriter, r *http.Request, u stor
 	for _, run := range runs {
 		runOut = append(runOut, workflowRunMap(run))
 	}
-	writeJSON(w, 200, map[string]any{"workflows": out, "runs": runOut})
+	writeJSON(w, 200, map[string]any{"workflows": out, "runs": runOut, "watches": watches})
 }
 
 func (a *API) handleWorkflowCreate(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -205,8 +235,28 @@ func (a *API) handleWorkflowCreate(w http.ResponseWriter, r *http.Request, u sto
 		writeErr(w, 400, err.Error())
 		return
 	}
+	normalized, verr := a.normalizeWorkflowWatchTriggers(u.ID, in.TriggerWatchIDs)
+	if verr != nil {
+		writeErr(w, 400, verr.Error())
+		return
+	}
+	in.TriggerWatchIDs = normalized
 	stepsJSON, _ := json.Marshal(in.Steps)
-	wf, err := a.st.AddWorkflow(u.ID, in.Name, in.Description, string(stepsJSON), in.Schedule, in.Hour, in.Minute, in.InputSchema, in.MaxParallel)
+	watchJSON, _ := json.Marshal(in.TriggerWatchIDs)
+	params := store.WorkflowParams{
+		Name: in.Name, Description: in.Description, StepsJSON: string(stepsJSON), Schedule: in.Schedule, Hour: in.Hour, Minute: in.Minute,
+		InputSchema: in.InputSchema, MaxParallel: in.MaxParallel, Timezone: in.Timezone, TriggerWatchIDsJSON: string(watchJSON),
+		TriggerOnTaskDone: in.TriggerOnTaskDone, WebhookEnabled: in.WebhookEnabled,
+	}
+	if in.WebhookEnabled {
+		token, secret, cerr := newWorkflowWebhookCreds()
+		if cerr != nil {
+			writeErr(w, 500, "生成 Webhook 凭据失败")
+			return
+		}
+		params.WebhookToken, params.WebhookSecret = token, secret
+	}
+	wf, err := a.st.CreateWorkflow(u.ID, params)
 	if err != nil {
 		writeErr(w, 500, "保存工作流失败")
 		return
@@ -233,8 +283,34 @@ func (a *API) handleWorkflowUpdate(w http.ResponseWriter, r *http.Request, u sto
 		writeErr(w, 400, err.Error())
 		return
 	}
+	existing, gerr := a.st.GetWorkflow(u.ID, id)
+	if gerr != nil {
+		writeErr(w, 404, "工作流不存在")
+		return
+	}
+	normalized, verr := a.normalizeWorkflowWatchTriggers(u.ID, in.TriggerWatchIDs)
+	if verr != nil {
+		writeErr(w, 400, verr.Error())
+		return
+	}
+	in.TriggerWatchIDs = normalized
 	stepsJSON, _ := json.Marshal(in.Steps)
-	if err := a.st.UpdateWorkflow(u.ID, id, in.Name, in.Description, string(stepsJSON), in.Schedule, in.Hour, in.Minute, in.InputSchema, in.MaxParallel); err != nil {
+	watchJSON, _ := json.Marshal(in.TriggerWatchIDs)
+	params := store.WorkflowParams{
+		Name: in.Name, Description: in.Description, StepsJSON: string(stepsJSON), Schedule: in.Schedule, Hour: in.Hour, Minute: in.Minute,
+		InputSchema: in.InputSchema, MaxParallel: in.MaxParallel, Timezone: in.Timezone, TriggerWatchIDsJSON: string(watchJSON),
+		TriggerOnTaskDone: in.TriggerOnTaskDone, WebhookEnabled: in.WebhookEnabled,
+		WebhookToken: existing.WebhookToken, WebhookSecret: existing.WebhookSecret,
+	}
+	if in.WebhookEnabled && strings.TrimSpace(params.WebhookToken) == "" {
+		token, secret, cerr := newWorkflowWebhookCreds()
+		if cerr != nil {
+			writeErr(w, 500, "生成 Webhook 凭据失败")
+			return
+		}
+		params.WebhookToken, params.WebhookSecret = token, secret
+	}
+	if err := a.st.UpdateWorkflow(u.ID, id, params); err != nil {
 		writeErr(w, 404, err.Error())
 		return
 	}
@@ -300,7 +376,7 @@ func (a *API) cancelWorkflowRun(u store.User, run store.WorkflowRun, reason stri
 	return run
 }
 
-func (a *API) startWorkflowRun(u store.User, wf store.Workflow, input string) (store.WorkflowRun, error) {
+func (a *API) startWorkflowRun(u store.User, wf store.Workflow, input, triggerSource, triggerLabel string) (store.WorkflowRun, error) {
 	steps, err := parseWorkflowSteps(wf.StepsJSON)
 	if err != nil || len(steps) == 0 {
 		return store.WorkflowRun{}, errors.New("工作流没有有效步骤")
@@ -313,7 +389,7 @@ func (a *API) startWorkflowRun(u store.User, wf store.Workflow, input string) (s
 		return store.WorkflowRun{}, errors.New("会话创建失败")
 	}
 	_ = a.st.RenameSession(u.ID, sess.ID, truncRunes("工作流 · "+wf.Name, 28))
-	run, err := a.st.CreateWorkflowRun(u.ID, wf.ID, input, sess.ID)
+	run, err := a.st.CreateWorkflowRun(u.ID, wf.ID, input, sess.ID, triggerSource, triggerLabel)
 	if err != nil {
 		return run, errors.New("创建运行记录失败")
 	}
@@ -350,11 +426,16 @@ func (a *API) handleWorkflowRun(w http.ResponseWriter, r *http.Request, u store.
 		writeErr(w, 400, "启动输入最多 4000 字")
 		return
 	}
-	run, err := a.startWorkflowRun(u, wf, in.Input)
+	outcome, err := a.triggerWorkflowRun(u, wf, in.Input, "manual", "", fmt.Sprintf("manual:%d", time.Now().UnixNano()), in.Input)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if outcome.Skipped {
+		writeErr(w, 409, outcome.Reason)
+		return
+	}
+	run := outcome.Run
 	run.WorkflowName = wf.Name
 	writeJSON(w, 200, map[string]any{"run": workflowRunMap(run), "session_id": run.SessionID})
 }
@@ -596,26 +677,18 @@ func (a *API) startWorkflows() {
 				continue
 			}
 			for _, wf := range due {
-				next := store.NextAIJobRun(wf.Schedule, wf.Hour, wf.Minute, time.Now().Add(time.Minute))
+				next := store.NextWorkflowRun(wf.Schedule, wf.Hour, wf.Minute, wf.Timezone, time.Now().Add(time.Minute))
 				a.st.AdvanceWorkflow(wf.ID, next)
 				u, uerr := a.st.GetUserByID(wf.UserID)
 				if uerr != nil {
 					continue
 				}
-				// 上一次定时运行还没结束时跳过，避免同一工作流叠跑。
-				recent, _ := a.st.ListWorkflowRuns(wf.UserID, wf.ID, 3)
-				busy := false
-				for _, rr := range recent {
-					if rr.Status == "queued" || rr.Status == "running" || rr.Status == "waiting" {
-						busy = true
-						break
-					}
-				}
-				if busy {
-					continue
-				}
-				if _, err := a.startWorkflowRun(u.User, wf, ""); err != nil {
-					log.Printf("[workflow] 定时启动失败 wf=%d: %v", wf.ID, err)
+				// 统一走触发收口：已有运行中/等待确认实例时跳过，并用到点时间作为幂等键避免重复调度。
+				outcome, terr := a.triggerWorkflowRun(u.User, wf, "", "schedule", store.WorkflowScheduleLabel(wf.Schedule), fmt.Sprintf("schedule:%d", wf.NextAt), "")
+				if terr != nil {
+					log.Printf("[workflow] 定时启动失败 wf=%d: %v", wf.ID, terr)
+				} else if outcome.Skipped && !outcome.Duplicate {
+					log.Printf("[workflow] 定时触发跳过 wf=%d: %s", wf.ID, outcome.Reason)
 				}
 			}
 		}

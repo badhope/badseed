@@ -106,6 +106,7 @@ func (a *API) checkOneWatch(wch store.Watch) {
 		seen := wch.LastSeen
 		if wch.LastValue != "" && wch.LastValue != fp && title != "" {
 			a.notifyUser(wch.UserID, fmt.Sprintf("订阅更新 · %s：%s", label, title), wch.Email)
+			a.dispatchWatchTrigger(wch, "订阅更新："+title)
 			seen = title
 		} else if seen == "" && title != "" {
 			seen = "最新：" + title
@@ -134,9 +135,11 @@ func (a *API) checkOneWatch(wch store.Watch) {
 		changed := wch.LastValue != "" && prevH != h
 		if changed && kw == "" {
 			a.notifyUser(wch.UserID, fmt.Sprintf("网页有变化 · %s", label), wch.Email)
+			a.dispatchWatchTrigger(wch, "检测到网页内容发生变化")
 			seen = "检测到变化：" + time.Now().Format("01-02 15:04")
 		} else if changed && kw != "" && hasKW && !strings.Contains(wch.LastValue, "|kw=1") {
 			a.notifyUser(wch.UserID, fmt.Sprintf("网页出现关键词「%s」 · %s", kw, label), wch.Email)
+			a.dispatchWatchTrigger(wch, "网页出现关键词「"+kw+"」")
 			seen = "出现关键词：" + kw + " · " + time.Now().Format("01-02 15:04")
 		} else if seen == "" {
 			if kw != "" && hasKW {

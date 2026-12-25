@@ -6,7 +6,7 @@ import {
 import { api } from "../api"
 import { Markdown } from "../components/Markdown"
 import { uiConfirm } from "../components/DialogHost"
-import { fmtDateTime } from "../utils"
+import { copyText, fmtDateTime } from "../utils"
 
 type StepDef = {
   id: string
@@ -33,9 +33,16 @@ type Workflow = {
   enabled: boolean
   input_schema?: string
   max_parallel?: number
+  timezone?: string
+  webhook_enabled?: boolean
+  webhook_token?: string
+  webhook_secret?: string
+  trigger_watch_ids?: number[]
+  trigger_on_task_done?: boolean
   created_at: number
   updated_at: number
 }
+type WatchInfo = { id: number; kind: string; label: string; url: string; last_seen?: string }
 type StepResult = {
   index: number
   id: string
@@ -50,8 +57,8 @@ type StepResult = {
   started_at?: number
   finished_at?: number
 }
-type Run = { id: number; workflow_id: number; workflow_name: string; status: string; input: string; current_step: number; waiting_step: number; steps: StepResult[]; session_id: string; error: string; created_at: number; started_at: number; finished_at: number }
-type Editor = { id?: number; name: string; description: string; schedule: string; hour: number; minute: number; enabled: boolean; input_schema: string; max_parallel: number; steps: StepDef[] }
+type Run = { id: number; workflow_id: number; workflow_name: string; status: string; input: string; current_step: number; waiting_step: number; steps: StepResult[]; session_id: string; error: string; created_at: number; started_at: number; finished_at: number; trigger_source?: string; trigger_label?: string }
+type Editor = { id?: number; name: string; description: string; schedule: string; hour: number; minute: number; enabled: boolean; input_schema: string; max_parallel: number; timezone: string; webhook_enabled: boolean; webhook_token: string; webhook_secret: string; trigger_watch_ids: number[]; trigger_on_task_done: boolean; steps: StepDef[] }
 type RunReply = { run?: Run }
 type DagPreview = { layers: StepDef[][]; error: string }
 type WorkflowTemplate = { key: string; title: string; tagline: string; meta: string; icon: typeof GitBranch; make: () => Editor }
@@ -62,7 +69,19 @@ const STEP_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 
 const STATUS_TEXT: Record<string, string> = { queued: "排队中", running: "执行中", waiting: "等待确认", done: "已完成", error: "失败", cancelled: "已停止", pending: "待执行", approved: "已确认" }
 const STEP_STATUS: Record<string, string> = { pending: "待执行", approved: "已确认", running: "执行中", done: "完成", error: "失败", cancelled: "已停止", skipped: "已跳过" }
-const SCHEDULE_TEXT: Record<string, string> = { none: "手动运行", daily: "每天", weekday: "工作日", weekly: "每周一" }
+const SCHEDULE_TEXT: Record<string, string> = { none: "手动运行", daily: "每天", weekday: "工作日", workday: "法定工作日", weekly: "每周一" }
+const TRIGGER_TEXT: Record<string, string> = { manual: "手动运行", schedule: "定时触发", webhook: "Webhook 入站", watch: "订阅 / 监控", task: "任务完成" }
+const TIMEZONE_OPTIONS: [string, string][] = [
+  ["Asia/Shanghai", "北京时间（UTC+8）"],
+  ["Asia/Hong_Kong", "香港（UTC+8）"],
+  ["Asia/Tokyo", "东京（UTC+9）"],
+  ["Asia/Singapore", "新加坡（UTC+8）"],
+  ["UTC", "UTC"],
+  ["Europe/London", "伦敦"],
+  ["America/New_York", "纽约"],
+  ["America/Los_Angeles", "洛杉矶"],
+]
+const TRIGGER_DEFAULTS = { timezone: "Asia/Shanghai", webhook_enabled: false, webhook_token: "", webhook_secret: "", trigger_watch_ids: [] as number[], trigger_on_task_done: false }
 
 function blankStep(id: string, deps: string[], index: number): StepDef {
   return { id, name: `步骤 ${index + 1}`, prompt: "", depends_on: deps }
@@ -71,7 +90,7 @@ function blankStep(id: string, deps: string[], index: number): StepDef {
 function emptyEditor(): Editor {
   return {
     name: "", description: "", schedule: "none", hour: 9, minute: 0, enabled: true,
-    input_schema: "", max_parallel: 4,
+    input_schema: "", max_parallel: 4, ...TRIGGER_DEFAULTS,
     steps: [{ id: "step-1", name: "收集与整理", prompt: "根据启动输入，先整理需要的资料与现状，输出一份清晰的要点清单。", depends_on: [] }],
   }
 }
@@ -86,7 +105,7 @@ const TEMPLATES: WorkflowTemplate[] = [
     make: () => ({
       name: "周报生产线", description: "把本周的工作记录整理成一份结构清晰的周报", schedule: "weekly", hour: 17, minute: 0, enabled: false,
       input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "本周主题" },\n    "notes": { "type": "string", "description": "零散的工作记录" }\n  },\n  "required": ["topic"]\n}',
-      max_parallel: 2,
+      max_parallel: 2, ...TRIGGER_DEFAULTS,
       steps: [
         {
           id: "gather", name: "整理素材", depends_on: [], retry: 1, timeout_seconds: 300,
@@ -112,7 +131,7 @@ const TEMPLATES: WorkflowTemplate[] = [
     icon: ShieldCheck,
     make: () => ({
       name: "审稿定稿", description: "起草、审阅并在确认后输出终稿", schedule: "none", hour: 9, minute: 0, enabled: true,
-      input_schema: "", max_parallel: 2,
+      input_schema: "", max_parallel: 2, ...TRIGGER_DEFAULTS,
       steps: [
         { id: "draft", name: "起草初稿", prompt: "根据启动输入 {{input}} 写一份 600–900 字的初稿，观点清晰，并有具体例子。", depends_on: [], retry: 1, timeout_seconds: 300 },
         { id: "review", name: "审阅意见", prompt: "审阅 {{steps.draft.output}}，列出事实风险、结构问题和可执行的修改建议。", depends_on: ["draft"], timeout_seconds: 300 },
@@ -129,7 +148,7 @@ const TEMPLATES: WorkflowTemplate[] = [
     make: () => ({
       name: "每日简报", description: "围绕一个主题整理当天的事实、观察与简报", schedule: "daily", hour: 8, minute: 30, enabled: false,
       input_schema: '{\n  "type": "object",\n  "properties": {\n    "topic": { "type": "string", "description": "今天想关注的主题" }\n  },\n  "required": ["topic"]\n}',
-      max_parallel: 2,
+      max_parallel: 2, ...TRIGGER_DEFAULTS,
       steps: [
         { id: "facts", name: "收集事实", prompt: "围绕 {{input}} 整理 5–8 条关键事实，标注每条的时间与来源，不要编造。", depends_on: [], retry: 1, timeout_seconds: 300 },
         { id: "angles", name: "提炼视角", prompt: "围绕 {{input}} 提出 3 个值得继续追踪的问题或观察角度。", depends_on: [], timeout_seconds: 300 },
@@ -280,6 +299,7 @@ function StepStateIcon({ status }: { status: string }) {
 export function Workflows() {
   const [workflows, setWorkflows] = useState<Workflow[]>([])
   const [runs, setRuns] = useState<Run[]>([])
+  const [watches, setWatches] = useState<WatchInfo[]>([])
   const [selected, setSelected] = useState<Run | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState("")
@@ -293,6 +313,9 @@ export function Workflows() {
   const [starting, setStarting] = useState(false)
   const [acting, setActing] = useState(false)
   const [openResult, setOpenResult] = useState<Record<number, boolean>>({})
+  const [rotating, setRotating] = useState(false)
+  const [showHookSecret, setShowHookSecret] = useState(false)
+  const [hookCopied, setHookCopied] = useState("")
   const selectedRef = useRef<Run | null>(null)
   const runSeq = useRef(0)
   const loadTaskSeq = useRef(0)
@@ -322,9 +345,10 @@ export function Workflows() {
   async function load(selectRunId?: number) {
     const seq = ++runSeq.current
     try {
-      const d = await api<{ workflows: Workflow[]; runs: Run[] }>("/api/workflows")
+      const d = await api<{ workflows: Workflow[]; runs: Run[]; watches?: WatchInfo[] }>("/api/workflows")
       if (seq !== runSeq.current) return
       setWorkflows(d.workflows || [])
+      setWatches(d.watches || [])
       const list = d.runs || []
       setRuns(list)
       const find = selectRunId ? list.find((r) => r.id === selectRunId) : (!selectedRef.current ? list[0] : null)
@@ -378,7 +402,7 @@ export function Workflows() {
   function startEditing(next: Editor) {
     baselineRef.current = JSON.stringify(next)
     setEditor(next)
-    setMsg(""); setEditErr(""); setIdDraft(null)
+    setMsg(""); setEditErr(""); setIdDraft(null); setShowHookSecret(false); setHookCopied("")
     window.setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 30)
   }
 
@@ -391,6 +415,9 @@ export function Workflows() {
       startEditing({
         id: w.id, name: w.name, description: w.description, schedule: w.schedule || "none", hour: w.hour, minute: w.minute,
         enabled: w.enabled, input_schema: w.input_schema || "", max_parallel: w.max_parallel || 4,
+        timezone: w.timezone || "Asia/Shanghai", webhook_enabled: !!w.webhook_enabled,
+        webhook_token: w.webhook_token || "", webhook_secret: w.webhook_secret || "",
+        trigger_watch_ids: [...(w.trigger_watch_ids || [])], trigger_on_task_done: !!w.trigger_on_task_done,
         steps: (w.steps || []).map((s) => ({ ...s, depends_on: [...(s.depends_on || [])] })),
       })
     } else startEditing(emptyEditor())
@@ -410,7 +437,7 @@ export function Workflows() {
       const ok = await uiConfirm({ title: "放弃未保存的修改？", description: "当前编辑内容尚未保存，关闭后会丢失。", confirmText: "放弃修改", danger: true })
       if (!ok) return
     }
-    setEditor(null); setIdDraft(null); setEditErr("")
+    setEditor(null); setIdDraft(null); setEditErr(""); setShowHookSecret(false); setHookCopied("")
   }
 
   function patchStep(i: number, patch: Partial<StepDef>) {
@@ -539,13 +566,15 @@ export function Workflows() {
         name: editor.name.trim(), description: editor.description.trim(), steps, schedule: editor.schedule,
         hour: editor.hour, minute: editor.minute, enabled: editor.enabled,
         input_schema: editor.input_schema.trim(), max_parallel: editor.max_parallel,
+        timezone: editor.timezone, webhook_enabled: editor.webhook_enabled,
+        trigger_watch_ids: editor.trigger_watch_ids, trigger_on_task_done: editor.trigger_on_task_done,
       })
       if (editor.id) {
         await api(`/api/workflows/${editor.id}`, { method: "PUT", body })
         setMsg("已保存工作流")
       } else {
-        await api("/api/workflows", { method: "POST", body })
-        setMsg("已创建工作流")
+        const created = await api<{ workflow?: Workflow }>("/api/workflows", { method: "POST", body })
+        setMsg(created.workflow?.webhook_enabled ? "已创建工作流；Webhook 地址与密钥已生成，可在「编辑」中复制" : "已创建工作流")
       }
       baselineRef.current = JSON.stringify(editor)
       setEditor(null)
@@ -554,6 +583,37 @@ export function Workflows() {
     } catch (e: any) {
       setEditErr(e?.message || "保存失败，请稍后重试"); focusEditError()
     } finally { setSaving(false) }
+  }
+
+  async function rotateWebhook() {
+    if (!editor?.id || rotating || saving || editorDirty) return
+    if (!(await uiConfirm({ title: "重新生成 Webhook 地址与密钥？", description: "旧地址和旧签名密钥会立即失效，外部调用方需要用新凭据重新配置。", confirmText: "重新生成", danger: true }))) return
+    setRotating(true); setErr("")
+    try {
+      const d = await api<{ workflow: Workflow }>(`/api/workflows/${editor.id}/webhook/rotate`, { method: "POST", body: "{}" })
+      const next: Editor = { ...editor, webhook_token: d.workflow.webhook_token || "", webhook_secret: d.workflow.webhook_secret || "" }
+      baselineRef.current = JSON.stringify(next)
+      setEditor(next)
+      setShowHookSecret(false); setHookCopied("")
+      setMsg("已重新生成 Webhook 地址与签名密钥")
+      await load()
+    } catch (e: any) {
+      setErr(e?.message || "重新生成失败，请稍后重试")
+    } finally { setRotating(false) }
+  }
+
+  function toggleWatchTrigger(id: number) {
+    if (!editor) return
+    const has = editor.trigger_watch_ids.includes(id)
+    setEditor({ ...editor, trigger_watch_ids: has ? editor.trigger_watch_ids.filter((x) => x !== id) : [...editor.trigger_watch_ids, id] })
+  }
+
+  function copyHook(field: string, text: string) {
+    void copyText(text).then((ok) => {
+      if (!ok) { setErr("复制失败，请手动选中复制"); return }
+      setHookCopied(field)
+      window.setTimeout(() => setHookCopied((cur) => cur === field ? "" : cur), 1600)
+    })
   }
 
   async function remove(w: Workflow) {
@@ -631,7 +691,7 @@ export function Workflows() {
           <span className="wf-hero-icon" aria-hidden="true"><GitBranch size={18} /></span>
           <div>
             <h3>工作流编排</h3>
-            <p className="small muted">把多步任务画成一张依赖图：并行、条件跳过、失败重试、超时中止和 JSON 校验；每一步沿用现有工具、审批、通知与配额。</p>
+            <p className="small muted">把多步任务画成一张依赖图：并行、条件跳过、失败重试、超时中止和 JSON 校验；可由手动、定时、Webhook、订阅监控或任务完成触发，沿用现有工具、审批、通知与配额。</p>
           </div>
         </div>
         <div className="wf-hero-side">
@@ -676,14 +736,92 @@ export function Workflows() {
             <label className="market-field"><span>目标说明</span><input className="input" maxLength={500} value={editor.description} placeholder="这套流程最终要产出什么" onChange={(e) => setEditor({ ...editor, description: e.target.value })} /></label>
             <label className="market-field"><span>定时方式</span>
               <select className="input" value={editor.schedule} onChange={(e) => setEditor({ ...editor, schedule: e.target.value })}>
-                <option value="none">手动运行</option><option value="daily">每天</option><option value="weekday">工作日</option><option value="weekly">每周一</option>
+                <option value="none">手动运行</option><option value="daily">每天</option><option value="weekday">周一至周五</option><option value="workday">中国法定工作日（含调休）</option><option value="weekly">每周一</option>
               </select>
             </label>
             {editor.schedule !== "none" && (
-              <label className="market-field"><span>触发时间（北京时间）</span>
-                <input className="input" type="time" value={`${String(editor.hour).padStart(2, "0")}:${String(editor.minute).padStart(2, "0")}`} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); setEditor({ ...editor, hour: isNaN(h) ? 9 : h, minute: isNaN(m) ? 0 : m }) }} />
-              </label>
+              <>
+                <label className="market-field"><span>触发时间（当地时区）</span>
+                  <input className="input" type="time" value={`${String(editor.hour).padStart(2, "0")}:${String(editor.minute).padStart(2, "0")}`} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); setEditor({ ...editor, hour: isNaN(h) ? 9 : h, minute: isNaN(m) ? 0 : m }) }} />
+                </label>
+                <label className="market-field"><span>时区</span>
+                  <select className="input" value={editor.timezone} onChange={(e) => setEditor({ ...editor, timezone: e.target.value })}>
+                    {TIMEZONE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {!TIMEZONE_OPTIONS.some(([value]) => value === editor.timezone) && <option value={editor.timezone}>{editor.timezone}</option>}
+                  </select>
+                </label>
+              </>
             )}
+          </div>
+          {editor.schedule === "workday" && <p className="wf-schedule-hint small muted">按国务院节假日安排计算：自动跳过法定节假日并识别调休上班日（内置 2025–2026 年官方日历，之后年份回退到周一至周五）。</p>}
+
+          <div className="wf-trigger-box">
+            <div className="wf-trigger-box-head">
+              <b>自动触发</b>
+              <small className="muted">手动运行始终可用；下面几种方式可以同时启用</small>
+            </div>
+            <div className="wf-trigger-opts">
+              <label className="wf-trigger-opt">
+                <input type="checkbox" checked={editor.webhook_enabled} onChange={(e) => setEditor({ ...editor, webhook_enabled: e.target.checked })} />
+                <span><b>Webhook 入站</b><small>外部系统用 POST 触发，地址令牌 + HMAC 验签</small></span>
+              </label>
+              <label className="wf-trigger-opt">
+                <input type="checkbox" checked={editor.trigger_on_task_done} onChange={(e) => setEditor({ ...editor, trigger_on_task_done: e.target.checked })} />
+                <span><b>任务完成时</b><small>工作区智能体任务完成后触发（不含工作流步骤）</small></span>
+              </label>
+            </div>
+            {editor.webhook_enabled && (
+              <div className="wf-hook-panel">
+                {editor.webhook_token ? (
+                  <>
+                    <div className="wf-hook-row">
+                      <span className="wf-hook-label">入站地址</span>
+                      <code className="wf-hook-value">{typeof window !== "undefined" ? `${window.location.origin}/api/workflow-hooks/${editor.webhook_token}` : `/api/workflow-hooks/${editor.webhook_token}`}</code>
+                      <div className="wf-hook-btns">
+                        <button type="button" className="btn small" onClick={() => copyHook("url", `${window.location.origin}/api/workflow-hooks/${editor.webhook_token}`)}>{hookCopied === "url" ? "已复制" : "复制地址"}</button>
+                      </div>
+                    </div>
+                    <div className="wf-hook-row">
+                      <span className="wf-hook-label">签名密钥</span>
+                      <code className="wf-hook-value wf-hook-secret">{showHookSecret ? editor.webhook_secret : "•".repeat(24)}</code>
+                      <div className="wf-hook-btns">
+                        <button type="button" className="btn small ghost" onClick={() => setShowHookSecret((v) => !v)}>{showHookSecret ? "隐藏" : "显示"}</button>
+                        <button type="button" className="btn small" onClick={() => copyHook("secret", editor.webhook_secret)}>{hookCopied === "secret" ? "已复制" : "复制密钥"}</button>
+                      </div>
+                    </div>
+                    <div className="wf-hook-foot">
+                      <details className="wf-hook-help">
+                        <summary>签名与幂等说明</summary>
+                        <p>请求头带 <code>X-Badseed-Timestamp</code>（Unix 秒，5 分钟内有效）与 <code>X-Badseed-Signature: sha256=&lt;hex(HMAC_SHA256(secret, timestamp + "." + 原始请求体))&gt;</code>。建议同时带 <code>X-Badseed-Delivery</code>（或 <code>Idempotency-Key</code>），同一个键重复回调只执行一次；请求体最长 64 KB，会原样作为启动输入。</p>
+                      </details>
+                      {editor.id && <button type="button" className="btn small ghost wf-hook-rotate" disabled={editorDirty || rotating || saving} title={editorDirty ? "请先保存当前修改，再重新生成" : "旧地址与旧密钥会立即失效"} onClick={() => void rotateWebhook()}>{rotating ? "生成中…" : "重新生成地址与密钥"}</button>}
+                    </div>
+                  </>
+                ) : (
+                  <small className="muted">保存后生成专属入站地址与签名密钥；保存后再次点「编辑」即可复制。</small>
+                )}
+              </div>
+            )}
+            <div className="wf-watch-box">
+              <div className="wf-watch-head">
+                <b>订阅 / 监控更新时</b>
+                <small className="muted">RSS 新条目、网页变化或命中关键词时触发</small>
+              </div>
+              {watches.length === 0 ? (
+                <small className="muted">还没有订阅或监控，可到「订阅与监控」页签添加。</small>
+              ) : (
+                <div className="wf-watch-list">
+                  {watches.map((wch) => {
+                    const on = editor.trigger_watch_ids.includes(wch.id)
+                    return (
+                      <button type="button" key={wch.id} className={`wf-dep-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => toggleWatchTrigger(wch.id)} title={wch.url}>
+                        {on ? "✓ " : ""}{wch.kind === "rss" ? "RSS" : "网页"} · {wch.label || wch.url}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           <details className="wf-step-adv wf-workflow-adv">
@@ -853,6 +991,8 @@ export function Workflows() {
               const latest = runs.find((r) => r.workflow_id === w.id)
               const activeCard = editor?.id === w.id || runFor === w.id || selected?.workflow_id === w.id
               const inputSample = w.input_schema ? schemaExample(w.input_schema) : ""
+              const watchCount = (w.trigger_watch_ids || []).length
+              const hasTriggers = !!w.webhook_enabled || watchCount > 0 || !!w.trigger_on_task_done
               return (
                 <article className={`card wf-card ${activeCard ? "is-current" : ""}`} key={w.id}>
                   <div className="wf-card-head">
@@ -865,9 +1005,16 @@ export function Workflows() {
                     </span>
                   </div>
                   <div className="wf-card-meta small muted">
-                    <span>{w.steps.length} 步 · 最多并行 {w.max_parallel || 4} 步{w.input_schema ? " · 启动输入有 Schema" : ""}</span>
+                    <span>{w.steps.length} 步 · 最多并行 {w.max_parallel || 4} 步{w.input_schema ? " · 启动输入有 Schema" : ""}{w.schedule !== "none" && w.timezone && w.timezone !== "Asia/Shanghai" ? ` · ${w.timezone}` : ""}</span>
                     {latest && <span className={`wf-last-run ${latest.status}`}>最近 · {STATUS_TEXT[latest.status] || latest.status} · {fmtDateTime(latest.created_at)}</span>}
                   </div>
+                  {hasTriggers && (
+                    <div className="wf-trigger-tags">
+                      {w.webhook_enabled && <span className="wf-trigger-tag hook">Webhook 入站</span>}
+                      {watchCount > 0 && <span className="wf-trigger-tag">监控触发 · {watchCount} 项</span>}
+                      {w.trigger_on_task_done && <span className="wf-trigger-tag">任务完成触发</span>}
+                    </div>
+                  )}
                   <div className="wf-card-steps">
                     {(w.steps || []).map((s) => {
                       const roots = (s.depends_on || []).length === 0
@@ -938,6 +1085,9 @@ export function Workflows() {
                   {runActive(selected) && <span className="small muted sr-poll">自动刷新中…</span>}
                 </div>
                 {selected.input && <div className="small muted wf-input-note">启动输入：{selected.input}</div>}
+                {(selected.trigger_source || selected.trigger_label) && (
+                  <div className="small muted wf-trigger-note">触发方式：{TRIGGER_TEXT[selected.trigger_source || "manual"] || selected.trigger_source}{selected.trigger_label ? ` · ${selected.trigger_label}` : ""}</div>
+                )}
                 {selectedStats && selectedStats.total > 0 && (
                   <div className="wf-progress">
                     <div className="wf-progress-track" role="progressbar" aria-label="步骤完成进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={selectedStats.pct}><i style={{ width: `${selectedStats.pct}%` }} /></div>

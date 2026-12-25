@@ -1585,6 +1585,8 @@ func (a *API) notifyAgentTaskFinished(u store.User, task store.AgentTask, status
 			summary = firstLine(result, 70)
 		}
 		a.notifyUserTo(u.ID, "工作区任务已完成："+summary, "/tasks", false)
+		// 工作区任务完成后触发绑定了「任务完成」的工作流；工作流步骤任务在上方已排除，避免递归。
+		go a.dispatchTaskDoneTrigger(u.ID, task, result)
 		return
 	}
 	reason := firstLine(errText, 90)
@@ -2022,6 +2024,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 		_ = a.st.UpdateAgentTaskStatus(task.ID, "done", result, "", rounds)
 		go a.deliverTaskCallback(u.ID, task.ID)
+		go a.dispatchTaskDoneTrigger(u.ID, task, result)
 		if a.cfg.MemoryAuto {
 			go a.extractMemory(u.ID, task.Prompt, result)
 		}
