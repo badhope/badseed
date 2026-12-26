@@ -29,7 +29,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.22.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.23.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -39,7 +39,8 @@
 - **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；**远程工作区**通过 SSH 接入服务器目录（AES-256-GCM 加密凭据、主机指纹固定校验、SFTP 浏览/编辑/拉取推送、冲突保护、远程命令、交互式 PTY 终端与端口预览），支持直接 SSH 主机、经 SSH 宿主接入的 Docker 容器与 WSL 发行版，并可用本机 Docker Engine API 直连（unix socket / 127.0.0.1 回环）或本机 WSL 传输（仅管理员或显式开关，复用同一套连接/绑定/文件/同步/PTY/智能体 `remote` 工具）；拉取后复用本地索引、检索与统一会话；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
 - **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成、图片生成（`/images/generations`）与实时语音对话（Realtime WebSocket）都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
-- **手机和电脑都当主力**：响应式布局、抽屉导航、44px 触控目标、PWA 离线阅读最近对话、断网补发队列。
+- **看上去也像一件作品**：全站换用 **Nocturne Seed（暗夜种子图书馆）** 视觉系统——深林墨绿底、暖米纸张内容面板、荧光嫩芽绿强调与植物种子/根系蚀刻，宋体编辑式标题、等宽索引与编号侧栏；登录页、对话首页、纸张回答卡、工作区、资料库、自动化、远程工作区、设置、公开协议页与移动端统一，默认「深林墨夜」并提供「晨雾纸光」备选主题。
+- **手机和电脑都当主力**：响应式布局、抽屉导航、胶囊快捷底栏、44px 触控目标、PWA 离线阅读最近对话与断网补发队列。
 - **开源自托管**：Go + SQLite 单二进制，前端静态构建，一个数据目录就能跑；适合放到自己的服务器或 NAS。
 
 ## 功能总览
@@ -54,14 +55,14 @@
 | ⏰ 自动化 | 定时提醒 / 重复规则 / `.ics` 导出、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、启动输入与输出 JSON Schema、独立步骤上下文、`{{steps.id.output}}` 引用、人工确认、定时 / Webhook 入站 / RSS 与网页监控 / 任务完成触发、每流程时区与中国法定工作日历、步骤独立执行日志与耗时/模型/Token/费用统计、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与可移植文档（badseed.workflow/v1 JSON/YAML 导入导出、搜索与分类模板库、导入预览/重名建议、导出不含凭据，v1.14.0））、站内通知（未读筛选、按天分组、单条/全部标为已读、角标同步，v1.19.0）、Web Push、Webhook |
 | 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉（←/→、j/k、S、Esc 快捷键）、批量班级批改、XLSX 导出、家长分享；**题库模板 JSON 导出/导入共享**（`badseed.exam-bank/v1`，导入校验与重名后缀，导出不含账号信息）与**班级/学科跨考试成绩趋势**（平均得分率、及格率、优秀率、首末变化，按学科/班级筛选，点击柱子切换考试，v1.19.0） |
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
-| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
+| ⚙️ 设置与能力 | **Nocturne Seed 全站视觉**（v1.23.0 全站焕新，支持「深林墨夜」默认主题与「晨雾纸光」浅色主题）、账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0） |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
 
 ## 界面预览
 
-> 截图取自线上真实界面，桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
+> 截图取自 v1.23.0 线上真实界面（Nocturne Seed 暗夜种子图书馆视觉），桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
 
 | 桌面首页 | 能力自检（逐项真实测试） |
 | --- | --- |

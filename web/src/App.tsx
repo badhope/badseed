@@ -621,8 +621,8 @@ export default function App() {
 
   useEffect(() => {
     // 主题：上线前先把上次的选择套上
-    const th = localStorage.getItem("bs_theme") || "light"
-    if (th === "dark") document.documentElement.dataset.theme = "dark"
+    const th = localStorage.getItem("bs_theme") || "dark"
+    document.documentElement.dataset.theme = th === "light" ? "light" : "dark"
     const path = window.location.pathname.replace(/\/+$/, "") || "/"
     // 公开页面不探测登录态，避免匿名访问时产生无谓的未登录请求
     if (/^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) {
@@ -959,6 +959,7 @@ export default function App() {
           </div>
           <button type="button" className="rail-recent-all" onClick={openAllHistory}>管理全部对话</button>
         </div>}
+        <div className="rail-signature" aria-hidden="true">PLANTS / KNOWLEDGE<br />NOCTURNE SEED · FIELD NOTES 01</div>
         <div className="rail-bottom">
           <button type="button" className="rail-btn rail-cmd-btn" onClick={() => mobileGo(() => setPaletteOpen(true))} title="搜索与命令（Ctrl+K）" aria-label="打开命令面板"><IconSearch size={16} /><span className="rail-lbl">搜索与命令</span><span className="rail-cmd-kbd" aria-hidden="true">⌘K</span></button>
           <button type="button" className="rail-btn rail-feedback-entry" onClick={() => { setAccountMenuOpen(false); mobileGo(openFeedback) }} title="问题反馈 · 提交故障、建议或疑问" aria-label="问题反馈"><IconFeedback size={16} /><span className="rail-lbl">问题反馈</span></button>
@@ -987,9 +988,17 @@ export default function App() {
           </div>
         </div>
       </aside>
+      {view !== "chat" && view !== "agent" && view !== "settings" && (
+        <nav className="mobile-dock" aria-label="快捷导航">
+          <button type="button" onClick={() => mobileGo(() => setView("chat"))} aria-label="底部导航：对话"><IconChat size={18} aria-hidden="true" /><span>对话</span></button>
+          <button type="button" className={view === "library" ? "on" : ""} onClick={() => mobileGo(() => setView("library"))} aria-label="底部导航：资料库"><IconFolder size={18} aria-hidden="true" /><span>资料库</span></button>
+          <button type="button" className={view === "automation" ? "on" : ""} onClick={() => mobileGo(() => { setAutoTab(unread > 0 ? "notifs" : "reminders"); setView("automation") })} aria-label="底部导航：自动化"><IconBell size={18} aria-hidden="true" /><span>自动化</span></button>
+          <button type="button" onClick={() => mobileGo(() => setView("settings"))} aria-label="底部导航：我的"><IconGear size={18} aria-hidden="true" /><span>我的</span></button>
+        </nav>
+      )}
       <main className="main" id="main-content" tabIndex={-1}>
         <div className="chat-main-wrap" style={{ display: view === "chat" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
-          <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} />
+          <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} recentSessions={recent} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} />
           {chatCompare && (
             <div className="chat-compare-pane">
               <div className="chat-compare-head">

@@ -76,7 +76,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [notifPerm, setNotifPerm] = useState<string>(() => ("Notification" in window ? Notification.permission : "unsupported"))
   const pwa = usePwaInstall()
   const [installMsg, setInstallMsg] = useState("")
-  const [theme, setTheme] = useState(localStorage.getItem("bs_theme") || "light")
+  const [theme, setTheme] = useState(localStorage.getItem("bs_theme") || "dark")
   const [cmds, setCmds] = useState<Cmd[]>([])
   const [cEditId, setCEditId] = useState<number | null>(null)
   const [cTitle, setCTitle] = useState("")
@@ -1369,8 +1369,8 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
           <div className="card">
             <h3>外观</h3>
             <div className="row">
-              <button className={`chip ${theme === "light" ? "on" : ""}`} onClick={() => applyTheme("light")}>浅色 · 日间</button>
-              <button className={`chip ${theme === "dark" ? "on" : ""}`} onClick={() => applyTheme("dark")}>深色 · 夜间</button>
+              <button className={`chip ${theme === "light" ? "on" : ""}`} onClick={() => applyTheme("light")}>晨雾纸光</button>
+              <button className={`chip ${theme === "dark" ? "on" : ""}`} onClick={() => applyTheme("dark")}>深林墨夜</button>
             </div>
             <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
               {"Notification" in window ? (

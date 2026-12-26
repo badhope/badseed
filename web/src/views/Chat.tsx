@@ -17,7 +17,7 @@ import { createSmoothStream, type SmoothStream } from "../smoothStream"
 import { Markdown } from "../components/Markdown"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
 import { IconClose, IconColumns, IconCopy, IconDownload, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
-import { BrandMark } from "../components/Brand"
+import { BrandMark, SeedOrb } from "../components/Brand"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 import { RealtimeVoiceSession, type RealtimeTurn } from "../realtimeVoice"
@@ -199,7 +199,7 @@ function splitOptions(text: string): { body: string; options: string[] } {
   return { body, options }
 }
 
-export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assistant, assistants = [], onSelectAssistant, onOpenSettings, onOpenCompare, onOpenWorkspaceTemplate, onOpenAgentTask }: {
+export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assistant, assistants = [], recentSessions = [], onSelectAssistant, onOpenSettings, onOpenCompare, onOpenWorkspaceTemplate, onOpenAgentTask }: {
   me: Me
   models: Model[]
   autoInfo?: AutoModelInfo | null
@@ -208,6 +208,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   drawerSignal: number
   assistant?: { id: string; name: string; emoji: string } | null
   assistants?: { id: string; name: string; emoji: string; description?: string; category?: string; official?: boolean }[]
+  recentSessions?: { id: string; title: string }[]
   onSelectAssistant?: (a: { id: string; name: string; emoji: string } | null) => void
   onOpenWorkspaceTemplate?: (prompt: string) => void
   onOpenSettings?: () => void
@@ -1976,6 +1977,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           <div className="home-inner">
             <div className="home-greet">
               <BrandMark size={52} className="home-mark" />
+              <span className="home-kicker">BADSEED · FIELD NOTES 01</span>
               <h1>今天，想种下什么？</h1>
               <p>写几句、查点资料，或者把一件麻烦事交给它慢慢做。</p>
             </div>
@@ -2018,6 +2020,22 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             <div className="home-keys">Enter 发送 · Shift+Enter 换行 · Ctrl/⌘ K 搜索 · Ctrl/⌘ Shift O 新对话 · / 聚焦输入</div>
             {err && <div className="error-bar" role="alert">{err}</div>}
           </div>
+          <aside className="home-garden" aria-label="今日花园">
+            <div className="garden-kicker">TODAY'S GARDEN</div>
+            <div className="garden-title">今日花园</div>
+            <div className="garden-list">
+              {(sessions.length ? sessions : recentSessions).slice(0, 4).map((s, i) => (
+                <button key={s.id} type="button" className="garden-item" onClick={() => void openSession(s.id)} title={s.title || "未命名对话"}>
+                  <span className="g-dot" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="g-txt">{s.title || "未命名对话"}</span>
+                </button>
+              ))}
+              {sessions.length === 0 && recentSessions.length === 0 && <div className="garden-empty">这里还没有种子。种下第一句话，它会在这里发芽。</div>}
+            </div>
+            <SeedOrb className="garden-orb-svg" size={250} />
+            <div className="garden-note">Seeds grow in the dark.</div>
+            <div className="garden-status"><i aria-hidden="true" />{models.length > 0 ? `已接入 ${models.length} 个模型，随时可以发芽` : "还没有模型，去设置里接入自己的 Key"}</div>
+          </aside>
         </div>
       ) : (
         <>

@@ -1,8 +1,8 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-26
-当前版本：`v1.22.0`
-当前阶段：**M8-2 多模态（BYOK 图片生成 + 实时语音）与 M9 可选后续（本机 Docker Engine API / WSL 传输）已在 v1.22.0 完成并验收；后续按真实需求维护，下一阶段先按出图设计稿确认全站视觉焕新方向。**
+当前版本：`v1.23.0`
+当前阶段：**M8-2 多模态与 M9 本机直连已在 v1.22.0 收尾；v1.23.0 按确认的 9 张概念图完成 Nocturne Seed（暗夜种子图书馆）全站视觉焕新并上线（桌面/移动/公开页/PWA 图标签名与文档截图同步）；后续按真实需求维护。**
 
 ## 一、当前阶段原则
 
@@ -18,7 +18,7 @@
 | 改后端逻辑 | 对应包单测 + `go vet`；新逻辑补小单测 | 不追全量覆盖率 |
 | 改 Git 协作 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestGit|TestPRConnector|TestWorkspaceGitCollab|TestParseRemoteLocation'`；覆盖本地 bare 远程 fetch/pull/push/分叉、分支对比与草稿、四家 provider 假服务、gh CLI、断网拦截、push/pr 强制确认与项目隔离 | 不访问真实 GitHub/GitLab/Gitee/GitCode，不保存真实令牌；不用线上仓库做测试 |
 | 构建/搜索代码索引 | CGO 编译 tree-sitter（需 gcc）；`CGO_ENABLED=1 go test ./internal/codeindex`（含 FTS5 关键词、中文分词与伪 embedder 混合检索测试）；1 万文件验收 `BADSEED_CI_PERF=1 ... -run TestLargeRepoPerformance`；LSP 改动跑 `go test ./internal/lsp ./internal/api -run 'TestLSP|TestFormat'`，真实服务器验收设 `BADSEED_REAL_LSP=1` 并保证 `gopls` / `typescript-language-server` 在 PATH | 不把 CGO 关掉，否则 tree-sitter 绑定无法编译；混合检索测试不访问真实模型，API 测试用本地假 `/embeddings` 服务；真实 LSP 测试默认跳过，不依赖线上环境 |
-| 改前端页面/交互 | `npm run lint`（0 errors / 0 warnings）、`npm run typecheck`、`npm run build`；按改动跑本地完整 E2E（`python3 e2e/local_e2e.py`）或 390px 页面冒烟；涉及视觉改动跑 `python3 e2e/local_e2e.py --visual --skip-smoke` 对比 8 张基线，确认是预期改动后用 `--visual-update --skip-smoke` 重拍并复验 | 不把真实账号/线上内容当视觉基线，不在未对比的情况下直接覆盖基线 |
+| 改前端页面/交互/视觉主题 | `npm run lint`（0 errors / 0 warnings）、`npm run typecheck`、`npm run build`；按改动跑本地完整 E2E（`python3 e2e/local_e2e.py --visual`，含 8 张视觉基线 + 175 项 smoke + 14 项多模态）或 390px 页面冒烟；涉及视觉改动先对比 8 张基线，确认是预期改动后用 `--visual-update --skip-smoke` 重拍并复验；Nocturne Seed 视觉规范见 `docs/DESIGN.zh-CN.md` | 不把真实账号/线上内容当视觉基线，不在未对比的情况下直接覆盖基线 |
 | 改工作流 DAG | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（依赖图预览、ID 重命名、Schema 拒绝、跳过/重试展示、暂停定时保留新字段） | 不用线上主工作区写测试工作流；不依赖真实模型跑 UI 冒烟（本地运行态用种子数据验证，调度/重试由假模型集成测试覆盖） |
 | 改工作流触发器与调度 | `CGO_ENABLED=1 go test ./internal/workdays ./internal/store -run 'TestChinaOfficialCalendar|TestNextWorkflowRunTimezoneAndWorkday' -count=1`、`go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（触发面板、Webhook 签名与重复回调幂等、轮换、运行来源展示） | 不请求真实外部 Webhook/监控地址，不写入线上主工作区；节假日数据只来自内嵌官方年度安排，不猜未公布年份调休 |
 | 改工作流运行观测/重跑/历史导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（步骤日志与多次尝试、Token/费用统计、沿用上次与失败分支重跑、历史筛选与导出 CSV） | 不依赖真实模型跑 UI 冒烟（重跑集成由假模型测试覆盖），不写入线上主工作区 |
@@ -66,6 +66,7 @@ cd ../web && npm run build
 - [x] Docker/WSL 运行环境与远程交互 PTY 已上线（v1.21.0：经 SSH 宿主机 `docker exec` / `wsl.exe` 执行命令、文件与同步；远程 PTY 终端 SSE 回放/重连/调整/停止、日志与审计；桌面与 390px 移动端真实浏览器验收）。
 - [x] README、运行手册、PRD、路线图、变更记录、OpenAPI 与版本号已同步（v1.22.0；v1.21.1 为前端硬化版本）。
 - [x] M9 可选后续：本机 Docker Engine API 直连（unix/回环 TCP）与本机 WSL 传输已落地（v1.22.0，复用 `protocol=local` 与既有远程工作区/智能体工具，默认仅管理员），本机 WSL 与假 Docker Engine API 的列表/读写/命令/PTY 测试通过。
+- [x] 全站视觉焕新 Nocturne Seed（v1.23.0）：按 9 张确认概念图完成登录/对话/工作区/资料库/自动化/远程/设置/移动端全部界面与公开页、PWA 图标与主题；新增 `styles/nocturne.css`、植物蚀刻与颗粒素材、新 `BrandMark`/`SeedOrb`；本地 `--visual` 8/8 基线通过、smoke 175 项 + 多模态 14 项全过、lint/typecheck/build 通过；线上实拍与 README 截图同步刷新。
 - [x] 再做一轮真实移动端长流程体验与品牌细节打磨（v1.21.1：390px 连续旅程经侧栏切换资料库→查看种子资料正文→笔记分区→工具页远程工作区页签→回到对话输入框，6 项新增断言通过；页面无横向溢出、触控目标 ≥44px、无控制台错误）。
 
 ## 五、版本与文档同步

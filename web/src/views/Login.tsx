@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { api, type Me } from "../api"
-import { BrandMark, BrandWord } from "../components/Brand"
+import { BrandMark, BrandWord, SeedOrb } from "../components/Brand"
 
 type Mode = "login" | "register" | "code" | "reset"
 
@@ -195,10 +195,27 @@ export function Login({ onDone, onBack, mailReady = true, registrationOpen = tru
 
   return (
     <div className="login-wrap">
+      <section className="login-hero" aria-label="Badseed 品牌">
+        <div className="login-hero-top">
+          <BrandMark size={40} className="brand-mark" />
+          <BrandWord />
+        </div>
+        <div className="login-hero-copy">
+          <span className="login-kicker">FIELD NOTES FOR THE MACHINE AGE</span>
+          <h1>把想法种下<span>。</span></h1>
+          <p>Badseed · 你的个人 AI 工作台</p>
+        </div>
+        <SeedOrb className="login-hero-art" size={520} />
+        <span className="login-hero-foot">NOCTURNE SEED · 2026 · 开源自托管 · 自带模型 Key</span>
+      </section>
       <div className="login-card">
         <div className="login-brand">
           <BrandMark size={34} className="brand-mark" />
           <BrandWord />
+        </div>
+        <div className="login-panel-head">
+          <span className="login-mono">WELCOME BACK</span>
+          <h2>欢迎回来</h2>
         </div>
         <p className="login-sub">
           把想法种下，聊天、资料、自动化与工作区都在一处。
