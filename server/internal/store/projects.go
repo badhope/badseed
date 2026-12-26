@@ -7,18 +7,21 @@ import (
 )
 
 type Project struct {
-	ID        string `json:"id"`
-	UserID    int64  `json:"-"`
-	Name      string `json:"name"`
-	Dir       string `json:"dir,omitempty"` // 项目独立工作目录（相对用户工作区根）；空表示兼容旧项目的共享主工作区
-	Threads   int    `json:"threads"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	ID                 string `json:"id"`
+	UserID             int64  `json:"-"`
+	Name               string `json:"name"`
+	Dir                string `json:"dir,omitempty"` // 项目独立工作目录（相对用户工作区根）；空表示兼容旧项目的共享主工作区
+	RemoteConnectionID string `json:"remote_connection_id,omitempty"`
+	RemoteRoot         string `json:"remote_root,omitempty"`
+	RemoteSyncAt       int64  `json:"remote_sync_at,omitempty"`
+	Threads            int    `json:"threads"`
+	CreatedAt          int64  `json:"created_at"`
+	UpdatedAt          int64  `json:"updated_at"`
 }
 
 func (s *Store) ListProjects(userID int64) ([]Project, error) {
 	rows, err := s.db.Query(`
-SELECT p.id, p.user_id, p.name, COALESCE(p.dir,''), p.created_at, p.updated_at,
+SELECT p.id, p.user_id, p.name, COALESCE(p.dir,''), COALESCE(p.remote_connection_id,''), COALESCE(p.remote_root,''), COALESCE(p.remote_sync_at,0), p.created_at, p.updated_at,
   (SELECT COUNT(*) FROM sessions s WHERE s.user_id=p.user_id AND s.project_id=p.id) AS threads
 FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 	if err != nil {
@@ -28,7 +31,7 @@ FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 	out := []Project{}
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.CreatedAt, &p.UpdatedAt, &p.Threads); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.RemoteConnectionID, &p.RemoteRoot, &p.RemoteSyncAt, &p.CreatedAt, &p.UpdatedAt, &p.Threads); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -38,8 +41,8 @@ FROM projects p WHERE p.user_id=? ORDER BY p.created_at ASC`, userID)
 
 func (s *Store) GetProject(userID int64, id string) (Project, error) {
 	var p Project
-	err := s.db.QueryRow(`SELECT id, user_id, name, COALESCE(dir,''), created_at, updated_at FROM projects WHERE id=? AND user_id=?`, id, userID).
-		Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.CreatedAt, &p.UpdatedAt)
+	err := s.db.QueryRow(`SELECT id, user_id, name, COALESCE(dir,''), COALESCE(remote_connection_id,''), COALESCE(remote_root,''), COALESCE(remote_sync_at,0), created_at, updated_at FROM projects WHERE id=? AND user_id=?`, id, userID).
+		Scan(&p.ID, &p.UserID, &p.Name, &p.Dir, &p.RemoteConnectionID, &p.RemoteRoot, &p.RemoteSyncAt, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return p, errors.New("项目不存在")
 	}

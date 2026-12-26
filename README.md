@@ -29,14 +29,14 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.19.2`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.20.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
 大多数“AI 助手”停留在聊天框：回答完就结束，文件、任务、资料和提醒散落在不同页面。Badseed 把「一次对话」继续推进成「可执行的工作」：
 
 - **对话不是终点**：回答可以存进笔记、带进工作区继续执行、分享成只读页、导出，或作为上下文继续追问。
-- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
+- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；**远程工作区**通过 SSH 接入服务器目录（AES-256-GCM 加密凭据、主机指纹固定校验、SFTP 浏览/编辑/拉取推送、冲突保护、远程命令与端口预览），拉取后复用本地索引、检索与统一会话；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
 - **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
 - **手机和电脑都当主力**：响应式布局、抽屉导航、44px 触控目标、PWA 离线阅读最近对话、断网补发队列。
@@ -96,7 +96,7 @@ flowchart LR
 ```
 
 - **前端**：React 18 + TypeScript + Vite，SPA；`web/src/views/` 按功能分视图，`web/src/api.ts` 统一请求、超时与错误分类。
-- **后端**：Go 单二进制；`server/internal/api` 提供 REST + SSE；`workspace` 管理工作区与沙箱；`mcpclient` 使用官方 MCP Go SDK；`safehttp` 负责外网访问的 SSRF 防护。
+- **后端**：Go 单二进制；`server/internal/api` 提供 REST + SSE；`workspace` 管理工作区与沙箱；`remote` 基于 `golang.org/x/crypto/ssh` 与 `github.com/pkg/sftp` 管理 SSH/SFTP 远程工作区；`mcpclient` 使用官方 MCP Go SDK；`safehttp` 负责外网访问的 SSRF 防护。
 - **数据**：SQLite（WAL）+ 用户工作区目录；备份位于数据目录下 `backups/`。
 - 详见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md) 与 [docs/FRONTEND_STRATEGY_zh-CN.md](docs/FRONTEND_STRATEGY_zh-CN.md)。
 

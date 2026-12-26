@@ -290,6 +290,7 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "grep", "description": "在工作区文本文件中按正则搜索，返回 路径:行号:内容", "parameters": obj(map[string]any{"pattern": str("正则表达式或普通关键词"), "path": str("可选，限定目录或文件")}, "pattern")}},
 		{Type: "function", Function: map[string]any{"name": "glob", "description": "按通配符查找工作区文件，支持 * ? [] 与跨目录的 **（如 **/*.go、src/**/*.ts）", "parameters": obj(map[string]any{"pattern": str("文件通配符，如 **/*.go 或 src/*.ts")}, "pattern")}},
 		{Type: "function", Function: map[string]any{"name": "bash", "description": "在工作区根目录用 bash 执行命令（跑测试、构建、创建目录等），返回退出码与输出", "parameters": obj(map[string]any{"command": str("要执行的 shell 命令"), "timeout_seconds": num("可选，超时秒数，默认 120，最大 600")}, "command")}},
+		{Type: "function", Function: map[string]any{"name": "remote", "description": "操作当前项目绑定的远程 SSH 工作区：status 查看绑定与最近同步；list 列远程目录；read 读远程文本文件；write 写远程文件（单文件 2MB）；exec 在远程根目录执行命令（默认 30 秒、最长 60 秒，输出 1MB 上限）；pull 拉取远程到本地工作区（dry_run=true 仅演练）；push 推送本地工作区到远程（默认 dry_run=true 仅演练，dry_run=false 才真正上传）。冲突会跳过并在结果中列出，force=true 才强制覆盖；修改远程、执行命令和实际同步都会请求人工确认并审计。", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "list", "read", "write", "exec", "pull", "push"}, "description": "操作类型"}, "path": str("list/read/write 的相对路径（相对项目远程根目录）"), "content": str("write 时的文件内容"), "command": str("exec 时要执行的 shell 命令"), "timeout_seconds": num("exec 可选超时秒数，默认 30，最大 60"), "dry_run": boolp("pull/push 可选，true 只演练不写文件；push 默认 true"), "force": boolp("pull/push 可选，true 强制覆盖冲突文件，默认 false")}, "action")}},
 		{Type: "function", Function: map[string]any{"name": "websearch", "description": "联网搜索公开网页，返回标题、链接与摘要；适合先找资料和来源，再用 webfetch 读取完整内容", "parameters": obj(map[string]any{"query": str("搜索关键词，尽量具体"), "limit": num("可选，返回几条结果，默认 5，最大 10")}, "query")}},
 		{Type: "function", Function: map[string]any{"name": "webfetch", "description": "抓取公网 http/https 网页或文本内容，返回可读正文（自动去掉 HTML 标签，拒绝内网地址）", "parameters": obj(map[string]any{"url": str("要抓取的公开网址，http:// 或 https:// 开头")}, "url")}},
 		{Type: "function", Function: map[string]any{"name": "diagnose", "description": "项目诊断（只读）：按工作区文件类型运行 Go vet、TypeScript 类型检查、Python 语法检查与 JSON 解析检查，返回问题列表", "parameters": obj(map[string]any{"path": str("可选，只检查某个子目录或文件")})}},
@@ -574,6 +575,8 @@ func (a *API) execAgentToolForUserInner(ctx context.Context, u store.User, root,
 			out = fmt.Sprintf("退出码：%d\n（无输出）", res.ExitCode)
 		}
 		return agentToolOutcome{Summary: "运行 " + truncRunes(strings.ReplaceAll(command, "\n", " "), 50), Output: strings.TrimSpace(out), IsError: res.ExitCode != 0 || res.TimedOut}
+	case "remote":
+		return a.execRemoteAgentTool(ctx, u, root, args)
 	case "websearch":
 		if workspace.SandboxOfflineActive(ctx) {
 			return agentToolOutcome{Summary: "联网搜索已禁用", Output: "当前任务已开启断网严格模式，联网工具 websearch 已被禁用；请改用本地工作区资料，或关闭任务断网开关后重试。", IsError: true}
@@ -1410,6 +1413,14 @@ func policyToolCommand(name string, args map[string]any) string {
 // toolAlwaysNeedsApproval 标识无论自动/确认模式、也不论是否“全部允许”都必须人工确认的外向操作。
 // push 会改动远程仓库，pr_create 会在代码托管平台创建公开协作条目，二者都不能被自动模式或记忆允许绕过。
 func toolAlwaysNeedsApproval(name string, args map[string]any) bool {
+	if name == "remote" {
+		switch strings.ToLower(strings.TrimSpace(argStr(args, "action"))) {
+		case "", "status", "list", "read":
+			return false
+		default:
+			return true // write / exec / pull / push 改远程或本地文件，任何模式都必须人工确认
+		}
+	}
 	if name != "git_write" {
 		return false
 	}
@@ -1425,6 +1436,12 @@ func toolAlwaysNeedsApproval(name string, args map[string]any) bool {
 func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
 	if toolAlwaysNeedsApproval(name, args) {
 		return true
+	}
+	if name == "remote" {
+		switch strings.ToLower(strings.TrimSpace(argStr(args, "action"))) {
+		case "", "status", "list", "read":
+			return false
+		}
 	}
 	if toolNeedsApproval(mode, name) {
 		return true

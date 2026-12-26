@@ -136,6 +136,9 @@ def main():
         goto(page, "/tools?tab=compare", "多模型对比", errs, wait_ms=700)
         active_tab = page.locator('.hub-tab[aria-selected="true"]').inner_text().strip() if page.locator('.hub-tab[aria-selected="true"]').count() else ""
         check("工具对比深链默认选中多模型对比", active_tab == "多模型对比", f"实际选中：{active_tab!r}")
+        goto(page, "/tools?tab=remote", "远程工作区", errs, wait_ms=600)
+        guest_remote = page.locator("main").inner_text()
+        check("未登录远程工作区展示登录引导", "登录后使用远程工作区" in guest_remote, guest_remote[:100])
         assert_no_errors("公开页面", errs)
         shot(page, "e2e-public.png")
         ctx.close()
@@ -256,7 +259,7 @@ def main():
                     check("笔记搜索刷新后保持", kept == "东北" and "sq=" in page.url, f"值={kept!r} 地址={page.url}")
                     page.locator(".notes-search").fill("")
                     page.wait_for_timeout(300)
-                page.get_by_role("button", name="工具 · 助手、专项工具与多模型对比").click()
+                page.get_by_role("button", name="工具 · 助手、专项工具、远程工作区与多模型对比").click()
                 page.wait_for_timeout(800)
                 check("工具导航与标题同步", "/tools" in page.url and title_has(page, "工具"), f"{page.url} / {page.title()}")
                 page.get_by_role("button", name="对话 · 普通问答与工作区执行").click()
@@ -321,6 +324,14 @@ def main():
                 check("登录后工具对比深链选中多模型对比", compare_tab == "多模型对比", f"实际选中：{compare_tab!r}")
                 compare_head = page.locator(".compare-head").inner_text() if page.locator(".compare-head").count() else ""
                 check("多模型对比提供保存/分享/历史入口", all(k in compare_head for k in ("保存", "分享", "历史")), compare_head[:120])
+
+                # 远程工作区：深链、连接管理与项目绑定入口
+                goto(page, "/tools?tab=remote", "远程工作区", errs, wait_ms=800)
+                remote_tab = page.locator('.hub-tab[aria-selected="true"]').inner_text().strip() if page.locator('.hub-tab[aria-selected="true"]').count() else ""
+                check("登录后工具远程深链选中远程工作区", remote_tab == "远程工作区", f"实际选中：{remote_tab!r}")
+                remote_main = page.locator("main").inner_text() if page.locator("main").count() else ""
+                remote_entry_ok = all(k in remote_main for k in ("远程连接", "新建连接", "项目绑定")) and ("选择项目" in remote_main or "还没有项目" in remote_main)
+                check("远程工作区展示连接与项目绑定入口", remote_entry_ok, remote_main[:160])
 
                 # 未注册 API 与旧专项地址：返回明确 404 / 迁移页，不再静默落回对话
                 legacy_api = page.evaluate("fetch('/api/specialties/exam-grader/extract-key', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}'}).then(async r => ({status:r.status, text:await r.text()})).catch(e => ({status:0, text:String(e)}))")
@@ -613,7 +624,7 @@ def main():
             page.wait_for_timeout(350)
             check("Esc 关闭移动端命令面板", page.locator(".cmd-dialog").count() == 0)
 
-            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/library?tab=notes", "笔记"), ("/agent", "工作区"), ("/automation", "自动化"), ("/automation?tab=workflows", "自动化"), ("/automation?tab=notifs", "自动化"), ("/tools", "工具"), ("/tools?tab=specialties", "工具"), ("/tools?tab=compare", "多模型对比"), ("/settings", "设置"), ("/settings?tab=models", "设置"), ("/settings?tab=prefs", "设置"), ("/tasks", "任务中心"), ("/tools/specialties/exam-grader", "改试卷")]:
+            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/library?tab=notes", "笔记"), ("/agent", "工作区"), ("/automation", "自动化"), ("/automation?tab=workflows", "自动化"), ("/automation?tab=notifs", "自动化"), ("/tools", "工具"), ("/tools?tab=specialties", "工具"), ("/tools?tab=compare", "多模型对比"), ("/tools?tab=remote", "远程工作区"), ("/settings", "设置"), ("/settings?tab=models", "设置"), ("/settings?tab=prefs", "设置"), ("/tasks", "任务中心"), ("/tools/specialties/exam-grader", "改试卷")]:
                 page.goto(BASE + path, wait_until="domcontentloaded", timeout=30000)
                 wait_ready(page)
                 if path == "/tasks":
@@ -636,6 +647,11 @@ def main():
                         page.wait_for_selector(".compare-head", timeout=7000)
                     except Exception:
                         pass
+                if path == "/tools?tab=remote":
+                    try:
+                        page.wait_for_selector(".remote-intro", timeout=7000)
+                    except Exception:
+                        pass
                 if path == "/automation?tab=notifs":
                     try:
                         page.wait_for_selector(".notif-head", timeout=7000)
@@ -649,6 +665,9 @@ def main():
                 }""")
                 check(f"移动端 {path} 标题「{kw}」", ok_title, page.title())
                 check(f"移动端 {path} 无横向溢出", not overflow, "存在 scrollWidth > clientWidth")
+                if path == "/tools?tab=remote":
+                    tabs_fit = page.evaluate("""() => { const tabs=[...document.querySelectorAll('.hub-tabs .hub-tab')]; return tabs.length===4 && tabs.every(t => { const r=t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }); }""")
+                    check("移动端工具页四个分区完整显示", tabs_fit)
                 tiny = page.evaluate("""() => {
                   const bad = [];
                   const sel = 'button,a[href],input,select,textarea,summary,[role="button"]';
@@ -680,7 +699,7 @@ def main():
             page2 = ctx2.new_page()
             errs2 = attach_errors(page2)
             login_small_screen(page2)
-            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/agent", "工作区"), ("/settings?tab=models", "设置"), ("/tools/specialties/exam-grader", "改试卷")]:
+            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/agent", "工作区"), ("/settings?tab=models", "设置"), ("/tools/specialties/exam-grader", "改试卷"), ("/tools?tab=remote", "远程工作区")]:
                 page2.goto(BASE + path, wait_until="domcontentloaded", timeout=30000)
                 wait_ready(page2)
                 page2.wait_for_timeout(700)

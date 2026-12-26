@@ -57,3 +57,24 @@ func SeedBuiltinSkills(root string) error {
 		return os.WriteFile(dst, data, 0o644)
 	})
 }
+
+// BuiltinSkillContents 返回内置技能文件的相对路径（skills/<name>/SKILL.md）到内容快照，供远程同步排除自动种入的内置技能。
+func BuiltinSkillContents() map[string][]byte {
+	out := map[string][]byte{}
+	_ = fs.WalkDir(builtinSkillFS, "builtin_skills", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		parts := strings.Split(filepath.ToSlash(p), "/")
+		if len(parts) < 3 {
+			return nil
+		}
+		data, e := builtinSkillFS.ReadFile(p)
+		if e != nil {
+			return nil
+		}
+		out["skills/"+parts[1]+"/SKILL.md"] = data
+		return nil
+	})
+	return out
+}

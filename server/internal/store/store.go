@@ -180,6 +180,9 @@ func Open(dataDir string) (*Store, error) {
 	if err := s.migrateCompare(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateRemote(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import { flushSync } from "react-dom"
-import { Megaphone, MoreHorizontal, PanelLeft } from "lucide-react"
+import { Megaphone, MoreHorizontal, PanelLeft, Server } from "lucide-react"
 import { api, type AutoModelInfo, type Me, type Model } from "./api"
 import { Login } from "./views/Login"
 import { Chat } from "./views/Chat"
@@ -13,6 +13,7 @@ const Shared = lazy(() => import("./views/Shared").then((m) => ({ default: m.Sha
 const Automation = lazy(() => import("./views/Automation").then((m) => ({ default: m.Automation })))
 const Help = lazy(() => import("./views/Help").then((m) => ({ default: m.Help })))
 const Compare = lazy(() => import("./views/Compare").then((m) => ({ default: m.Compare })))
+const RemoteWorkspace = lazy(() => import("./views/RemoteWorkspace").then((m) => ({ default: m.RemoteWorkspace })))
 const Assistants = lazy(() => import("./views/Assistants").then((m) => ({ default: m.Assistants })))
 const Try = lazy(() => import("./views/Try").then((m) => ({ default: m.Try })))
 const Privacy = lazy(() => import("./views/Legal").then((m) => ({ default: m.Privacy })))
@@ -45,7 +46,7 @@ import { centerActiveTab } from "./ux"
 
 type View = "chat" | "agent" | "exam" | "checkup" | "research" | "custom" | "library" | "tools" | "automation" | "tasks" | "settings" | "help" | "notfound"
 type LibraryTab = "files" | "artifacts" | "notes" | "memory"
-type ToolsTab = "assistants" | "specialties" | "compare"
+type ToolsTab = "assistants" | "specialties" | "compare" | "remote"
 type AssistantOpt = { id: string; name: string; emoji: string; description?: string; category?: string; official?: boolean }
 
 const VIEW_PATHS: Record<View, string> = {
@@ -87,7 +88,7 @@ function hubTabsFromLocation(): { library: LibraryTab; tools: ToolsTab } {
   const q = new URLSearchParams(window.location.search).get("tab")
   return {
     library: q === "notes" || q === "memory" || q === "artifacts" ? q : "files",
-    tools: q === "compare" || q === "specialties" ? q : "assistants",
+    tools: q === "compare" || q === "specialties" || q === "remote" ? q : "assistants",
   }
 }
 
@@ -256,7 +257,7 @@ export default function App() {
       if (cur?.title) title = `${cur.title} · Badseed`
     } else if (view === "agent") title = "工作区 · Badseed"
     else if (view === "library") title = `${libraryTab === "files" ? "资料" : libraryTab === "artifacts" ? "产物" : libraryTab === "notes" ? "笔记" : "关于我"} · 资料库 · Badseed`
-    else if (view === "tools") title = `${toolsTab === "assistants" ? "助手与技能" : toolsTab === "specialties" ? "专项市场" : "多模型对比"} · 工具 · Badseed`
+    else if (view === "tools") title = `${toolsTab === "assistants" ? "助手与技能" : toolsTab === "specialties" ? "专项市场" : toolsTab === "remote" ? "远程工作区" : "多模型对比"} · 工具 · Badseed`
     else if (view === "automation") title = "自动化 · Badseed"
     else if (view === "tasks") title = "任务中心 · Badseed"
     else if (view === "settings") title = "设置 · Badseed"
@@ -904,7 +905,7 @@ export default function App() {
             <IconBell size={17} /><span className="rail-lbl">自动化</span>
             {unread > 0 && <span className="rail-dot" />}
           </button>
-          <button type="button" aria-current={view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "page" : undefined} className={`rail-btn ${view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tools"))} title="工具 · 助手、专项工具与多模型对比" aria-label="工具 · 助手、专项工具与多模型对比"><IconRobot size={17} /><span className="rail-lbl">工具</span></button>
+          <button type="button" aria-current={view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "page" : undefined} className={`rail-btn ${view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tools"))} title="工具 · 助手、专项工具、远程工作区与多模型对比" aria-label="工具 · 助手、专项工具、远程工作区与多模型对比"><IconRobot size={17} /><span className="rail-lbl">工具</span></button>
         </nav>
         {view !== "agent" && <div className="rail-recent">
           <div className="rail-recent-head">
@@ -1048,12 +1049,13 @@ export default function App() {
               <div className="hub-top-inner">
                 <div className="hub-title">
                   <h2>工具</h2>
-                  <p className="lead">专用助手、专项工具与多模型对比；多模型对比也可以在对话里随时打开。</p>
+                  <p className="lead">专用助手、专项工具、远程工作区与多模型对比；多模型对比也可以在对话里随时打开。</p>
                 </div>
                 <div className="hub-tabs" role="tablist" aria-label="工具分区">
                   <button type="button" role="tab" aria-selected={toolsTab === "assistants"} className={`hub-tab ${toolsTab === "assistants" ? "on" : ""}`} onClick={() => setHubTab("tools", "assistants")}><IconRobot size={15} />助手与技能</button>
                   <button type="button" role="tab" aria-selected={toolsTab === "specialties"} className={`hub-tab ${toolsTab === "specialties" ? "on" : ""}`} onClick={() => setHubTab("tools", "specialties")}><IconGlobe size={15} />专项工具</button>
                   <button type="button" role="tab" aria-selected={toolsTab === "compare"} className={`hub-tab ${toolsTab === "compare" ? "on" : ""}`} onClick={() => setHubTab("tools", "compare")}><IconColumns size={15} />多模型对比</button>
+                  <button type="button" role="tab" aria-selected={toolsTab === "remote"} className={`hub-tab ${toolsTab === "remote" ? "on" : ""}`} onClick={() => setHubTab("tools", "remote")}><Server size={15} />远程工作区</button>
                 </div>
               </div>
             </div>
@@ -1071,6 +1073,9 @@ export default function App() {
                 />
               )}
               {toolsTab === "compare" && <Compare models={models} hidden={false} onUsage={() => { void refreshMe() }} onNav={(v) => { if (v === "settings") openCapSettings(); else setView(v as View) }} />}
+              {toolsTab === "remote" && (me.is_guest
+                ? <GuestGate title="远程工作区" desc="远程工作区需要登录后使用：加密托管远程凭据、绑定项目目录、同步文件并执行远程命令。" onLogin={() => setShowLogin(true)} onBack={() => setHubTab("tools", "assistants")} />
+                : <RemoteWorkspace />)}
             </div>
           </div>
         )}

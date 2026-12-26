@@ -97,6 +97,8 @@ func untrustedSourceForTool(name string, isMCP bool) string {
 		return "web"
 	case "bash", "terminal", "diagnose":
 		return "command"
+	case "remote":
+		return "command"
 	case "read", "grep", "glob", "ls", "repomap", "codeindex", "lsp", "git_read":
 		return "file"
 	case "skill":
@@ -146,7 +148,7 @@ func injectionHighRiskTool(name string, isMCP bool, args map[string]any) bool {
 		return true
 	}
 	switch name {
-	case "write", "edit", "apply_patch", "format", "bash", "git_write", "terminal":
+	case "write", "edit", "apply_patch", "format", "bash", "git_write", "terminal", "remote":
 		return true
 	case "task":
 		return argStr(args, "mode") == "write"
