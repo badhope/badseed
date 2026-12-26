@@ -148,6 +148,9 @@ type remoteFile struct {
 }
 
 func (c *Client) walkRemote(root string) ([]remoteFile, error) {
+	if c.execRuntimeFiles() {
+		return c.walkRemoteExec(root)
+	}
 	sc, err := c.SFTP()
 	if err != nil {
 		return nil, err
@@ -272,6 +275,16 @@ func walkLocal(localRoot string) ([]localFile, error) {
 }
 
 func (c *Client) remoteFileInfo(root, rel string) (exists bool, hash string, size, mtime int64, err error) {
+	if c.execRuntimeFiles() {
+		data, _, er := c.readFileExec(root, rel, maxSyncFileBytes)
+		if er != nil {
+			if errors.Is(er, ErrRemoteNotFound) {
+				return false, "", 0, 0, nil
+			}
+			return false, "", 0, 0, er
+		}
+		return true, hashBytes(data), int64(len(data)), 0, nil
+	}
 	sc, err := c.SFTP()
 	if err != nil {
 		return false, "", 0, 0, err
@@ -313,12 +326,16 @@ func (c *Client) remoteFileInfo(root, rel string) (exists bool, hash string, siz
 	return true, hex.EncodeToString(h.Sum(nil)), n, st.ModTime().Unix(), nil
 }
 
-func (c *Client) readRemoteLimited(rel string, max int64) ([]byte, error) {
+func (c *Client) readRemoteLimited(root, rel string, max int64) ([]byte, error) {
+	if c.execRuntimeFiles() {
+		data, _, err := c.readFileExec(root, rel, max)
+		return data, err
+	}
 	sc, err := c.SFTP()
 	if err != nil {
 		return nil, err
 	}
-	f, err := sc.Open(rel)
+	f, err := sc.Open(path.Join(root, rel))
 	if err != nil {
 		return nil, err
 	}
@@ -401,10 +418,6 @@ func (c *Client) SyncPull(ctx context.Context, remoteRoot, localRoot, connID str
 	res := SyncResult{Direction: "pull", DryRun: dryRun, Conflicts: []SyncConflict{}}
 	manifest.ConnectionID = connID
 	manifest.RemoteRoot = root
-	sc, err := c.SFTP()
-	if err != nil {
-		return res, err
-	}
 	for _, rf := range files {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -427,7 +440,8 @@ func (c *Client) SyncPull(ctx context.Context, remoteRoot, localRoot, connID str
 				return res, er
 			}
 		}
-		remoteUnchanged := known && old.Size == rf.Size && old.ModTime == rf.ModTime && old.RemoteHash != ""
+		// Docker/WSL 执行模式不依赖 mtime 快路径，每次都按内容哈希比对，避免容器内时间戳精度差异导致漏同步。
+		remoteUnchanged := !c.execRuntimeFiles() && known && old.Size == rf.Size && old.ModTime == rf.ModTime && old.RemoteHash != ""
 		if remoteUnchanged {
 			if !localExists {
 				// 本地缺失但在清单中：按远程内容恢复（远程未变，直接下载）。
@@ -438,7 +452,7 @@ func (c *Client) SyncPull(ctx context.Context, remoteRoot, localRoot, connID str
 				continue
 			}
 		}
-		data, err := c.readRemoteLimited(path.Join(root, rf.Rel), maxSyncFileBytes)
+		data, err := c.readRemoteLimited(root, rf.Rel, maxSyncFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrTooLarge) {
 				return res, fmt.Errorf("远程文件 %s 超过 8MB，已中止同步", rf.Rel)
@@ -490,7 +504,6 @@ func (c *Client) SyncPull(ctx context.Context, remoteRoot, localRoot, connID str
 		res.Bytes += int64(len(data))
 		res.Files = append(res.Files, rf.Rel)
 	}
-	_ = sc
 	if !dryRun {
 		if err := saveManifest(localRoot, manifest); err != nil {
 			return res, err
@@ -515,9 +528,12 @@ func (c *Client) SyncPush(ctx context.Context, remoteRoot, localRoot, connID str
 		return SyncResult{}, err
 	}
 	res := SyncResult{Direction: "push", DryRun: dryRun, Conflicts: []SyncConflict{}}
-	sc, err := c.SFTP()
-	if err != nil {
-		return res, err
+	var sc *sftp.Client
+	if !c.execRuntimeFiles() {
+		sc, err = c.SFTP()
+		if err != nil {
+			return res, err
+		}
 	}
 	for _, lf := range localFiles {
 		if err := ctx.Err(); err != nil {
@@ -595,12 +611,13 @@ func (c *Client) SyncPush(ctx context.Context, remoteRoot, localRoot, connID str
 		if _, err := c.WriteFile(root, lf.Rel, data); err != nil {
 			return res, fmt.Errorf("上传 %s 失败：%w", lf.Rel, err)
 		}
-		st, _ := sc.Lstat(remoteRel)
 		var mtime int64
 		var rsize int64 = int64(len(data))
-		if st != nil {
-			mtime = st.ModTime().Unix()
-			rsize = st.Size()
+		if sc != nil {
+			if st, _ := sc.Lstat(remoteRel); st != nil {
+				mtime = st.ModTime().Unix()
+				rsize = st.Size()
+			}
 		}
 		manifest.Files[lf.Rel] = ManifestFile{LocalHash: lf.Hash, RemoteHash: lf.Hash, Size: rsize, ModTime: mtime}
 		_ = remoteSize

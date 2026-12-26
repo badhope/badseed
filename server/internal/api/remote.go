@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,24 +16,29 @@ import (
 	"badseed.local/internal/workspace"
 )
 
+var dockerTargetRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
 type remoteConnInput struct {
-	Name        string `json:"name"`
-	Protocol    string `json:"protocol"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Username    string `json:"username"`
-	AuthType    string `json:"auth_type"`
-	Secret      string `json:"secret"`
-	Passphrase  string `json:"passphrase"`
-	HostKey     string `json:"host_key_fingerprint"`
-	HostKeyType string `json:"host_key_type"`
-	DefaultRoot string `json:"default_root"`
+	Name          string `json:"name"`
+	Protocol      string `json:"protocol"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	AuthType      string `json:"auth_type"`
+	Secret        string `json:"secret"`
+	Passphrase    string `json:"passphrase"`
+	HostKey       string `json:"host_key_fingerprint"`
+	HostKeyType   string `json:"host_key_type"`
+	Runtime       string `json:"runtime"`
+	RuntimeTarget string `json:"runtime_target"`
+	DefaultRoot   string `json:"default_root"`
 }
 
 func remoteSpecOf(c store.RemoteConnection) remote.ConnSpec {
 	return remote.ConnSpec{
 		Host: c.Host, Port: c.Port, Username: c.Username, AuthType: c.AuthType,
 		HostKey: c.HostKey, HostKeyType: c.HostKeyType,
+		Runtime: c.Runtime, RuntimeTarget: c.RuntimeTarget,
 	}
 }
 
@@ -117,6 +123,25 @@ func validateRemoteInput(in *remoteConnInput, creating bool) error {
 	if in.HostKey != "" && !strings.HasPrefix(in.HostKey, "SHA256:") {
 		return errors.New("主机指纹格式不正确，应形如 SHA256:xxxx")
 	}
+	in.Runtime = strings.ToLower(strings.TrimSpace(in.Runtime))
+	if in.Runtime == "" {
+		in.Runtime = "host"
+	}
+	in.RuntimeTarget = strings.TrimSpace(in.RuntimeTarget)
+	switch in.Runtime {
+	case "host":
+		in.RuntimeTarget = ""
+	case "docker":
+		if !dockerTargetRe.MatchString(in.RuntimeTarget) {
+			return errors.New("Docker 容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
+		}
+	case "wsl":
+		if in.RuntimeTarget == "" || len([]rune(in.RuntimeTarget)) > 64 || strings.ContainsAny(in.RuntimeTarget, "\x00\r\n") {
+			return errors.New("请填写 WSL 发行版名称（例如 Ubuntu-22.04，最多 64 字）")
+		}
+	default:
+		return errors.New("运行环境只支持直接 SSH、Docker 容器或 WSL 发行版")
+	}
 	return nil
 }
 
@@ -191,7 +216,7 @@ func (a *API) handleCreateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	c := store.RemoteConnection{
 		UserID: u.ID, Name: in.Name, Protocol: in.Protocol, Host: in.Host, Port: in.Port,
 		Username: in.Username, AuthType: in.AuthType, SecretCipher: secretCipher, PassphraseCipher: passCipher,
-		HostKey: in.HostKey, HostKeyType: in.HostKeyType, DefaultRoot: in.DefaultRoot,
+		HostKey: in.HostKey, HostKeyType: in.HostKeyType, Runtime: in.Runtime, RuntimeTarget: in.RuntimeTarget, DefaultRoot: in.DefaultRoot,
 	}
 	// 保存前先真正建立一次连接，确保地址、凭据和主机指纹都可用。
 	client, derr := a.remoteDial(r.Context(), c)
@@ -241,6 +266,12 @@ func (a *API) handleUpdateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	if strings.TrimSpace(in.AuthType) == "" {
 		in.AuthType = old.AuthType
 	}
+	if strings.TrimSpace(in.Runtime) == "" {
+		in.Runtime = old.Runtime
+	}
+	if strings.TrimSpace(in.RuntimeTarget) == "" && in.Runtime == old.Runtime {
+		in.RuntimeTarget = old.RuntimeTarget
+	}
 	if err := validateRemoteInput(&in, false); err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -276,7 +307,8 @@ func (a *API) handleUpdateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	}
 	c := old
 	c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType = in.Name, in.Protocol, in.Host, in.Port, in.Username, in.AuthType
-	c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType, c.DefaultRoot = secretCipher, passCipher, in.HostKey, in.HostKeyType, in.DefaultRoot
+	c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType = secretCipher, passCipher, in.HostKey, in.HostKeyType
+	c.Runtime, c.RuntimeTarget, c.DefaultRoot = in.Runtime, in.RuntimeTarget, in.DefaultRoot
 	client, derr := a.remoteDial(r.Context(), c)
 	if derr != nil {
 		writeRemoteDialError(w, derr)

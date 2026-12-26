@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { AlertTriangle, ArrowLeft, Check, Download, ExternalLink, FileText, Folder, Lock, Pencil, Plus, RefreshCw, Server, Terminal, Trash2, Upload } from "lucide-react"
 import { api, ApiError } from "../api"
 import { uiConfirm } from "../components/DialogHost"
+import PtyTerminal from "../components/PtyTerminal"
 
 type Connection = {
   id: string
@@ -15,6 +16,8 @@ type Connection = {
   has_passphrase: boolean
   host_key_fingerprint: string
   host_key_type: string
+  runtime?: "host" | "docker" | "wsl"
+  runtime_target?: string
   default_root: string
   last_test_at?: number
   last_ok: boolean
@@ -74,12 +77,14 @@ type ConnForm = {
   passphrase: string
   host_key_fingerprint: string
   host_key_type: string
+  runtime: "host" | "docker" | "wsl"
+  runtime_target: string
   default_root: string
 }
 
 const EMPTY_FORM: ConnForm = {
   name: "", host: "", port: "22", username: "", auth_type: "password", secret: "", passphrase: "",
-  host_key_fingerprint: "", host_key_type: "", default_root: "",
+  host_key_fingerprint: "", host_key_type: "", runtime: "host", runtime_target: "", default_root: "",
 }
 
 function fmtTime(ts?: number) {
@@ -181,6 +186,11 @@ export function RemoteWorkspace() {
   const [execResult, setExecResult] = useState<ExecResult | null>(null)
   const [previewPort, setPreviewPort] = useState("8000")
   const [previewUrl, setPreviewUrl] = useState("")
+  const [remoteTermId, setRemoteTermId] = useState("")
+  const [remoteTermRunning, setRemoteTermRunning] = useState(false)
+  const [remoteTermBusy, setRemoteTermBusy] = useState(false)
+  const [remoteTermErr, setRemoteTermErr] = useState("")
+  const termStopRef = useRef<{ projectId: string; id: string } | null>(null)
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -246,6 +256,16 @@ export function RemoteWorkspace() {
   const boundProjectId = isBound ? selectedProject?.id || "" : ""
   const boundRoot = selectedProject?.remote_root || ""
 
+  // 切换项目或离开页面时，关闭该页面上次打开的远程终端会话，避免后台悬挂。
+  useEffect(() => {
+    return () => {
+      const cur = termStopRef.current
+      if (!cur) return
+      termStopRef.current = null
+      void api(`/api/projects/${cur.projectId}/remote/terminals/stop`, { method: "POST", body: JSON.stringify({ id: cur.id }) }).catch(() => { /* 忽略清理失败 */ })
+    }
+  }, [selectedProjectId])
+
   // 切换项目/绑定后清空该项目的远程工作面板，再加载远程根目录。
   useEffect(() => {
     setFilePath("")
@@ -257,6 +277,9 @@ export function RemoteWorkspace() {
     setExecResult(null)
     setPreviewUrl("")
     setWorkspaceError("")
+    setRemoteTermId("")
+    setRemoteTermRunning(false)
+    setRemoteTermErr("")
     if (boundProjectId) void refreshFiles("", boundProjectId)
   }, [boundProjectId, boundRoot, refreshFiles])
 
@@ -287,7 +310,7 @@ export function RemoteWorkspace() {
     setForm({
       name: c.name, host: c.host, port: String(c.port), username: c.username, auth_type: c.auth_type,
       secret: "", passphrase: "", host_key_fingerprint: c.host_key_fingerprint, host_key_type: c.host_key_type,
-      default_root: c.default_root || "",
+      runtime: c.runtime || "host", runtime_target: c.runtime_target || "", default_root: c.default_root || "",
     })
     setFormError("")
     setProbeHint("已载入已保存的主机指纹；如更换了主机地址/端口/用户，请重新探测指纹。凭据留空表示沿用已保存值。")
@@ -322,10 +345,15 @@ export function RemoteWorkspace() {
     if (!editingId && !form.secret.trim()) { setFormError(form.auth_type === "key" ? "请填写 SSH 私钥" : "请填写 SSH 密码"); return }
     const port = Number(form.port || "22")
     if (!Number.isInteger(port) || port < 1 || port > 65535) { setFormError("端口必须在 1-65535 之间"); return }
+    if (form.runtime !== "host" && !form.runtime_target.trim()) {
+      setFormError(form.runtime === "docker" ? "请填写 Docker 容器名" : "请填写 WSL 发行版名称")
+      return
+    }
     const body = {
       name: form.name.trim() || form.host.trim(), protocol: "ssh", host: form.host.trim(), port, username: form.username.trim(),
       auth_type: form.auth_type, secret: form.secret, passphrase: form.passphrase,
       host_key_fingerprint: form.host_key_fingerprint.trim(), host_key_type: form.host_key_type,
+      runtime: form.runtime, runtime_target: form.runtime === "host" ? "" : form.runtime_target.trim(),
       default_root: form.default_root.trim(),
     }
     setFormBusy("save")
@@ -578,6 +606,37 @@ export function RemoteWorkspace() {
     }
   }
 
+  const startRemoteTerminal = async () => {
+    if (!selectedProject) return
+    setRemoteTermBusy(true)
+    setRemoteTermErr("")
+    try {
+      const d = await api<{ terminal: { id: string } }>(`/api/projects/${selectedProject.id}/remote/terminals`, {
+        method: "POST", body: JSON.stringify({ cols: 100, rows: 28 }),
+      })
+      setRemoteTermId(d.terminal.id)
+      setRemoteTermRunning(true)
+      termStopRef.current = { projectId: selectedProject.id, id: d.terminal.id }
+    } catch (e) {
+      setRemoteTermErr(errText(e))
+    } finally {
+      setRemoteTermBusy(false)
+    }
+  }
+
+  const stopRemoteTerminal = async (closePanel: boolean, silent = false) => {
+    const cur = termStopRef.current
+    termStopRef.current = null
+    setRemoteTermRunning(false)
+    if (closePanel) setRemoteTermId("")
+    if (!cur) return
+    try {
+      await api(`/api/projects/${cur.projectId}/remote/terminals/stop`, { method: "POST", body: JSON.stringify({ id: cur.id }) })
+    } catch (e) {
+      if (!silent) setRemoteTermErr(errText(e))
+    }
+  }
+
   const generatePreview = () => {
     if (!selectedProject) return
     const port = Number(previewPort)
@@ -643,9 +702,30 @@ export function RemoteWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="rc-root">默认远程根目录（可选）</label>
+                      <label htmlFor="rc-runtime">运行环境</label>
+                      <select id="rc-runtime" className="input" value={form.runtime} onChange={(e) => setForm({ ...form, runtime: e.target.value as "host" | "docker" | "wsl", runtime_target: e.target.value === "host" ? "" : form.runtime_target })}>
+                        <option value="host">直接 SSH 主机</option>
+                        <option value="docker">Docker 容器（经 SSH 宿主机）</option>
+                        <option value="wsl">WSL 发行版（经 SSH 到 Windows 宿主）</option>
+                      </select>
+                    </div>
+                    {form.runtime !== "host" && (
+                      <div className="field">
+                        <label htmlFor="rc-runtime-target">{form.runtime === "docker" ? "Docker 容器名" : "WSL 发行版名称"}</label>
+                        <input id="rc-runtime-target" className="input" value={form.runtime_target} onChange={(e) => setForm({ ...form, runtime_target: e.target.value })} placeholder={form.runtime === "docker" ? "例如 my-app / 容器 ID" : "例如 Ubuntu-22.04"} spellCheck={false} />
+                      </div>
+                    )}
+                    <div className="field">
+                      <label htmlFor="rc-root">{form.runtime === "host" ? "默认远程根目录（可选）" : form.runtime === "docker" ? "容器内默认根目录（可选）" : "WSL 内默认根目录（可选）"}</label>
                       <input id="rc-root" className="input" value={form.default_root} onChange={(e) => setForm({ ...form, default_root: e.target.value })} placeholder="/home/user/app" />
                     </div>
+                    {form.runtime !== "host" && (
+                      <div className="small muted remote-span-2 remote-runtime-hint">
+                        {form.runtime === "docker"
+                          ? "通过 SSH 连到 Docker 宿主机后，在指定容器内执行命令、读写文件与同步；端口预览访问宿主机上已发布的 127.0.0.1 端口。"
+                          : "通过 SSH 连到 Windows 主机的 OpenSSH 服务后，通过 wsl.exe 在指定发行版内执行命令、读写文件与同步；端口预览访问 Windows 宿主转发到 127.0.0.1 的端口。"}
+                      </div>
+                    )}
                     <div className="field remote-span-2">
                       <label htmlFor="rc-secret">{form.auth_type === "key" ? "SSH 私钥" : "SSH 密码"}</label>
                       {form.auth_type === "key" ? (
@@ -692,7 +772,7 @@ export function RemoteWorkspace() {
                           {!!c.project_count && <span className="badge">{c.project_count} 个项目</span>}
                         </div>
                         <div className="small muted remote-conn-meta">
-                          {c.username}@{c.host}:{c.port} · {c.auth_type === "key" ? "SSH 私钥" : "密码"} · {c.has_secret ? "凭据已加密保存" : "缺少凭据"}
+                          {c.username}@{c.host}:{c.port} · {c.runtime === "docker" ? `Docker 容器 ${c.runtime_target}` : c.runtime === "wsl" ? `WSL ${c.runtime_target}` : "直接 SSH 主机"} · {c.auth_type === "key" ? "SSH 私钥" : "密码"} · {c.has_secret ? "凭据已加密保存" : "缺少凭据"}
                         </div>
                         <div className="small muted remote-conn-fp" title={c.host_key_fingerprint}>指纹 {c.host_key_fingerprint}</div>
                         {c.last_error && <div className="small remote-err-line">{c.last_error}</div>}
@@ -878,6 +958,28 @@ export function RemoteWorkspace() {
                       <pre className="remote-output">{execResult.stdout || "（无 stdout）"}{execResult.stderr ? `\n[stderr]\n${execResult.stderr}` : ""}</pre>
                     </div>
                   )}
+                  <div className="remote-pty-block">
+                    <div className="spread remote-pty-head">
+                      <strong>交互式远程终端（PTY）</strong>
+                      <div className="row">
+                        {!remoteTermId
+                          ? <button type="button" className="btn" onClick={() => void startRemoteTerminal()} disabled={remoteTermBusy}><Terminal size={14} /> {remoteTermBusy ? "连接中…" : "打开远程终端"}</button>
+                          : (
+                            <>
+                              <button type="button" className="btn" onClick={() => void stopRemoteTerminal(false)} disabled={!remoteTermRunning}><Check size={14} /> 结束终端</button>
+                              <button type="button" className="btn ghost" onClick={() => void stopRemoteTerminal(true)}>关闭面板</button>
+                            </>
+                          )}
+                      </div>
+                    </div>
+                    <p className="small muted remote-hint">真实 SSH PTY 会话：支持 vim / top 等全屏程序、窗口自适应与服务端 256KB 回放；网络断开后自动重连到同一会话。</p>
+                    {remoteTermErr && <div className="error-bar remote-gap">{remoteTermErr}</div>}
+                    {remoteTermId && (
+                      <div className="remote-pty-box">
+                        <PtyTerminal key={remoteTermId} id={remoteTermId} running={remoteTermRunning} basePath={`/api/projects/${selectedProject.id}/remote/terminals`} />
+                      </div>
+                    )}
+                  </div>
                   <div className="remote-preview-row">
                     <div className="field remote-port-field">
                       <label htmlFor="remote-port">远程端口</label>
@@ -897,6 +999,7 @@ export function RemoteWorkspace() {
                 <li>首次连接必须先「探测指纹」并核对（或保存时自动探测后二次确认），主机指纹变化会直接中止连接。</li>
                 <li>远程凭据只保存 AES-256-GCM 密文，任何接口都不会回显明文；删除连接前需先解除项目绑定。</li>
                 <li>在「工作区」选择已绑定项目后，智能体可使用 <code>remote</code> 工具查看状态、列目录、读写、拉取/推送和执行远程命令；写入、执行和实际同步都会请求人工确认并写入审计。</li>
+                <li>运行环境支持直接 SSH 主机、Docker 容器（经 SSH 宿主机 <code>docker exec</code>）与 WSL 发行版（经 SSH 到 Windows 宿主 <code>wsl.exe</code>）；Docker/WSL 模式的文件、同步与交互终端均在目标容器/发行版内执行。</li>
               </ul>
             </div>
           </>

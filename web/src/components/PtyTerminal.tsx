@@ -6,7 +6,8 @@ import "@xterm/xterm/css/xterm.css"
  * 交互式 PTY 终端：xterm.js 渲染 + SSE 实时输出 + POST 原始按键。
  * 断线/刷新后用字节位置 since 续传；服务端回放环不足时发 reset 事件，组件清屏重放。
  */
-export default function PtyTerminal({ id, running }: { id: string; running?: boolean }) {
+export default function PtyTerminal({ id, running, basePath = "/api/workspace/terminals" }: { id: string; running?: boolean; basePath?: string }) {
+  const base = basePath
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [phase, setPhase] = useState<"connecting" | "online" | "offline">("connecting")
   const [msg, setMsg] = useState("")
@@ -50,7 +51,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
         for (let i = 0; i < data.length; i += 8000) {
           const piece = data.slice(i, i + 8000)
           try {
-            await api("/api/workspace/terminals/write", {
+            await api(`${base}/write`, {
               method: "POST",
               body: JSON.stringify({ id, data: piece }),
               timeoutMs: 10000,
@@ -82,7 +83,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
       resizeTimer = window.setTimeout(() => {
         resizeTimer = undefined
         if (disposed || ended) return
-        void api("/api/workspace/terminals/resize", {
+        void api(`${base}/resize`, {
           method: "POST",
           body: JSON.stringify({ id, cols: term.cols, rows: term.rows }),
           timeoutMs: 8000,
@@ -102,7 +103,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
 
     const probeExists = async () => {
       try {
-        const d = await api<{ terminals: Array<{ id: string }> }>("/api/workspace/terminals", { timeoutMs: 8000 })
+        const d = await api<{ terminals: Array<{ id: string }> }>(base, { timeoutMs: 8000 })
         return (d.terminals || []).some((t) => t.id === id)
       } catch {
         return true // 网络/登录异常时继续重试，不误报会话不存在
@@ -159,7 +160,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
         if (es) { es.close(); es = null }
         setPhase("connecting")
         const query = `id=${encodeURIComponent(id)}${seq >= 0 ? `&since=${seq}` : ""}`
-        const source = new EventSource(`/api/workspace/terminals/stream?${query}`)
+        const source = new EventSource(`${base}/stream?${query}`)
         es = source
         source.onopen = () => {
           if (disposed || ended || es !== source) return
@@ -236,7 +237,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
         const data = pendingInput
         pendingInput = ""
         try {
-          fetch("/api/workspace/terminals/write", {
+          fetch(`${base}/write`, {
             method: "POST",
             credentials: "same-origin",
             keepalive: true,
@@ -250,7 +251,7 @@ export default function PtyTerminal({ id, running }: { id: string; running?: boo
       if (dataDisp) dataDisp.dispose()
       if (term) term.dispose()
     }
-  }, [id])
+  }, [id, base])
 
   return (
     <div className="pty-shell">

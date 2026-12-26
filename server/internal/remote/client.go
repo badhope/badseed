@@ -35,12 +35,14 @@ var (
 
 // ConnSpec 是建立 SSH 连接需要的非敏感元信息。
 type ConnSpec struct {
-	Host        string
-	Port        int
-	Username    string
-	AuthType    string // password | key
-	HostKey     string // SHA256:... 指纹
-	HostKeyType string
+	Host          string
+	Port          int
+	Username      string
+	AuthType      string // password | key
+	HostKey       string // SHA256:... 指纹
+	HostKeyType   string
+	Runtime       string // host | docker | wsl；空等价 host
+	RuntimeTarget string // Docker 容器名或 WSL 发行版名
 }
 
 // NormalizeRemoteRoot 规范化远程根目录：必须是绝对 POSIX 路径，不允许控制字符。
@@ -139,10 +141,12 @@ type DialOptions struct {
 
 // Client 是一条已认证的 SSH/SFTP 连接，调用方负责 Close。
 type Client struct {
-	ssh     *ssh.Client
-	sftp    *sftp.Client
-	closeMu sync.Mutex
-	closed  bool
+	ssh           *ssh.Client
+	sftp          *sftp.Client
+	runtime       string // host | docker | wsl
+	runtimeTarget string
+	closeMu       sync.Mutex
+	closed        bool
 }
 
 func (c *Client) SSH() *ssh.Client { return c.ssh }
@@ -153,6 +157,22 @@ func Dial(ctx context.Context, spec ConnSpec, secret, passphrase string, opt Dia
 	}
 	if strings.TrimSpace(spec.Username) == "" {
 		return nil, errors.New("用户名不能为空")
+	}
+	rt := strings.ToLower(strings.TrimSpace(spec.Runtime))
+	if rt == "" {
+		rt = "host"
+	}
+	if rt != "host" && rt != "docker" && rt != "wsl" {
+		return nil, errors.New("不支持的远程运行环境（只支持 host / docker / wsl）")
+	}
+	target := strings.TrimSpace(spec.RuntimeTarget)
+	if rt == "docker" || rt == "wsl" {
+		if target == "" {
+			return nil, errors.New("请填写容器名（Docker）或发行版名（WSL）")
+		}
+		if len(target) > 128 || strings.ContainsAny(target, "\x00\r\n") {
+			return nil, errors.New("运行环境目标名称不合法")
+		}
 	}
 	if strings.TrimSpace(spec.HostKey) == "" {
 		return nil, ErrHostKeyUnknown
@@ -221,7 +241,7 @@ func Dial(ctx context.Context, spec ConnSpec, secret, passphrase string, opt Dia
 	}
 	_ = raw.SetDeadline(time.Time{})
 	client := ssh.NewClient(conn, chans, reqs)
-	return &Client{ssh: client}, nil
+	return &Client{ssh: client, runtime: rt, runtimeTarget: target}, nil
 }
 
 func (c *Client) Close() error {
@@ -323,6 +343,9 @@ type FileEntry struct {
 
 // ListDir 列出 root 下 rel 目录；不跟随符号链接。
 func (c *Client) ListDir(root, rel string) ([]FileEntry, string, bool, error) {
+	if c.execRuntimeFiles() {
+		return c.listDirExec(root, rel)
+	}
 	abs, cleanRel, err := CleanRemotePath(root, rel)
 	if err != nil {
 		return nil, "", false, err
@@ -391,6 +414,9 @@ func (b *LimitedBuffer) String() string { return b.buf.String() }
 
 // ReadFile 读取远程文本/二进制内容；大小超过 maxBytes 返回 ErrTooLarge，拒绝符号链接。
 func (c *Client) ReadFile(root, rel string, maxBytes int64) ([]byte, string, error) {
+	if c.execRuntimeFiles() {
+		return c.readFileExec(root, rel, maxBytes)
+	}
 	if maxBytes <= 0 || maxBytes > MaxReadBytes {
 		maxBytes = MaxReadBytes
 	}
@@ -442,6 +468,9 @@ func (c *Client) ReadFile(root, rel string, maxBytes int64) ([]byte, string, err
 
 // WriteFile 原子写入远程文件（先写临时文件再 rename），自动创建父目录。
 func (c *Client) WriteFile(root, rel string, data []byte) (string, error) {
+	if c.execRuntimeFiles() {
+		return c.writeFileExec(root, rel, data)
+	}
 	if len(data) > MaxWriteBytes {
 		return "", ErrTooLarge
 	}
@@ -527,7 +556,7 @@ func (c *Client) Exec(ctx context.Context, root, command string, timeout time.Du
 	stderr := &LimitedBuffer{limit: MaxExecOutput}
 	sess.Stdout = stdout
 	sess.Stderr = stderr
-	full := "cd -- " + shellQuote(nr) + " && " + command
+	full := c.wrapRuntimeShell(nr, command, false)
 
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(full) }()
@@ -565,4 +594,123 @@ func (c *Client) Exec(ctx context.Context, root, command string, timeout time.Du
 		}
 		return res, ctx.Err()
 	}
+}
+
+func clampRemotePTYSize(cols, rows int) (int, int) {
+	if cols <= 0 {
+		cols = 100
+	}
+	if rows <= 0 {
+		rows = 30
+	}
+	if cols < 20 {
+		cols = 20
+	}
+	if cols > 300 {
+		cols = 300
+	}
+	if rows < 5 {
+		rows = 5
+	}
+	if rows > 120 {
+		rows = 120
+	}
+	return cols, rows
+}
+
+// PTYSession 是一条远程交互式终端会话；调用方读取输出、写入按键并按需调整窗口大小。
+type PTYSession struct {
+	sess      *ssh.Session
+	stdin     io.WriteCloser
+	stdout    io.Reader
+	client    *Client
+	closeOnce sync.Once
+}
+
+func (c *Client) ptyCommand(root, command string) string {
+	inner := strings.TrimSpace(command)
+	if inner == "" {
+		inner = "if [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi"
+	}
+	return c.wrapRuntimeShell(root, inner, true)
+}
+
+// StartPTY 在远程根目录启动一个带 PTY 的交互式 shell（或指定命令）。
+func (c *Client) StartPTY(root, command string, cols, rows int) (*PTYSession, error) {
+	nr, err := NormalizeRemoteRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	cols, rows = clampRemotePTYSize(cols, rows)
+	sess, err := c.ssh.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("创建远程终端会话失败：%w", err)
+	}
+	modes := ssh.TerminalModes{
+		ssh.ECHO:          1,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
+	}
+	if err := sess.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+		_ = sess.Close()
+		return nil, fmt.Errorf("申请远程 PTY 失败：%w", err)
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
+	if err := sess.Start(c.ptyCommand(nr, command)); err != nil {
+		_ = sess.Close()
+		return nil, fmt.Errorf("启动远程终端失败：%w", err)
+	}
+	return &PTYSession{sess: sess, stdin: stdin, stdout: stdout, client: c}, nil
+}
+
+func (p *PTYSession) Read(b []byte) (int, error)  { return p.stdout.Read(b) }
+func (p *PTYSession) Write(b []byte) (int, error) { return p.stdin.Write(b) }
+
+func (p *PTYSession) Resize(cols, rows int) error {
+	cols, rows = clampRemotePTYSize(cols, rows)
+	return p.sess.WindowChange(rows, cols)
+}
+
+func (p *PTYSession) Wait() error { return p.sess.Wait() }
+
+// ExitCode 从 Wait 返回的错误中提取远程命令退出码。
+func (p *PTYSession) ExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *ssh.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitStatus()
+	}
+	var missing *ssh.ExitMissingError
+	if errors.As(err, &missing) {
+		return -1
+	}
+	return -1
+}
+
+// Close 关闭终端会话与它独占的 SSH 连接。
+func (p *PTYSession) Close() error {
+	var err error
+	p.closeOnce.Do(func() {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+		if p.sess != nil {
+			err = p.sess.Close()
+		}
+		if p.client != nil {
+			_ = p.client.Close()
+		}
+	})
+	return err
 }

@@ -71,6 +71,8 @@ type API struct {
 	lastDrill         *BackupDrillResult
 	cleanupMu         sync.Mutex
 	lastUploadCleanup *UploadCleanupResult
+	remotePTYOnce     sync.Once
+	remotePTYHub      *remotePTYManager
 }
 
 func New(cfg config.Config, st *store.Store) *API {
@@ -565,6 +567,12 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/projects/{id}/remote/preview/{port}", a.loginOnly(a.handleProjectRemotePreviewRoot))
 	a.mux.HandleFunc("GET /api/projects/{id}/remote/preview/{port}/{path...}", a.loginOnly(a.handleProjectRemotePreview))
 	a.mux.HandleFunc("POST /api/projects/{id}/remote/preview/{port}/{path...}", a.loginOnly(a.handleProjectRemotePreview))
+	a.mux.HandleFunc("GET /api/projects/{id}/remote/terminals", a.auth(a.handleProjectRemotePTYList))
+	a.mux.HandleFunc("POST /api/projects/{id}/remote/terminals", a.auth(a.handleProjectRemotePTYStart))
+	a.mux.HandleFunc("GET /api/projects/{id}/remote/terminals/stream", a.auth(a.handleProjectRemotePTYStream))
+	a.mux.HandleFunc("POST /api/projects/{id}/remote/terminals/write", a.auth(a.handleProjectRemotePTYWrite))
+	a.mux.HandleFunc("POST /api/projects/{id}/remote/terminals/resize", a.auth(a.handleProjectRemotePTYResize))
+	a.mux.HandleFunc("POST /api/projects/{id}/remote/terminals/stop", a.auth(a.handleProjectRemotePTYStop))
 	a.mux.HandleFunc("GET /api/remote/connections", a.auth(a.handleListRemoteConnections))
 	a.mux.HandleFunc("POST /api/remote/connections", a.auth(a.handleCreateRemoteConnection))
 	a.mux.HandleFunc("POST /api/remote/connections/probe", a.auth(a.handleRemoteProbe))

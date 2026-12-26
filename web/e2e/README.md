@@ -48,4 +48,4 @@ BS_BASE_URL=https://dev.badhope.top BS_E2E_EMAIL=... BS_E2E_PASSWORD=... npm run
 - 像素容差 `BS_VISUAL_PIXEL_TOLERANCE` 默认 18；差异占比阈值 `BS_VISUAL_MAX_DIFF_RATIO` 默认 0.0015（0.15%）
 - 对比失败时差异图写入 `BS_VISUAL_DIFF_DIR`（默认 `/tmp/badseed-visual-diff/`），红色区域即回归位置
 - 截图前会等待骨架屏退场、关闭动画、隐藏 toast/离线条，并把版本号文本替换为 `vX.Y.Z`，避免发版号导致误报
-远程工作区浏览器验收可用 `cd server && go run ./cmd/badseed-sshtest -root /tmp/remote-demo -user deploy -password badseed-test` 启动仅监听 `127.0.0.1` 的假 SSH/SFTP 服务器（仅用于本地开发/E2E，不连接外网）；它支持密码/公钥认证、SFTP、exec 与 loopback `direct-tcpip` 端口转发，启动后会输出指纹、端口等信息。
+远程工作区浏览器验收可用 `cd server && go run ./cmd/badseed-sshtest -root /tmp/remote-demo -user deploy -password badseed-test` 启动仅监听 `127.0.0.1` 的假 SSH/SFTP/PTY 服务器（仅用于本地开发/E2E，不连接外网）；它支持密码/公钥认证、SFTP、exec、PTY/window-change 与 loopback `direct-tcpip` 端口转发，启动后会输出指纹、端口等信息。验收 Docker/WSL 运行环境时可把临时 bin 目录放到该进程的 `PATH` 前面，用只转发 `docker exec` / `wsl.exe -d ... -- sh -lc` 的假包装脚本驱动，不会调用真实 Docker 或 WSL。

@@ -23,6 +23,8 @@ type RemoteConnection struct {
 	HasPassphrase    bool   `json:"has_passphrase"`
 	HostKey          string `json:"host_key_fingerprint"`
 	HostKeyType      string `json:"host_key_type"`
+	Runtime          string `json:"runtime"`        // host | docker | wsl
+	RuntimeTarget    string `json:"runtime_target"` // 容器名或 WSL 发行版
 	DefaultRoot      string `json:"default_root"`
 	LastTestAt       int64  `json:"last_test_at,omitempty"`
 	LastOK           bool   `json:"last_ok"`
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS remote_connections(
   username TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'password',
   secret_cipher TEXT NOT NULL DEFAULT '', passphrase_cipher TEXT NOT NULL DEFAULT '',
   host_key TEXT NOT NULL DEFAULT '', host_key_type TEXT NOT NULL DEFAULT '',
+  runtime TEXT NOT NULL DEFAULT 'host', runtime_target TEXT NOT NULL DEFAULT '',
   default_root TEXT NOT NULL DEFAULT '',
   last_test_at INTEGER NOT NULL DEFAULT 0, last_ok INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
@@ -49,6 +52,8 @@ CREATE INDEX IF NOT EXISTS idx_remote_connections_user ON remote_connections(use
 		return err
 	}
 	for _, stmt := range []string{
+		`ALTER TABLE remote_connections ADD COLUMN runtime TEXT NOT NULL DEFAULT 'host'`,
+		`ALTER TABLE remote_connections ADD COLUMN runtime_target TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN remote_connection_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN remote_root TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN remote_sync_at INTEGER NOT NULL DEFAULT 0`,
@@ -62,7 +67,7 @@ func scanRemoteConnection(sc interface{ Scan(...any) error }) (RemoteConnection,
 	var c RemoteConnection
 	var lastOK int
 	err := sc.Scan(&c.ID, &c.UserID, &c.Name, &c.Protocol, &c.Host, &c.Port, &c.Username, &c.AuthType,
-		&c.SecretCipher, &c.PassphraseCipher, &c.HostKey, &c.HostKeyType, &c.DefaultRoot,
+		&c.SecretCipher, &c.PassphraseCipher, &c.HostKey, &c.HostKeyType, &c.Runtime, &c.RuntimeTarget, &c.DefaultRoot,
 		&c.LastTestAt, &lastOK, &c.LastError, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return c, err
@@ -73,7 +78,7 @@ func scanRemoteConnection(sc interface{ Scan(...any) error }) (RemoteConnection,
 	return c, nil
 }
 
-const remoteConnCols = `id, user_id, name, protocol, host, port, username, auth_type, secret_cipher, passphrase_cipher, host_key, host_key_type, default_root, last_test_at, last_ok, last_error, created_at, updated_at`
+const remoteConnCols = `id, user_id, name, protocol, host, port, username, auth_type, secret_cipher, passphrase_cipher, host_key, host_key_type, runtime, runtime_target, default_root, last_test_at, last_ok, last_error, created_at, updated_at`
 
 func (s *Store) CreateRemoteConnection(c RemoteConnection) (RemoteConnection, error) {
 	if c.ID == "" {
@@ -88,10 +93,13 @@ func (s *Store) CreateRemoteConnection(c RemoteConnection) (RemoteConnection, er
 	if c.AuthType == "" {
 		c.AuthType = "password"
 	}
+	if c.Runtime == "" {
+		c.Runtime = "host"
+	}
 	now := time.Now().Unix()
 	c.CreatedAt, c.UpdatedAt = now, now
-	_, err := s.db.Exec(`INSERT INTO remote_connections(id,user_id,name,protocol,host,port,username,auth_type,secret_cipher,passphrase_cipher,host_key,host_key_type,default_root,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType, c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType, c.DefaultRoot, c.CreatedAt, c.UpdatedAt)
+	_, err := s.db.Exec(`INSERT INTO remote_connections(id,user_id,name,protocol,host,port,username,auth_type,secret_cipher,passphrase_cipher,host_key,host_key_type,runtime,runtime_target,default_root,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType, c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType, c.Runtime, c.RuntimeTarget, c.DefaultRoot, c.CreatedAt, c.UpdatedAt)
 	c.HasSecret = c.SecretCipher != ""
 	c.HasPassphrase = c.PassphraseCipher != ""
 	return c, err
@@ -133,8 +141,8 @@ func (s *Store) GetRemoteConnection(userID int64, id string) (RemoteConnection, 
 
 func (s *Store) UpdateRemoteConnection(c RemoteConnection) (RemoteConnection, error) {
 	c.UpdatedAt = time.Now().Unix()
-	res, err := s.db.Exec(`UPDATE remote_connections SET name=?, protocol=?, host=?, port=?, username=?, auth_type=?, secret_cipher=?, passphrase_cipher=?, host_key=?, host_key_type=?, default_root=?, updated_at=? WHERE id=? AND user_id=?`,
-		c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType, c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType, c.DefaultRoot, c.UpdatedAt, c.ID, c.UserID)
+	res, err := s.db.Exec(`UPDATE remote_connections SET name=?, protocol=?, host=?, port=?, username=?, auth_type=?, secret_cipher=?, passphrase_cipher=?, host_key=?, host_key_type=?, runtime=?, runtime_target=?, default_root=?, updated_at=? WHERE id=? AND user_id=?`,
+		c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType, c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType, c.Runtime, c.RuntimeTarget, c.DefaultRoot, c.UpdatedAt, c.ID, c.UserID)
 	if err != nil {
 		return c, err
 	}

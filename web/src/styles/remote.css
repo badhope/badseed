@@ -102,3 +102,12 @@
   .hub-tools .hub-tab { flex: 1 1 0; min-width: 0; padding: 8px 4px; gap: 0; font-size: 12.5px; justify-content: center; }
   .hub-tools .hub-tab svg { display: none; }
 }
+
+.remote-pty-block { margin: 12px 0 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.remote-pty-head { margin-bottom: 4px; gap: 8px; flex-wrap: wrap; }
+.remote-pty-box { margin-top: 8px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-soft); background: #1b1713; }
+.remote-pty-box .pty-shell { border: 0; border-radius: 0; height: 340px; max-height: 52vh; }
+@media (max-width: 720px) {
+  .remote-pty-box .pty-shell { height: 300px; }
+}
+.remote-runtime-hint { padding: 8px 10px; margin: -4px 0 10px; border-radius: 9px; background: var(--bg-soft); border: 1px solid var(--line-soft); line-height: 1.6; }

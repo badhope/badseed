@@ -181,6 +181,7 @@ func (a *API) handleDeleteProject(w http.ResponseWriter, r *http.Request, u stor
 				writeErr(w, 409, "项目目录里还有文件，先清空或保留项目；删除项目不会自动清理已有产物")
 				return
 			}
+			a.remotePTYManager().removeProject(u.ID, id)
 			if err := os.RemoveAll(root); err != nil {
 				writeErr(w, 500, "清理项目空目录失败："+err.Error())
 				return
