@@ -142,12 +142,6 @@ func readTaskDiffData(root, snapDir, rel string) (cleanRel, status, diff string,
 	return cleanRel, status, diff, oldText, newText, oldOK, newOK, hunks, nil
 }
 
-// TaskFileDiff 返回某个任务改动文件的统一差异文本与状态（added/modified/deleted）。
-func TaskFileDiff(root, snapDir, rel string) (status string, diff string, err error) {
-	_, status, diff, _, _, _, _, _, err = readTaskDiffData(root, snapDir, rel)
-	return status, diff, err
-}
-
 // TaskFileReview 在统一差异之外返回每个差异块的稳定 key 与已接受状态；accepted 的 key 为 FileReviewKey 时整文件视为已接受。
 func TaskFileReview(root, snapDir, rel string, accepted map[string]bool) (status, diff string, hunks []DiffHunkInfo, err error) {
 	_, status, diff, _, _, _, _, rawHunks, err := readTaskDiffData(root, snapDir, rel)
@@ -190,40 +184,6 @@ func validateHunkOnLines(h diffHunk, currentLines []string) (start int, expected
 		}
 	}
 	return start, expected, replacement, nil
-}
-
-// RevertTaskHunk 还原某个 hunk 到任务开始前的内容。
-// 新增文件/删除文件没有可局部还原的上下文，直接按整个文件还原；只修改文件按 hunk 精确反向替换。
-func RevertTaskHunk(root, snapDir, rel string, hunkIndex int) error {
-	_, _, _, _, newText, oldOK, newOK, hunks, err := readTaskDiffData(root, snapDir, rel)
-	if err != nil {
-		return err
-	}
-	if !oldOK || !newOK {
-		return RestoreSnapshotFile(root, snapDir, rel)
-	}
-	if hunkIndex < 0 || hunkIndex >= len(hunks) {
-		return errors.New("差异块不存在，请刷新差异后重试")
-	}
-	currentLines := splitDiffLines(newText)
-	start, _, replacement, err := validateHunkOnLines(hunks[hunkIndex], currentLines)
-	if err != nil {
-		return err
-	}
-	end := start + hunks[hunkIndex].NewCount
-	next := make([]string, 0, len(currentLines)-hunks[hunkIndex].NewCount+len(replacement))
-	next = append(next, currentLines[:start]...)
-	next = append(next, replacement...)
-	next = append(next, currentLines[end:]...)
-	full, _, err := Resolve(root, cleanDiffPath(rel))
-	if err != nil {
-		return err
-	}
-	mode := os.FileMode(0644)
-	if st, serr := os.Stat(full); serr == nil {
-		mode = st.Mode()
-	}
-	return os.WriteFile(full, []byte(joinDiffLines(next)), mode)
 }
 
 func cleanDiffPath(rel string) string {

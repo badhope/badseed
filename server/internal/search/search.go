@@ -355,7 +355,6 @@ func truncate(s string, maxRunes int) string {
 }
 
 var (
-	reLatinWord = regexp.MustCompile(`[a-zA-Z0-9]+`)
 	enStopWords = map[string]bool{"the": true, "is": true, "in": true, "of": true, "to": true, "and": true, "a": true, "an": true, "for": true, "on": true, "at": true, "with": true, "what": true, "how": true}
 )
 

@@ -26,11 +26,6 @@ type memCandidate struct {
 	Text string `json:"text"`
 }
 
-// extractMemory 保留旧调用：无来源信息时按全局记忆提炼。
-func (a *API) extractMemory(userID int64, userMsg, asstMsg string) {
-	a.extractMemoryWithSource(userID, userMsg, asstMsg, "", "", "", "", 0)
-}
-
 // extractMemoryWithSource 在每轮对话后异步抽取「关于我」的自动条目，并保留项目范围与对话/文件来源。
 func (a *API) extractMemoryWithSource(userID int64, userMsg, asstMsg, projectID, sessionID, sourceLabel, sourceFileID string, sourceMessageID int64) {
 	if a.st.GetPref(userID, "mem_confirm") == "2" || a.st.PrivacyMode(userID) {

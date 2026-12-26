@@ -67,7 +67,6 @@ var (
 	reVague          = regexp.MustCompile(`^(帮我|请|麻烦|可以|能不能|你)?\s*(看看|看下|弄一下|搞一下|处理一下|写一下|改一下|做一下|优化一下|整理一下|分析一下|弄个|搞个|写个|改个|做个|看看这个|看看它|这个|那个)[吧呢啊。.!！?？\s]*$`)
 	rePronoun        = regexp.MustCompile(`(这个|那个|它|上面|刚才的|前面的)[^。！？!?\n]{0,4}(怎么|如何|帮我|一下|看看|处理|改|写|做)`)
 	reCodeFence      = regexp.MustCompile("(?s)```")
-	reHasLetter      = regexp.MustCompile(`[A-Za-z]`)
 )
 
 var intentLabels = map[string]string{

@@ -288,7 +288,7 @@ body { margin: 0; background: #f2f2f0; color: #171717; font-family: -apple-syste
 .sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 14mm 14mm 12mm; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,.12); }
 h1 { margin: 0 0 4px; font-size: 23px; letter-spacing: .03em; }
 .sub { color: #555; font-size: 12px; margin-bottom: 14px; }
-h2 { margin: 18px 0 8px; font-size: 15px; border-left: 4px solid #9a4d32; padding-left: 8px; }
+h2 { margin: 18px 0 8px; font-size: 15px; border-left: 4px solid #2F6B4F; padding-left: 8px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .stat { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; }
 .stat span { display: block; color: #666; font-size: 11px; }
@@ -298,7 +298,7 @@ th, td { border: 1px solid #d8d8d8; padding: 6px 8px; text-align: left; vertical
 th { background: #f6f5f2; }
 .rate-low { color: #b42318; font-weight: 700; }
 .rate-mid { color: #b45309; font-weight: 600; }
-.q-card { border: 1px solid #ddd; border-left: 4px solid #9a4d32; border-radius: 6px; padding: 8px 11px; margin: 8px 0; page-break-inside: avoid; }
+.q-card { border: 1px solid #ddd; border-left: 4px solid #2F6B4F; border-radius: 6px; padding: 8px 11px; margin: 8px 0; page-break-inside: avoid; }
 .q-card b { font-size: 13px; }
 .q-card .meta { color: #666; font-size: 11.5px; margin-left: 8px; }
 .q-card ul { margin: 5px 0 0; padding-left: 18px; }

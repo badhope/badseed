@@ -80,18 +80,6 @@ func (a *API) resolveSubagentModel(u store.User, am agentModel, modelID string) 
 	return am, nil
 }
 
-// runReadOnlySubagent 执行一次只读子智能体调研（最多 8 轮工具调用），返回结论和用量。
-func (a *API) runReadOnlySubagent(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string) (agentToolOutcome, upstreamUsage) {
-	r := a.runSubagentWithOptions(parent, u, root, am, prompt, modelID, false, subagentRunOptions{})
-	return r.Outcome, r.Usage
-}
-
-// runWritableSubagent 执行一次可写子智能体任务（最多 12 轮工具调用），可修改工作区文件。
-func (a *API) runWritableSubagent(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string) (agentToolOutcome, upstreamUsage) {
-	r := a.runSubagentWithOptions(parent, u, root, am, prompt, modelID, true, subagentRunOptions{})
-	return r.Outcome, r.Usage
-}
-
 func (a *API) runSubagentWithOptions(parent context.Context, u store.User, root string, am agentModel, prompt, modelID string, writable bool, opts subagentRunOptions) (result subagentResult) {
 	var total upstreamUsage
 	opts = normalizeSubagentOptions(writable, opts)

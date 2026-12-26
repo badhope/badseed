@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -141,14 +140,6 @@ func SandboxMode() string {
 	return "degraded-no-bwrap"
 }
 
-func sandboxBwrapArgs(root string, env []string, newSession bool) []string {
-	network := SandboxNetworkAllow
-	if SandboxNetworkIsolated() {
-		network = SandboxNetworkOffline
-	}
-	return sandboxBwrapArgsFor(root, env, newSession, network, "", "")
-}
-
 // sandboxBwrapArgsFor 按工作区策略构造 bubblewrap 参数。
 // network=offline/proxy 时通过 --unshare-net 建立独立网络命名空间，沙箱内只能访问自身 loopback；
 // proxy 模式额外把白名单代理的 Unix socket 绑定进沙箱，再由 socat 转发到 127.0.0.1。
@@ -193,47 +184,6 @@ func SandboxedCommand(ctx context.Context, root, name string, argv []string, ext
 	return run.cmd, run.sandboxed
 }
 
-// SandboxedPTYCommand 构造交互式 PTY 命令：仍走 bwrap 与最小环境，但保留调用方终端会话。
-func SandboxedPTYCommand(ctx context.Context, root, name string, argv []string, extraEnv []string) (*exec.Cmd, bool) {
-	run, err := prepareSandboxRun(ctx, root, name, argv, extraEnv, false, false)
-	if err != nil {
-		cmd, _ := blockedMessageCommand(ctx, root, err.Error())
-		return cmd, false
-	}
-	return run.cmd, run.sandboxed
-}
-
-func sandboxedCommand(ctx context.Context, root, name string, argv []string, extraEnv []string, newSession bool) (*exec.Cmd, bool) {
-	rootAbs, err := filepath.Abs(root)
-	if err == nil {
-		root = rootAbs
-	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("BS_SANDBOX")), "off") && SandboxStrict() {
-		return blockedSandboxCommand(ctx, root)
-	}
-	if !SandboxAvailable() && SandboxStrict() {
-		return blockedSandboxCommand(ctx, root)
-	}
-	env := minimalExecEnv(root, extraEnv)
-	if SandboxAvailable() {
-		args := sandboxBwrapArgs(root, env, newSession)
-		args = append(args, name)
-		args = append(args, argv...)
-		cmd := exec.CommandContext(ctx, "bwrap", args...)
-		cmd.Dir = root
-		return cmd, true
-	}
-	cmd := exec.CommandContext(ctx, name, argv...)
-	cmd.Dir = root
-	cmd.Env = env
-	return cmd, false
-}
-
-// blockedSandboxCommand 不执行任何用户命令，只输出固定错误并以 126 退出，供 bash/终端/插件/LSP/MCP 统一识别。
-func blockedSandboxCommand(ctx context.Context, root string) (*exec.Cmd, bool) {
-	return blockedMessageCommand(ctx, root, "badseed: 命令沙箱不可用（缺少可用的 bubblewrap），严格模式已拒绝执行")
-}
-
 func blockedMessageCommand(ctx context.Context, root, msg string) (*exec.Cmd, bool) {
 	if strings.TrimSpace(msg) == "" {
 		msg = "badseed: 命令沙箱拒绝了本次执行"
@@ -242,12 +192,6 @@ func blockedMessageCommand(ctx context.Context, root, msg string) (*exec.Cmd, bo
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "BADSEED_BLOCK_MSG=" + msg}
 	return cmd, false
-}
-
-// buildWorkspaceCmd 构造执行命令：优先 bubblewrap（只读绑定系统目录、仅工作区与 /tmp 可写、清空服务端环境变量），
-// 没有 bwrap 时降级为普通 bash，但仍然只传最小环境变量，绝不继承服务端密钥。
-func buildWorkspaceCmd(ctx context.Context, root, command string, extraEnv []string) (*exec.Cmd, bool) {
-	return SandboxedCommand(ctx, root, "/bin/bash", []string{"-c", command}, extraEnv)
 }
 
 // NormalizedExitCode 把被信号终止的进程从 Go 默认的 -1 规范为 shell 约定的 128+signal，

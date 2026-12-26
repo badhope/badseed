@@ -91,7 +91,12 @@ CREATE TABLE IF NOT EXISTS usage_logs(
   cost_micro INTEGER NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_usage_user ON usage_logs(user_id, id DESC);
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	// 清掉旧版自动种子通道沿用的旧品牌显示名（保留 id 兼容既有 foreign key / 配置引用）。
+	_, _ = s.db.Exec(`UPDATE providers SET name='默认通道' WHERE id='xingji' AND name='星际网关'`)
+	return nil
 }
 
 // ---- 用户 ----

@@ -34,19 +34,6 @@ func createProjectForTest(t *testing.T, a *API, u store.User, name string) store
 	return out.Project
 }
 
-func workspaceRootReq(method, target, projectID, body string) *http.Request {
-	var r *http.Request
-	if body == "" {
-		r = httptest.NewRequest(method, target, nil)
-	} else {
-		r = httptest.NewRequest(method, target, strings.NewReader(body))
-	}
-	if projectID != "" && strings.Contains(target, "{{pid}}") {
-		r.URL.RawQuery = strings.ReplaceAll(r.URL.RawQuery, "{{pid}}", projectID)
-	}
-	return r
-}
-
 func TestProjectCreatesIndependentDirectoryAndScopesWorkspaceAPI(t *testing.T) {
 	a, u, dataDir := newAgentTestAPI(t)
 	mainRoot := workspace.Root(dataDir, u.ID)

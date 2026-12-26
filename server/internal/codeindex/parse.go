@@ -66,10 +66,6 @@ func langByExt(ext string) string {
 	return ""
 }
 
-func isTSFamily(lang string) bool {
-	return lang == "typescript" || lang == "tsx" || lang == "javascript"
-}
-
 func newParserSet() (map[string]*ts.Parser, func()) {
 	specs := map[string]func() *ts.Language{
 		"go":         func() *ts.Language { return ts.NewLanguage(tsgo.Language()) },

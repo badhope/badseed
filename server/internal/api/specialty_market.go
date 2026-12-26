@@ -34,7 +34,7 @@ func safeAccent(raw string) string {
 	if accentHexRE.MatchString(v) {
 		return v
 	}
-	return "#9a4d32"
+	return "#2F6B4F"
 }
 
 func customPluginsDir(root string) string { return filepath.Join(root, ".badseed", "plugins") }

@@ -11,7 +11,7 @@
   transition: transform var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-std),
     box-shadow var(--dur-base) var(--ease-out), background var(--dur-base) var(--ease-std), opacity var(--dur-base) var(--ease-std);
 }
-.spec-card.live:hover { transform: translateY(-2px); box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--spec-accent, #9a4d32) 70%, transparent); }
+.spec-card.live:hover { transform: translateY(-2px); box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--spec-accent, #2F6B4F) 70%, transparent); }
 .spec-card.soon:hover { opacity: .9; }
 .spec-card .spec-open, .spec-card button { transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-std), background var(--dur-fast) var(--ease-std); }
 .spec-card button:active { transform: scale(.97); }

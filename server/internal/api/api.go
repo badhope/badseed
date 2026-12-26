@@ -107,7 +107,7 @@ func New(cfg config.Config, st *store.Store) *API {
 			models = append(models, m.ID)
 		}
 		_ = st.SeedProviderIfEmpty(store.Provider{
-			ID: "xingji", Name: "星际网关", BaseURL: cfg.UpstreamBase, Keys: keys, Models: models, Priority: 100, Enabled: true,
+			ID: "default", Name: "默认通道", BaseURL: cfg.UpstreamBase, Keys: keys, Models: models, Priority: 100, Enabled: true,
 		})
 	}
 	for _, m := range cfg.Models {
@@ -504,7 +504,6 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/comments", a.loginOnly(a.handleAgentTaskCommentCreate))
 	a.mux.HandleFunc("PATCH /api/agent/tasks/{id}/comments/{cid}", a.loginOnly(a.handleAgentTaskCommentUpdate))
 	a.mux.HandleFunc("DELETE /api/agent/tasks/{id}/comments/{cid}", a.loginOnly(a.handleAgentTaskCommentDelete))
-	a.mux.HandleFunc("POST /api/agent/tasks/{id}/revert-hunk", a.loginOnly(a.handleAgentTaskRevertHunk))
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/merge-worktree", a.loginOnly(a.handleAgentTaskMergeWorktree))
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/discard-worktree", a.loginOnly(a.handleAgentTaskDiscardWorktree))
 	a.mux.HandleFunc("POST /api/agent/tasks/{id}/rollback", a.loginOnly(a.handleAgentTaskRollback))

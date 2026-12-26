@@ -80,7 +80,7 @@ var specialtyManifests = []SpecialtyManifest{
 		Tagline: "上传答题卡，按评分细则逐题批改，自动合分、班级分析与成绩导出。",
 		Status:  "live",
 		Route:   "/specialties/exam-grader",
-		Accent:  "#9a4d32",
+		Accent:  "#2F6B4F",
 		Icon:    "graduation",
 		Steps:   []string{"设置题目与评分细则", "上传答题卡", "AI 逐题批改", "复核修订", "导出成绩单"},
 		Engine:  "工作区智能体底座 + 批改工作流编排（视觉识别 / OCR 预处理 / 评分内核 / 持久队列 / 复核修订）",

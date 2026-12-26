@@ -9,7 +9,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "1d444005e1f9",
+      "sha256": "9235300ed0d5",
       "size": [
         1028,
         900
@@ -39,7 +39,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "f4356a0ed92e",
+      "sha256": "4b2a92427a5e",
       "size": [
         1028,
         900
@@ -114,7 +114,7 @@
       ],
       "mobile": true,
       "selector": null,
-      "sha256": "28e8130c25d7",
+      "sha256": "42efc42724de",
       "size": [
         390,
         844

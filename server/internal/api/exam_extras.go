@@ -289,15 +289,15 @@ func renderExamShareHTML(b store.ExamBatch, p store.ExamPaper, expiresAt int64) 
 *{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#1b1a18;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.65}
 .wrap{max-width:720px;margin:0 auto;padding:22px 14px 48px}
 .sheet{background:#fff;border:1px solid #e6e2da;border-radius:16px;padding:24px 22px;box-shadow:0 10px 30px rgba(35,26,18,.06)}
-.kicker{font-size:12px;letter-spacing:.08em;color:#9a4d32;font-weight:700}
-h1{margin:6px 0 2px;font-size:23px;line-height:1.3}h2{font-size:15px;margin:22px 0 8px;padding-left:9px;border-left:3px solid #9a4d32}
-.meta{color:#6d685f;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#9a4d32}.score span{color:#7a746b}
+.kicker{font-size:12px;letter-spacing:.08em;color:#2F6B4F;font-weight:700}
+h1{margin:6px 0 2px;font-size:23px;line-height:1.3}h2{font-size:15px;margin:22px 0 8px;padding-left:9px;border-left:3px solid #2F6B4F}
+.meta{color:#6d685f;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#2F6B4F}.score span{color:#7a746b}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#f7f3ed;border:1px solid #eadfd4;color:#5c4a3c}
 .box{margin-top:14px;padding:12px 14px;border-radius:10px;background:#faf8f4;border:1px solid #eee6dc}.box b{display:block;font-size:12px;color:#7a6a5a;margin-bottom:4px}
 ul{margin:0;padding-left:19px}li{margin:4px 0}
-.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed #e8e2d8}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#9a4d32;white-space:nowrap}.q-reason{font-size:13px;color:#5d584f;margin-top:2px}
+.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed #e8e2d8}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#2F6B4F;white-space:nowrap}.q-reason{font-size:13px;color:#5d584f;margin-top:2px}
 .foot{margin-top:20px;padding-top:14px;border-top:1px solid #eee7dd;color:#8a8378;font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
-button{border:0;border-radius:10px;background:#9a4d32;color:#fff;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;margin-top:16px}
+button{border:0;border-radius:10px;background:#2F6B4F;color:#fff;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;margin-top:16px}
 @media print{body{background:#fff}.wrap{padding:0;max-width:none}.sheet{border:0;box-shadow:none;padding:0}button{display:none}}
 </style></head><body><div class="wrap"><div class="sheet"><div class="kicker">成绩反馈 · 家长版</div><h1>`)
 	sb.WriteString(esc(title))

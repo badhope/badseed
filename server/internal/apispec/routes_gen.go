@@ -63,7 +63,6 @@ var scannedRoutes = []Route{
 	{Method: "GET", Path: "/api/agent/tasks/{id}/events/stream", Handler: "a.loginOnly(a.handleAgentTaskStream)", Auth: "login"},
 	{Method: "POST", Path: "/api/agent/tasks/{id}/events/{eid}/approval", Handler: "a.loginOnly(a.handleAgentTaskApproval)", Auth: "login"},
 	{Method: "POST", Path: "/api/agent/tasks/{id}/merge-worktree", Handler: "a.loginOnly(a.handleAgentTaskMergeWorktree)", Auth: "login"},
-	{Method: "POST", Path: "/api/agent/tasks/{id}/revert-hunk", Handler: "a.loginOnly(a.handleAgentTaskRevertHunk)", Auth: "login"},
 	{Method: "POST", Path: "/api/agent/tasks/{id}/review", Handler: "a.loginOnly(a.handleAgentTaskReview)", Auth: "login"},
 	{Method: "POST", Path: "/api/agent/tasks/{id}/rollback", Handler: "a.loginOnly(a.handleAgentTaskRollback)", Auth: "login"},
 	{Method: "POST", Path: "/api/agent/tasks/{id}/subtasks/{sid}/cancel", Handler: "a.loginOnly(a.handleAgentSubtaskCancel)", Auth: "login"},

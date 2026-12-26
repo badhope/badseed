@@ -414,10 +414,6 @@ func writeEntryAndTestSummary(b *strings.Builder, files []fileMeta, all map[stri
 			}
 		}
 	}
-	type testPair struct {
-		Source string
-		Tests  []string
-	}
 	pairs := map[string][]string{}
 	testCount := 0
 	for _, f := range files {

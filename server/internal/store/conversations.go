@@ -84,7 +84,7 @@ func (s *Store) ListSessionsFiltered(userID int64, q, tag, archived string, limi
 		}
 	}
 	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT s.id, s.user_id, s.title, s.model_id, s.pinned, s.archived, s.tags, s.created_at, s.updated_at, CASE WHEN EXISTS (SELECT 1 FROM agent_tasks t WHERE t.session_id=s.id) THEN 'agent' ELSE 'chat' END AS kind FROM sessions s WHERE `+strings.Join(where, " AND ")+` ORDER BY s.pinned DESC, s.updated_at DESC LIMIT ?`, args...)
+	rows, err := s.db.Query(`SELECT s.id, s.user_id, s.title, s.model_id, s.pinned, s.archived, s.tags, s.created_at, s.updated_at, CASE WHEN EXISTS (SELECT 1 FROM agent_tasks t WHERE t.session_id=s.id) THEN 'agent' ELSE 'chat' END AS kind FROM sessions s WHERE `+strings.Join(where, " AND ")+` ORDER BY s.pinned DESC, s.updated_at DESC, s.created_at DESC, s.rowid DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

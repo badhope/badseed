@@ -178,7 +178,6 @@ func (a *API) handleAdminObservability(w http.ResponseWriter, r *http.Request, u
 	alerts, _ := a.st.ListAlertEvents(50)
 	writeJSON(w, 200, map[string]any{
 		"summary":        obs.Snapshot(),
-		"legacy_health":  a.metrics.Snapshot(),
 		"hours":          hours,
 		"trends":         trends,
 		"alerts":         alerts,

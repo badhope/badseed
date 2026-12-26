@@ -144,16 +144,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(tokens, meta, tokeni
 	return err
 }
 
-// splitChunks 保持旧函数名供内部兼容；返回仅正文切片。
-func splitChunks(text string, size int) []string {
-	chunks := chunkText(text, size)
-	out := make([]string, 0, len(chunks))
-	for _, c := range chunks {
-		out = append(out, c.Content)
-	}
-	return out
-}
-
 type textChunk struct {
 	Content string
 	Offset  int // rune 偏移
@@ -214,9 +204,6 @@ func chunkText(text string, size int) []textChunk {
 	}
 	return out
 }
-
-// kbTokens 保留兼容：使用共享 textindex 查询词提取。
-func kbTokens(q string) []string { return textindex.QueryTokens(q) }
 
 func (s *Store) knowledgeChunkSize(userID int64) int {
 	var size int

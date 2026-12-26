@@ -199,12 +199,17 @@ func (a *API) handleWorkspaceGitRemotes(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
+	if !workspace.GitStatus(root).IsRepo {
+		// 未初始化 Git 的工作区是正常状态：返回空列表而不是 400，避免页面挂载时刷控制台错误。
+		writeJSON(w, 200, map[string]any{"remotes": []workspace.GitRemote{}, "is_repo": false})
+		return
+	}
 	remotes, err := workspace.GitRemotes(root)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"remotes": remotes})
+	writeJSON(w, 200, map[string]any{"remotes": remotes, "is_repo": true})
 }
 
 // handleWorkspaceGitCompare 对比两个分支的提交、文件统计与差异（三点 merge-base）。
@@ -654,10 +659,6 @@ func (a *API) handleWorkspaceLSPInstall(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	lang := strings.ToLower(strings.TrimSpace(body.Language))
-	type plan struct {
-		check string
-		steps [][]string
-	}
 	plans := lspInstallPlans()
 	p, ok := plans[lang]
 	if !ok {

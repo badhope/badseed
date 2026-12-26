@@ -8,6 +8,8 @@
 
 ## 1. 视觉语言
 
+> 令牌唯一入口：`web/src/styles/tokens.css`（Nocturne Seed 默认深林墨夜 + 晨雾纸光备选，已移除旧陶土浅色令牌）；组件与页面级覆盖在 `web/src/styles/nocturne.css`。
+
 ### 1.1 色彩令牌
 
 | 角色 | 变量 | 值 | 用法 |

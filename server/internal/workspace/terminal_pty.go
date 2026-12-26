@@ -226,16 +226,6 @@ func TerminalStartPTYCtx(ctx context.Context, root, command string, cols, rows i
 	return tp.snapshot(), nil
 }
 
-func sandboxActive() bool {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("BS_SANDBOX")), "off") && SandboxStrict() {
-		return false
-	}
-	if !SandboxAvailable() && SandboxStrict() {
-		return false
-	}
-	return SandboxAvailable()
-}
-
 func (s *ptySession) writeLog(data []byte) {
 	if s.logFile == nil || len(data) == 0 {
 		return

@@ -80,6 +80,13 @@ func TestWorkspaceGitCollabAPIAndProjectScope(t *testing.T) {
 		t.Fatalf("main workspace should not see project repo: %d %s", mainRec.Code, mainRec.Body.String())
 	}
 
+	// 未初始化 Git 的主工作区：远程列表接口应返回 200 空列表，而不是 400 刷控制台错误。
+	mainRemRec := httptest.NewRecorder()
+	a.handleWorkspaceGitRemotes(mainRemRec, gitCollabTestRequest(http.MethodGet, "/api/workspace/git/remotes", "", ""), u)
+	if mainRemRec.Code != 200 || !strings.Contains(mainRemRec.Body.String(), `"is_repo":false`) {
+		t.Fatalf("non-git main workspace remotes should be 200 empty: %d %s", mainRemRec.Code, mainRemRec.Body.String())
+	}
+
 	// 远程列表与 provider 识别；URL 中的凭据必须被剥离。
 	res := workspace.GitRun(context.Background(), root, 20*time.Second, "remote", "add", "origin", "https://user:secret@github.com/acme/demo.git")
 	if res.ExitCode != 0 {

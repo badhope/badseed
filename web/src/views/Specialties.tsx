@@ -290,7 +290,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
       }
       const body: Record<string, any> = {
         name: editor.name.trim(), title: editor.title.trim(), tagline: editor.tagline.trim(), description: editor.tagline.trim() || editor.title.trim(),
-        icon: editor.icon, accent: editor.icon === "book" ? "#59628c" : editor.icon === "pulse" ? "#32605b" : "#9a4d32",
+        icon: editor.icon, accent: editor.icon === "book" ? "#59628c" : editor.icon === "pulse" ? "#32605b" : "#2F6B4F",
         steps: stepLines,
         prompt: editor.prompt.trim(), mcp_json: editor.mcpJson.trim(),
         permissions: editor.permissions || {},
@@ -589,7 +589,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
               ) : (
                 <div className="spec-grid market-custom-grid">
                   {custom.map((s) => (
-                    <article key={s.id} className="spec-card live market-card" style={{ ["--spec-accent" as any]: s.accent || "#9a4d32" }}>
+                    <article key={s.id} className="spec-card live market-card" style={{ ["--spec-accent" as any]: s.accent || "#2F6B4F" }}>
                       <div className="spec-live-main">
                         <div className="spec-card-top">
                           <span className="spec-icon"><SpecIcon icon={s.icon} size={23} /></span>
@@ -627,7 +627,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
               <div className="spec-section-title"><span>精选专项</span><small>{live.length} 个 · 平台打磨好的完整工作流</small></div>
               <div className="spec-grid">
                 {live.map((s) => (
-                  <article key={s.id} className="spec-card live" style={{ ["--spec-accent" as any]: s.accent || "#9a4d32" }}>
+                  <article key={s.id} className="spec-card live" style={{ ["--spec-accent" as any]: s.accent || "#2F6B4F" }}>
                     <div className="spec-live-main">
                       <div className="spec-card-top">
                         <span className="spec-icon"><SpecIcon icon={s.icon} size={23} /></span>

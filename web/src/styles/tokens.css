@@ -1,79 +1,103 @@
 /* ============================================================
-   Badseed Design System · 2026
-   中性、克制、留白优先的现代 AI 工作台；浅色/深色一套令牌。
+   Badseed Design System · Nocturne Seed（暗夜种子图书馆）
+   唯一令牌入口：默认深林墨夜（:root / [data-theme="dark"]），
+   浅色备选晨雾纸光（[data-theme="light"]）。全站不再保留旧陶土浅色令牌。
    ============================================================ */
 
-:root {
-  color-scheme: light;
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Songti SC", "Noto Serif SC", serif;
+  --display: "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --serif: var(--display);
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  /* 暖纸 + 陶土：Badseed 的纸感底色与种子印记同一套色系 */
-  --bg: #fbf9f4;
-  --bg-soft: #f3eee5;
-  --bg-hover: #ebe4d8;
-  --panel: #fffdf9;
-  --panel-2: #f8f4ec;
-  --rail: #f6f2e9;
-  --ink: #1e1a15;
-  --ink-2: #4b4338;
-  --sub: #7d7467;
+  --lime: #C8F36A;
+  --lime-bright: #DDFF94;
+  --lime-soft: rgba(200, 243, 106, .13);
+  --lime-line: rgba(200, 243, 106, .24);
+  --ember: #E8623C;
+  --forest: #07110D;
+  --paper: #F3E9D2;
+  --paper-2: #ECE0C5;
+  --paper-ink: #142019;
+  --paper-ink-2: #3B4A3F;
+  --paper-sub: #556558;
+  --paper-line: rgba(20, 32, 25, .17);
+  --paper-line-soft: rgba(20, 32, 25, .09);
+
+  --bg: #07110D;
+  --bg-soft: #0D1B15;
+  --bg-hover: #14261D;
+  --panel: #0E1E17;
+  --panel-2: #10231B;
+  --rail: #08130F;
+  --ink: #F2F0E6;
+  --ink-2: #CBD6C9;
+  --sub: #8FA697;
   --muted: var(--sub);
   --text: var(--ink);
-  --line: #e6ddd0;
-  --line-soft: #eee8dc;
+  --line: rgba(226, 240, 222, .14);
+  --line-soft: rgba(226, 240, 222, .08);
 
-  --accent: #b5502e;
-  --accent-soft: #f7e6dd;
-  --accent-ink: #fffaf3;
-  --ok: #2f7d5b;
-  --ok-soft: #e6f2eb;
-  --danger: #c4473d;
-  --danger-soft: #fbeae7;
-  --warn: #a76a12;
-  --warn-soft: #fbf1df;
+  --accent: var(--lime);
+  --accent-soft: rgba(200, 243, 106, .13);
+  --accent-ink: #0B1511;
+  --ok: #C8F36A;
+  --ok-soft: rgba(200, 243, 106, .12);
+  --danger: #FF7A5F;
+  --danger-soft: rgba(255, 122, 95, .13);
+  --warn: #F0B35A;
+  --warn-soft: rgba(240, 179, 90, .13);
 
-  --radius: 16px;
-  --shadow-sm: 0 1px 2px rgba(66, 46, 24, .06);
-  --shadow: 0 2px 8px rgba(66, 46, 24, .05), 0 16px 40px rgba(66, 46, 24, .07);
-  --shadow-composer: 0 2px 10px rgba(66, 46, 24, .05), 0 14px 44px rgba(66, 46, 24, .09);
+  --radius: 18px;
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, .22);
+  --shadow: 0 4px 14px rgba(0, 0, 0, .28), 0 22px 52px rgba(0, 0, 0, .32);
+  --shadow-composer: 0 20px 54px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .055);
+  --shadow-paper: 0 1px 0 rgba(255, 255, 255, .55) inset, 0 18px 42px rgba(0, 0, 0, .32);
+}
 
-  /* 动效令牌：统一节奏，全站只用这三档缓动与三档时长 */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #EEE3CB;
+  --bg-soft: #E4D5B8;
+  --bg-hover: #DAC9A8;
+  --panel: #F7EEDB;
+  --panel-2: #EFE2C6;
+  --rail: #0B1511;
+  --ink: #142019;
+  --ink-2: #3B4A3F;
+  --sub: #556558;
+  --text: var(--ink);
+  --line: rgba(20, 32, 25, .16);
+  --line-soft: rgba(20, 32, 25, .09);
+  --accent: #355F2B;
+  --accent-soft: rgba(53, 95, 43, .13);
+  --accent-ink: #F3E9D2;
+  --lime: #355F2B;
+  --lime-bright: #2A4D22;
+  --lime-soft: rgba(53, 95, 43, .12);
+  --lime-line: rgba(53, 95, 43, .28);
+  --ok: #2F6B3F;
+  --ok-soft: rgba(47, 107, 63, .12);
+  --danger: #B4472F;
+  --danger-soft: rgba(180, 71, 47, .12);
+  --warn: #9A6415;
+  --warn-soft: rgba(154, 100, 21, .13);
+  --shadow-sm: 0 1px 2px rgba(66, 46, 24, .08);
+  --shadow: 0 2px 8px rgba(66, 46, 24, .06), 0 18px 44px rgba(66, 46, 24, .10);
+  --shadow-composer: 0 14px 40px rgba(66, 46, 24, .13);
+  --shadow-paper: 0 1px 0 rgba(255, 255, 255, .55) inset, 0 16px 36px rgba(66, 46, 24, .12);
+}
+
+/* 动效令牌：全站只用这三档缓动与三档时长 */
+:root {
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-std: cubic-bezier(.4, 0, .2, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   --dur-fast: .14s;
   --dur-base: .22s;
   --dur-slow: .32s;
-}
-
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #1a1815;
-  --bg-soft: #26231e;
-  --bg-hover: #302c25;
-  --panel: #221f1b;
-  --panel-2: #1e1b18;
-  --rail: #14120f;
-  --ink: #f2ede3;
-  --ink-2: #cbc3b7;
-  --sub: #998f80;
-  --line: rgba(255, 255, 255, .12);
-  --line-soft: rgba(255, 255, 255, .07);
-  --accent: #e28f6e;
-  --accent-soft: rgba(226, 143, 110, .15);
-  --accent-ink: #1a140f;
-  --ok: #56b98d;
-  --ok-soft: rgba(86, 185, 141, .13);
-  --danger: #f07a70;
-  --danger-soft: rgba(240, 122, 112, .13);
-  --warn: #e2a650;
-  --warn-soft: rgba(226, 166, 80, .13);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .28);
-  --shadow: 0 4px 16px rgba(0, 0, 0, .36);
-  --shadow-composer: 0 4px 18px rgba(0, 0, 0, .38);
 }
 
 *, *::before, *::after { box-sizing: border-box; }

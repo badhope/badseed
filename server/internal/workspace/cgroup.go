@@ -528,16 +528,3 @@ func startDiskMonitor(ctx context.Context, root string, policy SandboxPolicy, th
 	}()
 	return stop
 }
-
-// checkDiskQuotaAfterRun 检查运行结束后的占用，用于捕获瞬时写满后立即退出的命令。
-func checkDiskQuotaAfterRun(root string, policy SandboxPolicy) (used, limit int64, exceeded bool) {
-	if policy.DiskQuotaMB <= 0 {
-		return 0, 0, false
-	}
-	used, err := WorkspaceUsageBytes(root)
-	if err != nil {
-		return 0, 0, false
-	}
-	limit = int64(policy.DiskQuotaMB) << 20
-	return used, limit, used > limit
-}

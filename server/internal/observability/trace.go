@@ -51,10 +51,9 @@ type SpanRecord struct {
 }
 
 type spanStore struct {
-	mu     sync.RWMutex
-	max    int
-	spans  []SpanRecord
-	nextID uint64
+	mu    sync.RWMutex
+	max   int
+	spans []SpanRecord
 }
 
 func newSpanStore(max int) *spanStore {
@@ -177,7 +176,7 @@ func (e *ringExporter) ExportSpans(_ context.Context, spans []sdktrace.ReadOnlyS
 		attrs := map[string]string{}
 		for _, kv := range s.Attributes() {
 			key := string(kv.Key)
-			val := kv.Value.Emit()
+			val := kv.Value.String()
 			if len(val) > 240 {
 				val = val[:240] + "…"
 			}
@@ -207,7 +206,7 @@ func resourceService(s sdktrace.ReadOnlySpan) string {
 	if r := s.Resource(); r != nil {
 		for _, kv := range r.Attributes() {
 			if string(kv.Key) == "service.name" {
-				return kv.Value.Emit()
+				return kv.Value.String()
 			}
 		}
 	}

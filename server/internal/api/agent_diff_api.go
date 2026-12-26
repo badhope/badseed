@@ -192,68 +192,6 @@ func (a *API) handleAgentTaskDiff(w http.ResponseWriter, r *http.Request, u stor
 	})
 }
 
-// handleAgentTaskRevertHunk 还原一个差异块（保留旧接口兼容；新面板走 /review 批量接口）。
-func (a *API) handleAgentTaskRevertHunk(w http.ResponseWriter, r *http.Request, u store.User) {
-	id := r.PathValue("id")
-	task, err := a.st.GetAgentTask(u.ID, id)
-	if err != nil {
-		writeErr(w, 404, "任务不存在")
-		return
-	}
-	root, snap, code, msg := a.taskReviewGuard(u, task)
-	if code != 0 {
-		writeErr(w, code, msg)
-		return
-	}
-	var in struct {
-		Path  string `json:"path"`
-		Index int    `json:"index"`
-	}
-	if err := decodeBodyJSON(r, &in); err != nil {
-		writeErr(w, 400, "请求格式不正确")
-		return
-	}
-	changes, err := workspace.DiffSnapshot(root, snap)
-	if err != nil {
-		writeErr(w, 400, "读取任务改动失败："+err.Error())
-		return
-	}
-	clean, ok := taskChangeContains(changes, in.Path)
-	if !ok {
-		writeErr(w, 400, "这个文件不在本次任务的未还原改动里")
-		return
-	}
-	if err := workspace.RevertTaskHunk(root, snap, clean, in.Index); err != nil {
-		msg := err.Error()
-		if strings.Contains(msg, "已变化") || strings.Contains(msg, "不存在") {
-			writeErr(w, 409, msg)
-		} else {
-			writeErr(w, 400, msg)
-		}
-		return
-	}
-	_ = a.st.DeleteTaskReviewPath(u.ID, id, clean)
-	remain, _ := workspace.DiffSnapshot(root, snap)
-	if len(remain) == 0 {
-		_ = a.st.MarkAgentTaskRolledBack(u.ID, id)
-		workspace.RemoveSnapshot(snap)
-		_ = a.st.DeleteTaskReviews(u.ID, id)
-		writeJSON(w, 200, map[string]any{"ok": true, "path": clean, "remaining": []any{}, "rolled_back": true, "diff": ""})
-		return
-	}
-	diff := ""
-	for _, c := range remain {
-		if c.Path == clean {
-			_, d, derr := workspace.TaskFileDiff(root, snap, clean)
-			if derr == nil {
-				diff = d
-			}
-			break
-		}
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": clean, "remaining": remain, "rolled_back": false, "diff": diff})
-}
-
 func reviewPathMap(changes []workspace.Change) map[string]string {
 	out := make(map[string]string, len(changes))
 	for _, c := range changes {

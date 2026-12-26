@@ -129,11 +129,11 @@ export default function PtyTerminal({ id, running, basePath = "/api/workspace/te
         fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
         scrollback: 3000,
         theme: {
-          background: "#1b1713",
-          foreground: "#f1e8d8",
-          cursor: "#e28f6e",
-          cursorAccent: "#1b1713",
-          selectionBackground: "rgba(226, 143, 110, .34)",
+          background: "#07110d",
+          foreground: "#f2f0e6",
+          cursor: "#c8f36a",
+          cursorAccent: "#07110d",
+          selectionBackground: "rgba(200, 243, 106, .28)",
         },
       })
       const f = new FitAddon()

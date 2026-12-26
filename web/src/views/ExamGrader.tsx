@@ -2412,7 +2412,7 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
                     <div className="exam-stat"><span>有效出分</span><b>{report?.countable ?? doneCount}<small> / {papers.length} 人</small></b>{report && report.excluded > 0 && <em>已排除特殊状态 {report.excluded} 人</em>}</div>
                     <div className="exam-stat primary exam-stat-gauge">
                       <div><span>平均分</span><b>{fmtNum(report?.avg ?? stats.avg)}<small> / {fmtNum(batch.total_score)}</small></b></div>
-                      <div className="exam-mini-gauge" style={{ background: `conic-gradient(#9a4d32 ${Math.max(0, Math.min(100, avgRate))}%, var(--line-soft) 0)` }} aria-label={`平均得分率 ${fmtNum(avgRate)}%`}>
+                      <div className="exam-mini-gauge" style={{ background: `conic-gradient(#2F6B4F ${Math.max(0, Math.min(100, avgRate))}%, var(--line-soft) 0)` }} aria-label={`平均得分率 ${fmtNum(avgRate)}%`}>
                         <span>{fmtNum(avgRate)}%</span>
                       </div>
                     </div>

@@ -14,12 +14,11 @@ import (
 )
 
 type workflowMockState struct {
-	mu          sync.Mutex
-	calls       map[string]int
-	active      int
-	maxActive   int
-	prompts     []string
-	timeoutSeen bool
+	mu        sync.Mutex
+	calls     map[string]int
+	active    int
+	maxActive int
+	prompts   []string
 }
 
 // newWorkflowMockServer 起一个按提示词标记返回不同结果的假模型服务，并统计并发请求数。

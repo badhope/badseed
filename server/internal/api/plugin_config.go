@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -160,9 +159,4 @@ func (a *API) handlePutPluginConfig(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "plugin": pluginConfigViewFor(root, name, pkg), "updated_at": file.UpdatedAt})
-}
-
-// pluginDataDir 返回插件数据目录，供 MCP 配置占位符读取配置值。
-func pluginDataDir(root, name string) string {
-	return filepath.Join(root, ".badseed", "plugin-data", name)
 }

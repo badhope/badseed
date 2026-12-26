@@ -101,8 +101,7 @@ func TokenizeCode(text string) []string { return textindex.Tokenize(text) }
 // QueryTokens 与知识库共享查询词提取与停用词规则。
 func QueryTokens(query string) []string { return textindex.QueryTokens(query) }
 
-func tokensJoined(tokens []string) string         { return textindex.JoinTokens(tokens) }
-func dedupeStrings(in []string, max int) []string { return textindex.DedupeStrings(in, max) }
+func tokensJoined(tokens []string) string { return textindex.JoinTokens(tokens) }
 
 func splitSourceLines(raw []byte) []string {
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")

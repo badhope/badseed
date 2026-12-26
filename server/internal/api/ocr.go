@@ -54,11 +54,6 @@ func (a *API) ocrProviders(m config.Model) []store.Provider {
 	return providers
 }
 
-// callOCR 把图片发给平台视觉模型做纯转写（非流式，一次拿全）。
-func (a *API) callOCR(ctx context.Context, m config.Model, dataURL string) (string, upstreamUsage, string, error) {
-	return a.callOCRWithOwn(ctx, m, dataURL, nil)
-}
-
 // callOCRWithOwn 与 callOCR 相同，但支持直接使用用户自带视觉模型的地址和 Key。
 func (a *API) callOCRWithOwn(ctx context.Context, m config.Model, dataURL string, own *store.UserModel) (string, upstreamUsage, string, error) {
 	msgs := []map[string]any{
