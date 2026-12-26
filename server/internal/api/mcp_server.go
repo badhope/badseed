@@ -28,7 +28,9 @@ type mcpRequestAuth struct {
 	Scope string
 }
 
-var badseedMCPHandler = mcp.NewStreamableHTTPHandler(mcpServerForRequest, &mcp.StreamableHTTPOptions{Stateless: true})
+// 服务部署在反向代理后：本机监听 127.0.0.1，但外部 Host 是公网域名，SDK 默认的 localhost DNS rebinding 保护会误拒。
+// 该入口已要求登录令牌/同源 Cookie，且由外层 CORS 与鉴权中间件保护，因此这里关闭内置 Host 检查。
+var badseedMCPHandler = mcp.NewStreamableHTTPHandler(mcpServerForRequest, &mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
 
 func (a *API) handleMCP(w http.ResponseWriter, r *http.Request, u store.User) {
 	auth := mcpRequestAuth{User: u, Scope: requestTokenScope(r)}

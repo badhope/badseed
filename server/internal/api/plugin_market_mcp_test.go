@@ -494,6 +494,22 @@ func TestBadseedMCPServerScopesToolsAndAudit(t *testing.T) {
 		t.Fatalf("未鉴权 MCP 请求应返回 401：%d", resp.StatusCode)
 	}
 
+	// 反向代理后外部 Host 是公网域名，不应被 SDK 的 localhost Host 检查误拒（403 invalid Host header）。
+	proxyReq, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	proxyReq.Host = "bs.badhope.top"
+	proxyReq.Header.Set("Authorization", "Bearer "+readTok)
+	proxyReq.Header.Set("Content-Type", "application/json")
+	proxyReq.Header.Set("Accept", "application/json, text/event-stream")
+	proxyResp, err := ts.Client().Do(proxyReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyBody, _ := io.ReadAll(proxyResp.Body)
+	_ = proxyResp.Body.Close()
+	if proxyResp.StatusCode == 403 && strings.Contains(string(proxyBody), "invalid Host header") {
+		t.Fatalf("反向代理公网 Host 被错误拒绝：%d %s", proxyResp.StatusCode, string(proxyBody))
+	}
+
 	connect := func(tok string) *mcp.ClientSession {
 		client := mcp.NewClient(&mcp.Implementation{Name: "badseed-test-client", Version: "1"}, nil)
 		tr := &mcp.StreamableClientTransport{
