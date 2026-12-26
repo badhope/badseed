@@ -1720,3 +1720,25 @@ body.soft-keyboard-open .agent-layout { overscroll-behavior: contain; }
 .hub-body .spec-head h2, .hub-body .spec-head .lead { display: none; }
 .hub-body .spec-head .spec-eyebrow { margin-bottom: 8px; }
 
+
+/* M8：自动路由三档规则可视化 */
+.auto-route-grid{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.auto-route-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line-soft);border-radius:11px;background:var(--bg-soft)}
+.auto-route-item.off{opacity:.72}
+.auto-route-tag{flex:none;font-size:12px;font-weight:650;padding:3px 8px;border-radius:999px;background:var(--panel);border:1px solid var(--line-soft);color:var(--sub)}
+.auto-route-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.auto-route-main b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auto-route-main small{font-size:12px;color:var(--sub);line-height:1.45}
+@media (max-width:640px){.auto-route-item{align-items:flex-start;flex-wrap:wrap}.auto-route-main{flex-basis:calc(100% - 80px)}}
+
+/* M8：通知中心筛选与按天分组 */
+.notif-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.notif-head h3{margin:0;flex:1;min-width:150px}
+.notif-actions{flex-wrap:wrap;gap:6px;margin-left:auto}
+.notif-group{margin-top:4px}
+.notif-day{font-size:12px;font-weight:650;color:var(--sub);padding:8px 2px 4px;border-top:1px dashed var(--line-soft)}
+.notif-group:first-of-type .notif-day{border-top:0;padding-top:2px}
+.notif-row.unread{background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:9px}
+.notif-text-btn{border:0;background:none;color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer;flex:1;min-width:0}
+.notif-text-btn:hover{color:var(--accent)}
+@media (max-width:640px){.notif-head{align-items:flex-start}.notif-actions{margin-left:0}}

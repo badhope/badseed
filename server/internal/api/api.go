@@ -408,6 +408,9 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/specialties/exam-grader/question-banks", a.loginOnly(a.handleExamQuestionBanks))
 	a.mux.HandleFunc("POST /api/specialties/exam-grader/question-banks", a.loginOnly(a.handleExamQuestionBanks))
 	a.mux.HandleFunc("DELETE /api/specialties/exam-grader/question-banks/{id}", a.loginOnly(a.handleExamQuestionBankDelete))
+	a.mux.HandleFunc("GET /api/specialties/exam-grader/question-banks/{id}/export", a.loginOnly(a.handleExamQuestionBankExport))
+	a.mux.HandleFunc("POST /api/specialties/exam-grader/question-banks/import", a.loginOnly(a.handleExamQuestionBankImport))
+	a.mux.HandleFunc("GET /api/specialties/exam-grader/trends", a.loginOnly(a.handleExamTrends))
 	a.mux.HandleFunc("POST /api/specialties/exam-grader/batches/{id}/roster", a.loginOnly(a.handleExamRosterUpload))
 	a.mux.HandleFunc("DELETE /api/specialties/exam-grader/batches/{id}/roster", a.loginOnly(a.handleExamRosterDelete))
 	a.mux.HandleFunc("POST /api/specialties/exam-grader/batches/{id}/auto-group", a.loginOnly(a.handleExamAutoGroup))
@@ -428,7 +431,14 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/specialties/exam-grader/papers/{id}/share", a.loginOnly(a.handleExamPaperShareGet))
 	a.mux.HandleFunc("POST /api/specialties/exam-grader/papers/{id}/share", a.loginOnly(a.handleExamPaperShareCreate))
 	a.mux.HandleFunc("DELETE /api/specialties/exam-grader/papers/{id}/share", a.loginOnly(a.handleExamPaperShareRevoke))
-	a.mux.HandleFunc("GET /exam-share/{id}", a.handleExamSharePage) // 公开，只读家长版反馈
+	a.mux.HandleFunc("GET /exam-share/{id}", a.handleExamSharePage)          // 公开，只读家长版反馈
+	a.mux.HandleFunc("GET /compare-share/{token}", a.handleCompareSharePage) // 公开，只读多模型对比分享
+	a.mux.HandleFunc("GET /api/compare/records", a.auth(a.handleListCompareRecords))
+	a.mux.HandleFunc("POST /api/compare/records", a.auth(a.handleCreateCompareRecord))
+	a.mux.HandleFunc("GET /api/compare/records/{id}", a.auth(a.handleGetCompareRecord))
+	a.mux.HandleFunc("DELETE /api/compare/records/{id}", a.auth(a.handleDeleteCompareRecord))
+	a.mux.HandleFunc("POST /api/compare/records/{id}/share", a.auth(a.handleShareCompareRecord))
+	a.mux.HandleFunc("DELETE /api/compare/records/{id}/share", a.auth(a.handleRevokeCompareShare))
 	a.mux.HandleFunc("GET /api/pay/info", a.loginOnly(a.handlePayInfo))
 	a.mux.HandleFunc("POST /api/pay/create", a.loginOnly(a.handlePayCreate))
 	a.mux.HandleFunc("GET /api/pay/status", a.loginOnly(a.handlePayStatus))
@@ -613,6 +623,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("DELETE /api/reminders/{id}", a.loginOnly(a.handleDeleteReminder))
 	a.mux.HandleFunc("GET /api/notifications", a.loginOnly(a.handleListNotifications))
 	a.mux.HandleFunc("POST /api/notifications/read", a.loginOnly(a.handleReadNotifications))
+	a.mux.HandleFunc("POST /api/notifications/{id}/read", a.loginOnly(a.handleReadNotification))
 	a.mux.HandleFunc("GET /api/watches", a.loginOnly(a.handleListWatches))
 	a.mux.HandleFunc("POST /api/watches", a.loginOnly(a.handleAddWatch))
 	a.mux.HandleFunc("DELETE /api/watches/{id}", a.loginOnly(a.handleDeleteWatch))

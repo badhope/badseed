@@ -780,6 +780,21 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                     {v && <span className="badge">看图任务 → {v.name} · {v.source.label}</span>}
                     {!t && !v && <span className="badge danger">模型暂时都在冷却，稍后自动恢复</span>}
                   </div>
+                  {!!autoInfo.routes?.length && (
+                    <div className="auto-route-grid" aria-label="自动路由规则">
+                      <div className="small muted" style={{ marginBottom: 2 }}>自动路由规则（按任务档位实际选用的模型）</div>
+                      {autoInfo.routes.map((r) => (
+                        <div className={`auto-route-item ${r.ready ? "" : "off"}`} key={r.task}>
+                          <span className="auto-route-tag">{r.label}</span>
+                          <div className="auto-route-main">
+                            <b>{r.model_name || "未配置模型"}</b>
+                            <small>{r.note}</small>
+                          </div>
+                          <span className={`badge ${r.ready ? "accent" : "danger"}`}>{r.ready ? "可用" : "暂不可用"}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )
             })()}

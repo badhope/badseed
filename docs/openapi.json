@@ -397,7 +397,7 @@
   "info": {
     "description": "Badseed 工作台 HTTP API。本文档由 internal/api/api.go 的 mux 注册扫描生成，与 docs/openapi.json 同源。\n\n鉴权：浏览器登录使用 HttpOnly Cookie `bs_v2`；脚本与集成使用 API 令牌 `Authorization: Bearer bsk_...`。令牌 scope 分 `full`、`tasks`、`read`：read 仅 GET/HEAD；tasks 仅智能体任务/审批/版本/取消与工作区只读、/api/me、/api/models；full 等同账号身份。管理员接口还要求管理员账号。\n\n错误响应：统一为 JSON `{\"error\": \"说明\"}`（需要登录时可能附带 `login_required: true`），并使用 HTTP 400/401/403/404/409/429/5xx 状态码。\n\n任务 SSE 契约（badseed.sse.v1）：`GET /api/agent/tasks/{id}/events/stream`，响应头 `X-Badseed-SSE-Schema: badseed.sse.v1`；每帧 `event: task\\ndata: \u003cTask JSON\u003e\\n\\n`；15 秒无变化发送注释心跳 `: ping`；任务终态（done/error/cancelled）发送最后一条快照后关闭。\n\n任务完成回调：创建任务时传 `callback_url` 会获得一次性 `callback_secret`；终态后 POST 到该地址，请求头 `X-Badseed-Event: task.finished`、`X-Badseed-Task: \u003ctask_id\u003e`、`X-Badseed-Signature: sha256=\u003chex(HMAC-SHA256(callback_secret, raw_body))\u003e`；负载为 `{event, delivered_at, task}`；最多尝试 3 次（失败后间隔 1s、3s 重试）。\n\nApp Server 协议：`badseed-cli app-server` 提供 stdio 换行分隔 JSON-RPC 2.0 适配层（协议版本 badseed.app-server.v1），复用同一套 API 与 SSE。",
     "title": "Badseed API",
-    "version": "1.18.0"
+    "version": "1.19.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8550,6 +8550,454 @@
         "x-badseed-auth": "login"
       }
     },
+    "/api/compare/records": {
+      "get": {
+        "operationId": "get_compare_records",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/compare/records",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      },
+      "post": {
+        "operationId": "post_compare_records",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/compare/records",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/compare/records/{id}": {
+      "delete": {
+        "operationId": "delete_compare_records_id",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/compare/records/{id}",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      },
+      "get": {
+        "operationId": "get_compare_records_id",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/compare/records/{id}",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/compare/records/{id}/share": {
+      "delete": {
+        "operationId": "delete_compare_records_id_share",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/compare/records/{id}/share",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      },
+      "post": {
+        "operationId": "post_compare_records_id_share",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/compare/records/{id}/share",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/export": {
       "get": {
         "operationId": "get_export",
@@ -12961,6 +13409,100 @@
           }
         ],
         "summary": "POST /api/notifications/read",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/notifications/{id}/read": {
+      "post": {
+        "operationId": "post_notifications_id_read",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/notifications/{id}/read",
         "tags": [
           "其他"
         ],
@@ -20975,6 +21517,89 @@
         "x-badseed-auth": "login"
       }
     },
+    "/api/specialties/exam-grader/question-banks/import": {
+      "post": {
+        "operationId": "post_specialties_exam_grader_question_banks_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/specialties/exam-grader/question-banks/import",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/specialties/exam-grader/question-banks/{id}": {
       "delete": {
         "operationId": "delete_specialties_exam_grader_question_banks_id",
@@ -21047,6 +21672,78 @@
         "x-badseed-auth": "login"
       }
     },
+    "/api/specialties/exam-grader/question-banks/{id}/export": {
+      "get": {
+        "operationId": "get_specialties_exam_grader_question_banks_id_export",
+        "parameters": [
+          {
+            "description": "路径参数 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/specialties/exam-grader/question-banks/{id}/export",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/specialties/exam-grader/students": {
       "get": {
         "operationId": "get_specialties_exam_grader_students",
@@ -21102,6 +21799,67 @@
           }
         ],
         "summary": "GET /api/specialties/exam-grader/students",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/specialties/exam-grader/trends": {
+      "get": {
+        "operationId": "get_specialties_exam_grader_trends",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/specialties/exam-grader/trends",
         "tags": [
           "其他"
         ],
@@ -27645,6 +28403,51 @@
         },
         "security": [],
         "summary": "GET /auth/magic",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "public"
+      }
+    },
+    "/compare-share/{token}": {
+      "get": {
+        "operationId": "get_compare_share_token",
+        "parameters": [
+          {
+            "description": "路径参数 token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [],
+        "summary": "GET /compare-share/{token}",
         "tags": [
           "其他"
         ],

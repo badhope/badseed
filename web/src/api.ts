@@ -16,6 +16,15 @@ export type AutoModelItem = {
   current?: boolean
 }
 
+export type AutoRouteItem = {
+  task: "fast" | "smart" | "vision"
+  label: string
+  model_id?: string
+  model_name?: string
+  ready: boolean
+  note: string
+}
+
 export type AutoModelInfo = {
   mode: "own" | "platform" | "none"
   label: string
@@ -24,6 +33,7 @@ export type AutoModelInfo = {
   text_model_id?: string
   vision_model_id?: string
   models: AutoModelItem[]
+  routes?: AutoRouteItem[]
 }
 
 export type Model = {

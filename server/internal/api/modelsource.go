@@ -27,6 +27,17 @@ type autoModelInfo struct {
 	TextModelID   string          `json:"text_model_id,omitempty"`
 	VisionModelID string          `json:"vision_model_id,omitempty"`
 	Models        []autoModelItem `json:"models"`
+	Routes        []autoRouteItem `json:"routes"`
+}
+
+// autoRouteItem 把「自动选择」按任务档位的实际走向摊开，避免只有一个含糊的总称。
+type autoRouteItem struct {
+	Task      string `json:"task"` // fast | smart | vision
+	Label     string `json:"label"`
+	ModelID   string `json:"model_id,omitempty"`
+	ModelName string `json:"model_name,omitempty"`
+	Ready     bool   `json:"ready"`
+	Note      string `json:"note"`
 }
 
 type autoModelItem struct {
@@ -64,17 +75,28 @@ func platformModelSource(ps []store.Provider) modelSource {
 }
 
 func (a *API) modelsAutoInfo(u store.User, ums []store.UserModel) autoModelInfo {
-	info := autoModelInfo{Models: []autoModelItem{}}
+	info := autoModelInfo{Models: []autoModelItem{}, Routes: []autoRouteItem{}}
 	if len(a.cfg.Models) > 0 {
 		all := a.autoModelList()
 		info.Mode = "platform"
 		info.Label = "平台通道"
 		info.Summary = "「自动选择」按任务从平台提供的模型通道里挑选；某个通道不可用时会自动换下一个。"
 		textPick := a.modelForTask(router.Fast)
+		smartPick := a.modelForTask(router.Smart)
 		visionPick := a.modelForTask(router.Vision)
 		info.TextModelID = textPick.ID
 		if visionPick.Vision {
 			info.VisionModelID = visionPick.ID
+		}
+		textReady, _ := a.modelAvailable(textPick.ID)
+		visionReady := visionPick.Vision
+		if visionReady {
+			visionReady, _ = a.modelAvailable(visionPick.ID)
+		}
+		info.Routes = []autoRouteItem{
+			{Task: "fast", Label: "快速对话", ModelID: textPick.ID, ModelName: textPick.Name, Ready: textPick.ID != "" && textReady, Note: "问候、短问答、润色与标题等轻任务"},
+			{Task: "smart", Label: "深度思考", ModelID: smartPick.ID, ModelName: smartPick.Name, Ready: smartPick.ID != "" && textReady, Note: "分析、写作、代码与需要推理的长问题"},
+			{Task: "vision", Label: "看图理解", ModelID: visionPick.ID, ModelName: visionPick.Name, Ready: visionPick.ID != "" && visionReady, Note: "带图片、截图或扫描件时优先视觉模型"},
 		}
 		for _, m := range all {
 			ps, _ := a.st.ProvidersForModel(m.ID)
@@ -99,6 +121,13 @@ func (a *API) modelsAutoInfo(u store.User, ums []store.UserModel) autoModelInfo 
 		info.TextModelID = textPick.ID
 		if hasVision {
 			info.VisionModelID = visionPick.ID
+		}
+		textReady := textPick.ID != "" && strings.TrimSpace(textPick.BaseURL) != "" && a.ownModelHealthy(textPick.ID)
+		visionReady := hasVision && visionPick.ID != "" && strings.TrimSpace(visionPick.BaseURL) != "" && a.ownModelHealthy(visionPick.ID)
+		info.Routes = []autoRouteItem{
+			{Task: "fast", Label: "快速对话", ModelID: textPick.ID, ModelName: textPick.Name, Ready: textReady, Note: "问候、短问答、润色与标题等轻任务"},
+			{Task: "smart", Label: "深度思考", ModelID: textPick.ID, ModelName: textPick.Name, Ready: textReady, Note: "分析、写作、代码与需要推理的长问题"},
+			{Task: "vision", Label: "看图理解", ModelID: visionPick.ID, ModelName: visionPick.Name, Ready: visionReady, Note: "带图片、截图或扫描件时优先视觉模型"},
 		}
 		for _, um := range ums {
 			ready := strings.TrimSpace(um.BaseURL) != "" && strings.TrimSpace(um.Model) != "" && a.ownModelHealthy(um.ID)

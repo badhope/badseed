@@ -12,6 +12,9 @@ import { useFocusTrap } from "../hooks/useFocusTrap"
 import { prepareImageFile, ANNOT_COLORS, DEFAULT_BANDS, DEFAULT_PRESETS, DEFAULT_TEMPLATES, QTYPES, SAMPLE_QUESTIONS, clampNum, cleanBBox, cloneAnnotations, computeStats, examScoreTone, fmtNum, formFromBatch, isImageFile, makeAnnoId, newQuestion, num, paperPages, parentText, qualityShortLabel, splitAnnoLines, statusMeta, statusText, toDateTimeLocal, totalOf, truncateText } from "./examGrader/model"
 import type { Annotation, Audit, Batch, BoxEdit, Estimate, ExamShare, FormState, Item, Job, ModelOption, NewDraft, Paper, PresetDef, Question, QuestionBank, Report, RosterCheck, RosterStudent, StudentArchive, TemplateDef } from "./examGrader/model"
 
+type TrendPoint = { batch_id: string; title: string; subject: string; grade: string; class_name: string; created_at: number; paper_count: number; valid_count: number; avg_rate: number; pass_rate: number; excellent_rate: number; total_score: number; pass_line: number; excellent_line: number }
+type TrendData = { points: TrendPoint[]; trend: "up" | "down" | "flat" | "none"; delta_rate: number; overall_avg_rate: number; subjects: string[]; classes: string[] }
+
 export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; onOpenSettings?: () => void }) {
   const [batches, setBatches] = useState<Batch[]>([])
   const [selectedId, setSelectedId] = useState("")
@@ -112,6 +115,12 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
   const [bankName, setBankName] = useState("")
   const [bankSaving, setBankSaving] = useState(false)
   const [bankErr, setBankErr] = useState("")
+  const [bankBusy, setBankBusy] = useState<"" | "export" | "import">("")
+  const bankImportRef = useRef<HTMLInputElement | null>(null)
+  const [trends, setTrends] = useState<TrendData | null>(null)
+  const [trendSubject, setTrendSubject] = useState("")
+  const [trendClass, setTrendClass] = useState("")
+  const [trendOpen, setTrendOpen] = useState(false)
   const [annotations, setAnnotations] = useState<Annotation[]>([])
   const [annotationsDirty, setAnnotationsDirty] = useState(false)
   const [annotTool, setAnnotTool] = useState<"select" | "check" | "cross" | "text" | "ink">("select")
@@ -232,6 +241,20 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
     return () => { alive = false; if (noticeTimer.current) window.clearTimeout(noticeTimer.current) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 跨考试班级/学科趋势：随筛选与当前批改完成情况刷新；失败时静默隐藏，不打断批改主流程。
+  const donePaperCount = papers.filter((p) => p.status === "done").length
+  useEffect(() => {
+    let alive = true
+    const qs = new URLSearchParams()
+    if (trendSubject) qs.set("subject", trendSubject)
+    if (trendClass) qs.set("class_name", trendClass)
+    qs.set("limit", "20")
+    api<TrendData>(`/api/specialties/exam-grader/trends?${qs.toString()}`)
+      .then((d) => { if (alive) setTrends(d) })
+      .catch(() => { /* 趋势只是辅助信息 */ })
+    return () => { alive = false }
+  }, [trendSubject, trendClass, selectedId, batches.length, donePaperCount])
 
   const jobRunning = !!job && (job.status === "queued" || job.status === "running")
   const hasRunning = jobRunning || (batch?.status === "grading") || papers.some((p) => p.status === "ocr" || p.status === "grading")
@@ -520,6 +543,51 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
       flash("题库模板已删除")
     } catch (e: any) {
       setErr(e?.message || "删除题库模板失败")
+    }
+  }
+
+  async function exportBank() {
+    const tpl = banks.find((b) => b.id === bankId)
+    if (!tpl || bankBusy) { if (!tpl) flash("先选择一个题库模板再导出"); return }
+    setBankBusy("export")
+    try {
+      const data = await api<Record<string, unknown>>(`/api/specialties/exam-grader/question-banks/${encodeURIComponent(tpl.id)}/export`)
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })
+      downloadBlob(blob, `${(tpl.name || "题库").replace(/[\\/:*?"<>|]/g, "_")}.badseed-bank.json`)
+      flash(`已导出题库「${tpl.name}」，把这个 JSON 文件发给同事即可导入`)
+    } catch (e: any) {
+      setErr(e?.message || "导出题库失败")
+    } finally {
+      setBankBusy("")
+    }
+  }
+  async function importBankFile(f: File) {
+    if (bankBusy) return
+    if (f.size > 512 * 1024) { setErr("题库文件过大（上限 512KB）"); return }
+    let parsed: any
+    try {
+      parsed = JSON.parse(await f.text())
+    } catch {
+      setErr("无法读取题库文件：请选择由 Badseed 导出的题库 JSON")
+      return
+    }
+    if (!parsed || parsed.format !== "badseed.exam-bank/v1" || !Array.isArray(parsed.questions)) {
+      setErr("题库文件格式不正确：请选择由 Badseed 导出的题库 JSON（badseed.exam-bank/v1）")
+      return
+    }
+    setBankBusy("import")
+    try {
+      const d = await api<{ template: QuestionBank }>("/api/specialties/exam-grader/question-banks/import", {
+        method: "POST",
+        body: JSON.stringify(parsed),
+      })
+      setBanks((list) => [d.template, ...list.filter((x) => x.id !== d.template.id)])
+      setBankId(d.template.id)
+      flash(`已导入题库「${d.template.name}」（${d.template.questions.length} 题），选择后点「载入」即可使用`)
+    } catch (e: any) {
+      setErr(e?.message || "导入题库失败")
+    } finally {
+      setBankBusy("")
     }
   }
 
@@ -1770,8 +1838,68 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
           accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.doc,.docx,.txt,.md"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void extractKey(f) }}
         />
+        <input
+          ref={bankImportRef}
+          type="file"
+          className="exam-hidden-file"
+          aria-hidden="true"
+          tabIndex={-1}
+          accept=".json,application/json"
+          onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) void importBankFile(f) }}
+        />
         {notice && <div className="exam-notice" role="status"><Check size={15} /> {notice}</div>}
         {err && <div className="exam-error" role="alert"><AlertTriangle size={16} /> <span>{err}</span><button type="button" onClick={() => setErr("")} aria-label="关闭错误提示"><X size={14} /></button></div>}
+        {trends && trends.points.length > 0 && (() => {
+          const t = trends.trend
+          const arrow = t === "up" ? "↗" : t === "down" ? "↘" : "→"
+          const trendText = t === "up" ? `近 ${trends.points.length} 场呈上升趋势` : t === "down" ? `近 ${trends.points.length} 场有所回落` : t === "flat" ? "近几场基本持平" : "仅一场数据"
+          return (
+            <section className={`exam-trends ${trendOpen ? "open" : ""}`} aria-label="班级与学科成绩趋势">
+              <button type="button" className="exam-trends-summary" aria-expanded={trendOpen} onClick={() => setTrendOpen((v) => !v)}>
+                <span className="exam-trends-icon"><BarChart3 size={16} /></span>
+                <div className="exam-trends-sum-title">
+                  <b>成绩趋势</b>
+                  <small>{trendText} · 平均得分率 {fmtNum(trends.overall_avg_rate)}%</small>
+                </div>
+                {trends.points.length >= 2 && (
+                  <span className={`exam-trend-badge ${t}`}>{arrow} {trends.delta_rate > 0 ? "+" : ""}{fmtNum(trends.delta_rate)}%</span>
+                )}
+                <ChevronDown size={16} className="exam-trends-chev" aria-hidden="true" />
+              </button>
+              {trendOpen && (
+                <div className="exam-trends-body">
+                  <div className="exam-trends-filters">
+                    <select className="input" aria-label="按学科筛选趋势" value={trendSubject} onChange={(e) => setTrendSubject(e.target.value)}>
+                      <option value="">全部学科</option>
+                      {trends.subjects.map((x) => <option key={x} value={x}>{x}</option>)}
+                    </select>
+                    <select className="input" aria-label="按班级筛选趋势" value={trendClass} onChange={(e) => setTrendClass(e.target.value)}>
+                      <option value="">全部班级</option>
+                      {trends.classes.map((x) => <option key={x} value={x}>{x}</option>)}
+                    </select>
+                    <span className="small muted">按考试时间从早到晚；点柱子可切到那场考试。</span>
+                  </div>
+                  <div className="exam-trends-chart" role="img" aria-label="历次平均得分率柱状趋势">
+                    {trends.points.map((pt) => (
+                      <button
+                        type="button"
+                        key={pt.batch_id}
+                        className={`exam-trend-col ${pt.batch_id === selectedId ? "active" : ""}`}
+                        title={`${pt.title || "未命名考试"} · 平均得分率 ${pt.avg_rate}% · 及格率 ${pt.pass_rate}% · 优秀率 ${pt.excellent_rate}%`}
+                        onClick={() => { if (pt.batch_id !== selectedId) void selectBatch(pt.batch_id) }}
+                      >
+                        <span className="exam-trend-val">{fmtNum(pt.avg_rate)}%</span>
+                        <span className="exam-trend-track"><i style={{ height: `${Math.min(100, Math.max(5, pt.avg_rate))}%` }} /></span>
+                        <span className="exam-trend-name">{pt.title || "未命名考试"}</span>
+                        <span className="exam-trend-meta">{[pt.subject, pt.class_name].filter(Boolean).join(" · ") || "未分科"} · {pt.valid_count} 人</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )
+        })()}
 
         {loading ? (
           <div className="exam-loading"><span className="spinner" aria-hidden="true" /> 正在打开批改任务…</div>
@@ -1857,7 +1985,7 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
                   <div className="exam-bank-bar">
                     <div className="exam-bank-title">
                       <span className="exam-bank-icon"><Library size={15} /></span>
-                      <div><b>题库模板</b><small>存一次，换班级或下次考试直接载入题目与规则</small></div>
+                      <div><b>题库模板</b><small>存一次，换班级或下次考试直接载入；导出 JSON 可发给同事导入共享</small></div>
                     </div>
                     <div className="exam-bank-ops">
                       <select className="input" aria-label="选择题库模板" value={bankId} onChange={(e) => setBankId(e.target.value)}>
@@ -1866,6 +1994,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
                       </select>
                       <button type="button" className="btn small" onClick={applyBank} disabled={!bankId}><Download size={14} /> 载入</button>
                       <button type="button" className="btn small primary-outline" onClick={openBankSave}><Save size={14} /> 存为模板</button>
+                      <button type="button" className="btn small ghost" onClick={() => void exportBank()} disabled={!bankId || bankBusy !== ""} title="导出所选题库为 JSON 文件"><FileText size={14} /> {bankBusy === "export" ? "导出中…" : "导出"}</button>
+                      <button type="button" className="btn small ghost" onClick={() => bankImportRef.current?.click()} disabled={bankBusy !== ""} title="从 JSON 文件导入题库"><UploadCloud size={14} /> {bankBusy === "import" ? "导入中…" : "导入"}</button>
                       {bankId && <button type="button" className="btn small ghost exam-icon-btn" onClick={() => void deleteBank()} title="删除这个题库模板" aria-label="删除题库模板"><Trash2 size={14} /></button>}
                     </div>
                   </div>

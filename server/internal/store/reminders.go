@@ -176,6 +176,12 @@ func (s *Store) MarkNotificationsRead(userID int64) error {
 	return err
 }
 
+// MarkNotificationRead 只把属于当前用户的一条通知标为已读；重复调用保持幂等。
+func (s *Store) MarkNotificationRead(userID, id int64) error {
+	_, err := s.db.Exec(`UPDATE notifications SET read=1 WHERE user_id=? AND id=?`, userID, id)
+	return err
+}
+
 func (s *Store) UnreadCount(userID int64) int {
 	var n int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id=? AND read=0`, userID).Scan(&n)

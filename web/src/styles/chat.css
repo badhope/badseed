@@ -399,3 +399,22 @@ button.kb-link:hover { background: var(--bg-soft); }
 .try-inner { max-width: 760px; margin: 0 auto; }
 .try-inner .card { min-height: 0; }
 
+
+/* M8：多模型对比历史、分享状态与成本预估 */
+.compare-head > .row{flex-wrap:wrap;justify-content:flex-end}
+.compare-status{max-width:900px;margin:0 auto 10px;display:flex;flex-direction:column;gap:6px;padding:9px 12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--panel);color:var(--sub)}
+.compare-share-link{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.compare-share-link code{flex:1 1 220px;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 8px;border-radius:8px;background:var(--bg-soft);color:var(--fg)}
+.compare-history{max-width:900px;margin:0 auto 12px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:14px;background:var(--panel)}
+.compare-history-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.compare-history-row{display:flex;align-items:center;gap:6px;padding:7px 2px;border-top:1px dashed var(--line-soft)}
+.compare-history-row.active{background:var(--bg-soft);border-radius:9px}
+.compare-history-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:0;background:none;color:inherit;text-align:left;padding:2px 5px;cursor:pointer;font:inherit}
+.compare-history-main b{font-size:13px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compare-history-main:hover b{color:var(--accent)}
+@media (max-width:640px){
+  .compare-head{padding:14px 14px 10px}
+  .compare-head > .row{margin-left:0 !important;flex-wrap:wrap;gap:6px}
+  .compare-history-row{flex-wrap:wrap}
+  .compare-history-main{flex-basis:100%}
+}

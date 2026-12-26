@@ -1077,7 +1077,7 @@ export default function App() {
           : <TaskCenter onOpenAgentSession={openAgentSession} onOpenExam={() => setView("exam")} onOpenAutomation={() => { setAutoTab("reminders"); setView("automation"); setNotifSignal((n) => n + 1) }} />)}
         {view === "automation" && (me.is_guest
           ? <GuestGate title="自动化 · 提醒与通知" desc="定时任务、提醒、Webhook 推送等属于完整应用功能，登录后即可使用；普通聊天与协作始终开放。" onLogin={() => setShowLogin(true)} onBack={() => setView("chat")} />
-          : <Automation notifSignal={notifSignal} tab={autoTab} onTab={(t) => { setAutoTab(t); try { window.history.pushState({ view: "automation" }, "", t === "reminders" ? "/automation" : "/automation?tab=" + t) } catch { /* 忽略 */ } }} onRead={() => setUnread(0)} />)}
+          : <Automation notifSignal={notifSignal} tab={autoTab} onTab={(t) => { setAutoTab(t); try { window.history.pushState({ view: "automation" }, "", t === "reminders" ? "/automation" : "/automation?tab=" + t) } catch { /* 忽略 */ } }} onRead={(n) => setUnread(typeof n === "number" ? n : 0)} />)}
         {view === "help" && <Help />}
         {view === "notfound" && (
           <div className="page"><div className="page-col"><div className="card">

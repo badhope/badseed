@@ -29,7 +29,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.18.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.19.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -51,10 +51,10 @@
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、**记忆治理**（归档 / 恢复 / 回收站、版本历史与回退、来源对话/文件链接、置信度、重复合并建议、项目级与全局隔离，v1.15.0）、**知识库混合检索**（资料 / 笔记 / 记忆统一 SQLite FTS5 关键词 + 可选 BYOK embedding 向量 + 同义词召回，引用带偏移 / 片段并可定位高亮；上传 / 重新解析 / 删除 / 笔记与记忆变更自动增量更新，索引状态、分块配置、重建与向量生成，v1.15.0）、资料库 RAG、长上下文自动压缩 |
 | 🧩 助手 · 技能 · 插件 | 官方与自建助手、**4 个内置角色模板**；工作区 Skills（16 个内置技能、标准 `SKILL.md` 导入、启用/禁用、项目级覆盖，v1.16.0）、Python 事件插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化与安装向导；**Agent Plugins 1.0 专项市场与远程目录**（目录源管理、checksum + 可选 Ed25519 签名校验、`mcp/network/files/scripts` 权限清单与实际检测、安装/升级权限变化确认、JSON Schema 配置表单与 `${config.key}` 占位符、导出/导入，v1.16.0）；**Badseed 作为 MCP Server**（`/api/mcp`，官方 MCP Go SDK、Streamable HTTP、令牌作用域与写入审计，v1.16.0） |
 | 📚 我的文件与笔记 | 上传、OCR 抽取、正文预览、重新解析、下载；文件夹与标签批量整理、多选删除、从资料库选中最多 3 个文件直接「带引用提问」；资料 / 笔记 / 记忆统一引用，HTML / MD / PDF / DOCX / XLSX / PPTX 正文抽取，v1.15.0；回答存为笔记、编辑、导出 PDF、继续发给助手 |
-| ⏰ 自动化 | 定时提醒 / 重复规则 / `.ics` 导出、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、启动输入与输出 JSON Schema、独立步骤上下文、`{{steps.id.output}}` 引用、人工确认、定时 / Webhook 入站 / RSS 与网页监控 / 任务完成触发、每流程时区与中国法定工作日历、步骤独立执行日志与耗时/模型/Token/费用统计、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与可移植文档（badseed.workflow/v1 JSON/YAML 导入导出、搜索与分类模板库、导入预览/重名建议、导出不含凭据，v1.14.0））、站内通知、Web Push、Webhook |
-| 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉、批量班级批改、XLSX 导出、家长分享 |
-| ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加 |
-| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 搜索配置、**逐项真实能力自检**、PWA 安装 |
+| ⏰ 自动化 | 定时提醒 / 重复规则 / `.ics` 导出、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、启动输入与输出 JSON Schema、独立步骤上下文、`{{steps.id.output}}` 引用、人工确认、定时 / Webhook 入站 / RSS 与网页监控 / 任务完成触发、每流程时区与中国法定工作日历、步骤独立执行日志与耗时/模型/Token/费用统计、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与可移植文档（badseed.workflow/v1 JSON/YAML 导入导出、搜索与分类模板库、导入预览/重名建议、导出不含凭据，v1.14.0））、站内通知（未读筛选、按天分组、单条/全部标为已读、角标同步，v1.19.0）、Web Push、Webhook |
+| 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉（←/→、j/k、S、Esc 快捷键）、批量班级批改、XLSX 导出、家长分享；**题库模板 JSON 导出/导入共享**（`badseed.exam-bank/v1`，导入校验与重名后缀，导出不含账号信息）与**班级/学科跨考试成绩趋势**（平均得分率、及格率、优秀率、首末变化，按学科/班级筛选，点击柱子切换考试，v1.19.0） |
+| ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
+| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0） |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |

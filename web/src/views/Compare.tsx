@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { BookOpen, Globe } from "lucide-react"
-import { chatStream, type ChatEvent, type Model } from "../api"
+import { BookOpen, Globe, History, Save, Share2, Trash2, X } from "lucide-react"
+import { api, chatStream, type ChatEvent, type Model } from "../api"
 import { Markdown } from "../components/Markdown"
 import { IconSend } from "../components/Icons"
 import { BrandMark } from "../components/Brand"
@@ -9,6 +9,15 @@ import { createSmoothStream, type SmoothStream } from "../smoothStream"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 
 type Side = { model: string; content: string; reasoning: string; error: string; running: boolean; ms?: number; cost?: number }
+type CompareShare = { path: string; expires_at: number }
+type CompareRecord = {
+  id: string; question: string
+  left_model: string; left_name?: string; left_content: string
+  right_model: string; right_name?: string; right_content: string
+  judge_model?: string; judge_name?: string; judge_content?: string
+  web?: boolean; use_kb?: boolean; total_cost_micro?: number; created_at: number
+  share?: CompareShare | null
+}
 const ls = {
   get(k: string, fb: string) {
     try { return localStorage.getItem(k) ?? fb } catch { return fb }
@@ -34,11 +43,18 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
   const [useKb, setUseKb] = useState(() => ls.get("bs_cmp_kb", "0") === "1")
   const [copied, setCopied] = useState<number | null>(null)
   const [judgeModel, setJudgeModel] = useState(() => ls.get("bs_cmp_judge", ""))
+  const [lastJudgeModel, setLastJudgeModel] = useState("")
   const [judge, setJudge] = useState<{ content: string; running: boolean; error: string; ms?: number; cost?: number }>({ content: "", running: false, error: "" })
   const [lastQuestion, setLastQuestion] = useState("")
   const [input, setInput] = useState("")
   const [sides, setSides] = useState<Side[] | null>(null)
   const [running, setRunning] = useState(false)
+  const [records, setRecords] = useState<CompareRecord[]>([])
+  const [showHistory, setShowHistory] = useState(false)
+  const [activeId, setActiveId] = useState("")
+  const [sharePath, setSharePath] = useState("")
+  const [busy, setBusy] = useState<"" | "save" | "share" | "revoke">("")
+  const [recMsg, setRecMsg] = useState("")
   useLeaveGuard(running || judge.running)
   const abortRef = useRef<AbortController | null>(null)
   const judgeCtrlRef = useRef<AbortController | null>(null)
@@ -65,6 +81,15 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     revealRef.current.forEach((r) => r?.dispose())
     judgeRevealRef.current?.dispose()
   }, [])
+
+  async function loadRecords() {
+    try {
+      const d = await api<{ records: CompareRecord[] }>("/api/compare/records")
+      setRecords(d.records || [])
+    } catch { /* 历史记录加载失败不影响当前对比 */ }
+  }
+
+  useEffect(() => { void loadRecords() }, [])
 
   function copySide(s: Side, i: number) {
     void copyText(s.content).then((ok) => {
@@ -130,6 +155,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     if (!sides || running || judge.running) return
     const jm = judgeModel || left
     if (!jm) return
+    setLastJudgeModel(jm)
     judgeCtrlRef.current?.abort()
     const myJudge = ++judgeSeqRef.current
     const jctrl = new AbortController()
@@ -185,6 +211,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     if (!text || running || !left || !right) return
     setInput("")
     setLastQuestion(text)
+    setActiveId(""); setSharePath(""); setRecMsg(""); setLastJudgeModel("")
     judgeCtrlRef.current?.abort()
     judgeSeqRef.current++
     setJudge({ content: "", running: false, error: "" })
@@ -219,6 +246,138 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     setRunning(false)
     setSides((prev) => (prev ? prev.map((s) => ({ ...s, running: false })) : prev))
     setJudge((j) => (j.running ? { ...j, running: false, error: "已停止评审" } : j))
+  }
+
+  function recTitle(r: CompareRecord) {
+    const q = r.question.length > 44 ? r.question.slice(0, 44) + "…" : r.question
+    return q || "（无标题）"
+  }
+
+  function recModelName(r: CompareRecord, side: "left" | "right" | "judge") {
+    const name = side === "left" ? r.left_name : side === "right" ? r.right_name : r.judge_name
+    const id = side === "left" ? r.left_model : side === "right" ? r.right_model : r.judge_model
+    return name || id || "模型"
+  }
+
+  async function persistRecord(): Promise<CompareRecord | null> {
+    if (!sides || running || judge.running || !lastQuestion.trim()) return null
+    if (!sides[0].content && !sides[1].content) return null
+    const body = {
+      question: lastQuestion,
+      left_model: sides[0].model, left_name: nameOf(sides[0].model), left_content: sides[0].content,
+      right_model: sides[1].model, right_name: nameOf(sides[1].model), right_content: sides[1].content,
+      judge_model: judge.content ? (lastJudgeModel || judgeModel || left) : "", judge_name: judge.content ? nameOf(lastJudgeModel || judgeModel || left) : "", judge_content: judge.content,
+      web, use_kb: useKb,
+      left_cost_micro: sides[0].cost || 0, right_cost_micro: sides[1].cost || 0, judge_cost_micro: judge.cost || 0,
+      left_ms: Math.round(sides[0].ms || 0), right_ms: Math.round(sides[1].ms || 0), judge_ms: Math.round(judge.ms || 0),
+    }
+    const d = await api<{ record: CompareRecord }>("/api/compare/records", { method: "POST", body: JSON.stringify(body) })
+    setActiveId(d.record.id)
+    setSharePath(d.record.share?.path || "")
+    setRecords((list) => [d.record, ...list.filter((r) => r.id !== d.record.id)].slice(0, 30))
+    return d.record
+  }
+
+  async function saveRecord() {
+    if (busy || running || judge.running) return
+    setBusy("save"); setRecMsg("")
+    try {
+      await persistRecord()
+      setRecMsg("已保存到历史对比")
+    } catch (e: any) {
+      setRecMsg(e?.message || "保存失败")
+    } finally { setBusy("") }
+  }
+
+  async function shareCurrent() {
+    if (busy || running || judge.running) return
+    setBusy("share"); setRecMsg("")
+    try {
+      let id = activeId
+      if (!id) {
+        const rec = await persistRecord()
+        id = rec?.id || ""
+      }
+      if (!id) { setRecMsg("还没有可分享的回答"); return }
+      if (sharePath) {
+        const ok = await copyText(window.location.origin + sharePath)
+        setRecMsg(ok ? "分享链接已复制到剪贴板" : "当前环境无法自动复制，请手动复制链接")
+        return
+      }
+      const d = await api<{ record: CompareRecord; share: CompareShare }>(`/api/compare/records/${encodeURIComponent(id)}/share`, { method: "POST", body: JSON.stringify({ ttl_hours: 72 }) })
+      const path = d.share?.path || ""
+      setSharePath(path)
+      setRecords((list) => list.map((r) => (r.id === id ? d.record : r)))
+      const ok = path ? await copyText(window.location.origin + path) : false
+      setRecMsg(ok ? "已生成 72 小时有效的只读分享链接，并复制到剪贴板" : "已生成 72 小时有效的只读分享链接")
+    } catch (e: any) {
+      setRecMsg(e?.message || "生成分享链接失败")
+    } finally { setBusy("") }
+  }
+
+  async function revokeShare() {
+    if (!activeId || busy) return
+    setBusy("revoke"); setRecMsg("")
+    try {
+      await api(`/api/compare/records/${encodeURIComponent(activeId)}/share`, { method: "DELETE" })
+      setSharePath("")
+      setRecords((list) => list.map((r) => (r.id === activeId ? { ...r, share: null } : r)))
+      setRecMsg("已撤回分享链接")
+    } catch (e: any) {
+      setRecMsg(e?.message || "撤回分享失败")
+    } finally { setBusy("") }
+  }
+
+  function loadRecord(r: CompareRecord) {
+    if (running || judge.running) return
+    stop()
+    setLastQuestion(r.question)
+    setInput("")
+    setSides([
+      { model: r.left_model, content: r.left_content || "", reasoning: "", error: "", running: false, ms: 0, cost: 0 },
+      { model: r.right_model, content: r.right_content || "", reasoning: "", error: "", running: false, ms: 0, cost: 0 },
+    ])
+    setJudge({ content: r.judge_content || "", running: false, error: "", ms: 0, cost: 0 })
+    setLastJudgeModel(r.judge_model || "")
+    if (r.judge_model && ids.includes(r.judge_model)) setJudgeModel(r.judge_model)
+    if (ids.includes(r.left_model)) { setLeft(r.left_model); ls.set("bs_cmp_left", r.left_model) }
+    if (ids.includes(r.right_model)) { setRight(r.right_model); ls.set("bs_cmp_right", r.right_model) }
+    setActiveId(r.id)
+    setSharePath(r.share?.path || "")
+    setShowHistory(false)
+    setRecMsg("已载入历史对比，可继续提问发起新的对比")
+    setTimeout(() => taRef.current?.focus(), 30)
+  }
+
+  async function shareFromList(r: CompareRecord) {
+    if (busy) return
+    setBusy("share"); setRecMsg("")
+    try {
+      let path = r.share?.path || ""
+      if (!path) {
+        const d = await api<{ record: CompareRecord; share: CompareShare }>(`/api/compare/records/${encodeURIComponent(r.id)}/share`, { method: "POST", body: JSON.stringify({ ttl_hours: 72 }) })
+        path = d.share?.path || ""
+        setRecords((list) => list.map((x) => (x.id === r.id ? d.record : x)))
+        if (r.id === activeId) setSharePath(path)
+      }
+      const ok = path ? await copyText(window.location.origin + path) : false
+      setRecMsg(ok ? "分享链接已复制到剪贴板" : "已生成分享链接")
+    } catch (e: any) {
+      setRecMsg(e?.message || "分享失败")
+    } finally { setBusy("") }
+  }
+
+  async function deleteRecord(r: CompareRecord) {
+    if (busy) return
+    setBusy("save")
+    try {
+      await api(`/api/compare/records/${encodeURIComponent(r.id)}`, { method: "DELETE" })
+      setRecords((list) => list.filter((x) => x.id !== r.id))
+      if (activeId === r.id) { setActiveId(""); setSharePath("") }
+      if (recMsg) setRecMsg("已删除历史对比")
+    } catch (e: any) {
+      setRecMsg(e?.message || "删除失败")
+    } finally { setBusy("") }
   }
 
   function picker(value: string, onChange: (v: string) => void, label: string, key: string) {
@@ -257,10 +416,61 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
             onClick={() => { const n = !useKb; setUseKb(n); ls.set("bs_cmp_kb", n ? "1" : "0") }}
             title="两个模型都检索我的资料库"
           ><BookOpen size={15} aria-hidden="true" /> 资料库</button>
+          <button
+            className="chip"
+            disabled={busy !== "" || running || judge.running || !sides || (!sides[0]?.content && !sides[1]?.content)}
+            onClick={() => void saveRecord()}
+            title="保存这次对比，之后可以在历史里回看"
+          ><Save size={15} aria-hidden="true" /> {busy === "save" ? "保存中…" : "保存"}</button>
+          <button
+            className="chip"
+            disabled={busy !== "" || running || judge.running || !sides || (!sides[0]?.content && !sides[1]?.content)}
+            onClick={() => void shareCurrent()}
+            title="生成 72 小时有效的只读分享页"
+          ><Share2 size={15} aria-hidden="true" /> {busy === "share" ? "生成中…" : "分享"}</button>
+          <button
+            className={`chip ${showHistory ? "on" : ""}`}
+            onClick={() => { setShowHistory((v) => !v); if (!showHistory) void loadRecords() }}
+            title="查看已保存的历史对比"
+          ><History size={15} aria-hidden="true" /> 历史{records.length ? ` ${records.length}` : ""}</button>
         </div>
       </div>
 
       <div className="compare-scroll">
+        {(recMsg || sharePath) && (
+          <div className="compare-status small" role="status">
+            {recMsg && <span>{recMsg}</span>}
+            {sharePath && (
+              <span className="compare-share-link">
+                <code>{window.location.origin + sharePath}</code>
+                <button className="btn ghost small" onClick={() => { void copyText(window.location.origin + sharePath) }}>复制链接</button>
+                <button className="btn ghost small" disabled={busy === "revoke"} onClick={() => void revokeShare()}>撤回</button>
+                <button className="btn ghost small icon-only" aria-label="关闭分享提示" onClick={() => { setSharePath(""); setRecMsg("") }}><X size={14} /></button>
+              </span>
+            )}
+          </div>
+        )}
+        {showHistory && (
+          <div className="compare-history">
+            <div className="compare-history-head">
+              <b>历史对比</b>
+              <span className="small muted">最近保存的 {records.length} 条 · 点击载入可继续查看或重新提问</span>
+              <button className="btn ghost small" style={{ marginLeft: "auto" }} onClick={() => setShowHistory(false)}>收起</button>
+            </div>
+            {records.length === 0 ? (
+              <div className="small muted" style={{ padding: "10px 2px" }}>还没有保存过对比。两个模型回答后，点上方「保存」即可留在历史里。</div>
+            ) : records.map((r) => (
+              <div className={`compare-history-row ${r.id === activeId ? "active" : ""}`} key={r.id}>
+                <button type="button" className="compare-history-main" onClick={() => loadRecord(r)} title="载入这条对比">
+                  <b>{recTitle(r)}</b>
+                  <span className="small muted">{recModelName(r, "left")} vs {recModelName(r, "right")}{r.judge_content ? " · 含裁判" : ""} · {new Date(r.created_at * 1000).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}{r.total_cost_micro ? ` · ¥${(r.total_cost_micro / 1e6).toFixed(4)}` : ""}{r.share ? " · 分享中" : ""}</span>
+                </button>
+                <button className="btn ghost small" disabled={busy !== ""} onClick={() => void shareFromList(r)} title={r.share ? "复制分享链接" : "生成 72 小时分享链接"}><Share2 size={14} /> {r.share ? "复制分享" : "分享"}</button>
+                <button className="btn ghost small icon-only" disabled={busy !== ""} onClick={() => void deleteRecord(r)} title="删除这条历史" aria-label="删除这条历史"><Trash2 size={14} /></button>
+              </div>
+            ))}
+          </div>
+        )}
         {!sides ? (
           <div className="compare-empty">
             <BrandMark size={46} className="compare-mark" />
@@ -367,7 +577,17 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
           />
           <div className="composer-bar" style={{ marginTop: 4 }}>
             <span className="small muted" style={!left || !right ? { color: "var(--warn)" } : undefined}>
-              {!left || !right ? "暂无可用模型，请到设置里添加自己的模型" : "两个模型会同时开始回答，互不影响"}
+              {!left || !right ? "暂无可用模型，请到设置里添加自己的模型" : (() => {
+                const chars = input.trim().length
+                if (!chars) return "两个模型会同时开始回答，互不影响"
+                const fmt = (id: string) => {
+                  const p = priceOf(id)
+                  if (!p || p <= 0) return "未标价"
+                  const est = p * chars / 1000
+                  return `¥${est < 0.01 ? est.toFixed(4) : est.toFixed(3)}`
+                }
+                return `按 ${chars} 字粗估输入成本：左 ${fmt(left)} · 右 ${fmt(right)}（不含回答与提示词）`
+              })()}
             </span>
             {running ? (
               <button className="chip send" onClick={stop} title="停止"><span style={{ width: 10, height: 10, background: "#fff", borderRadius: 2, display: "block" }} /></button>

@@ -203,6 +203,19 @@ func (a *API) handleReadNotifications(w http.ResponseWriter, r *http.Request, u 
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
+func (a *API) handleReadNotification(w http.ResponseWriter, r *http.Request, u store.User) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "通知编号不正确")
+		return
+	}
+	if err := a.st.MarkNotificationRead(u.ID, id); err != nil {
+		writeErr(w, 500, "标记已读失败")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "unread": a.st.UnreadCount(u.ID)})
+}
+
 // handleAdminMailTest 管理员试发一封邮件，验证 SMTP 配置是否可用。
 func (a *API) handleAdminMailTest(w http.ResponseWriter, r *http.Request, u store.User) {
 	var in struct {

@@ -23,12 +23,14 @@ function toLocalInput(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: number; tab: "reminders" | "briefs" | "watchers" | "workflows" | "notifs"; onTab: (t: "reminders" | "briefs" | "watchers" | "workflows" | "notifs") => void; onRead: () => void }) {
+export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: number; tab: "reminders" | "briefs" | "watchers" | "workflows" | "notifs"; onTab: (t: "reminders" | "briefs" | "watchers" | "workflows" | "notifs") => void; onRead: (unread?: number) => void }) {
   const addLock = useRef(false)
   const watchLock = useRef(false)
   const jobLock = useRef(false)
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [notifs, setNotifs] = useState<Notif[]>([])
+  const [notifFilter, setNotifFilter] = useState<"all" | "unread">("all")
+  const [notifBusy, setNotifBusy] = useState(false)
   const [text, setText] = useState("")
   const [when, setWhen] = useState(() => toLocalInput(new Date(Date.now() + 30 * 60 * 1000)))
   const [repeat, setRepeat] = useState<"none" | "daily" | "weekday" | "weekly">("none")
@@ -84,16 +86,42 @@ export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: n
       setMailOk(!!a.mail_configured)
       setWatches(c.watches || [])
       setNotifs(b.notifications || [])
-      if (b.unread > 0) {
-        await api("/api/notifications/read", { method: "POST" })
-        setNotifs((prev) => prev.map((n) => ({ ...n, read: true })))
-        onRead()
-      }
+      onRead(b.unread || 0)
     } catch (e: any) {
       setLoadErr(e.message || "加载自动化数据失败，请稍后重试")
     }
   }
   useEffect(() => { void load() }, [notifSignal])
+
+  async function markNotifRead(n: Notif) {
+    if (n.read || notifBusy) return
+    setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)))
+    try {
+      const d = await api<{ ok: boolean; unread: number }>(`/api/notifications/${n.id}/read`, { method: "POST" })
+      onRead(d.unread || 0)
+    } catch {
+      // 失败时重新拉取，避免已读状态和服务器不一致
+      try {
+        const b = await api<{ notifications: Notif[]; unread: number }>("/api/notifications")
+        setNotifs(b.notifications || [])
+      onRead(b.unread || 0)
+      } catch { /* 忽略 */ }
+    }
+  }
+
+  async function markAllNotifsRead() {
+    if (notifBusy || !notifs.some((n) => !n.read)) return
+    setNotifBusy(true)
+    try {
+      await api("/api/notifications/read", { method: "POST" })
+      setNotifs((prev) => prev.map((x) => ({ ...x, read: true })))
+      onRead(0)
+    } catch (e: any) {
+      setLoadErr(e?.message || "标记已读失败，请稍后再试")
+    } finally {
+      setNotifBusy(false)
+    }
+  }
 
   function applyQuick(q: { min?: number; at?: string; tomorrow?: boolean }) {
     if (q.min) {
@@ -233,7 +261,7 @@ export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: n
           <button type="button" role="tab" aria-selected={tab === "briefs"} className={`hub-tab ${tab === "briefs" ? "on" : ""}`} onClick={() => onTab("briefs")}>定时简报{jobs.length > 0 ? ` · ${jobs.length}` : ""}</button>
           <button type="button" role="tab" aria-selected={tab === "watchers"} className={`hub-tab ${tab === "watchers" ? "on" : ""}`} onClick={() => onTab("watchers")}>订阅与监控{watches.length > 0 ? ` · ${watches.length}` : ""}</button>
           <button type="button" role="tab" aria-selected={tab === "workflows"} className={`hub-tab ${tab === "workflows" ? "on" : ""}`} onClick={() => onTab("workflows")}>工作流</button>
-          <button type="button" role="tab" aria-selected={tab === "notifs"} className={`hub-tab ${tab === "notifs" ? "on" : ""}`} onClick={() => onTab("notifs")}>通知{notifs.length > 0 ? ` · ${notifs.length}` : ""}</button>
+          <button type="button" role="tab" aria-selected={tab === "notifs"} className={`hub-tab ${tab === "notifs" ? "on" : ""}`} onClick={() => onTab("notifs")}>通知{notifs.filter((n) => !n.read).length > 0 ? ` · ${notifs.filter((n) => !n.read).length}` : ""}</button>
         </div>
 
         {tab === "reminders" && (<>
@@ -414,19 +442,56 @@ export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: n
 
         {tab === "workflows" && <Workflows />}
 
-        {tab === "notifs" && (
-        <div className="card">
-          <h3><span style={{ verticalAlign: -2, marginRight: 6 }}><IconBell /></span>通知（{notifs.length}）</h3>
-          {notifs.length === 0 && <div className="small muted">暂时没有通知。</div>}
-          {notifs.map((n) => (
-            <div className="mem-item" key={n.id}>
-              <span className={`dot ${n.read ? "" : "on"}`} />
-              <span className="txt">{n.text}</span>
-              <span className="small muted" style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(n.created_at)}</span>
+        {tab === "notifs" && (() => {
+          const unreadN = notifs.filter((n) => !n.read).length
+          const visible = notifFilter === "unread" ? notifs.filter((n) => !n.read) : notifs
+          const now = new Date()
+          const dayKey = (ts: number) => {
+            const d = new Date(ts * 1000)
+            const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+            if (sameDay(d, now)) return "今天"
+            const y = new Date(now); y.setDate(now.getDate() - 1)
+            if (sameDay(d, y)) return "昨天"
+            return `${d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "年"}${d.getMonth() + 1}月${d.getDate()}日`
+          }
+          const groups: { label: string; items: Notif[] }[] = []
+          for (const n of visible) {
+            const label = dayKey(n.created_at)
+            const last = groups[groups.length - 1]
+            if (last && last.label === label) last.items.push(n)
+            else groups.push({ label, items: [n] })
+          }
+          return (
+            <div className="card">
+              <div className="notif-head">
+                <h3><span style={{ verticalAlign: -2, marginRight: 6 }}><IconBell /></span>通知（{notifs.length}{unreadN > 0 ? ` · ${unreadN} 条未读` : ""}）</h3>
+                <div className="row notif-actions">
+                  <button type="button" className={`chip ${notifFilter === "all" ? "on" : ""}`} onClick={() => setNotifFilter("all")}>全部</button>
+                  <button type="button" className={`chip ${notifFilter === "unread" ? "on" : ""}`} onClick={() => setNotifFilter("unread")}>未读{unreadN > 0 ? ` ${unreadN}` : ""}</button>
+                  <button type="button" className="btn ghost small" onClick={() => void markAllNotifsRead()} disabled={unreadN === 0 || notifBusy}>{notifBusy ? "处理中…" : "全部标为已读"}</button>
+                </div>
+              </div>
+              {notifs.length === 0 && <div className="small muted">暂时没有通知。</div>}
+              {notifs.length > 0 && visible.length === 0 && <div className="small muted">没有未读通知，都看过了。</div>}
+              {groups.map((g) => (
+                <div className="notif-group" key={g.label}>
+                  <div className="notif-day">{g.label}</div>
+                  {g.items.map((n) => (
+                    <div className={`mem-item notif-row ${n.read ? "" : "unread"}`} key={n.id}>
+                      <span className={`dot ${n.read ? "" : "on"}`} />
+                      {n.read ? (
+                        <span className="txt">{n.text}</span>
+                      ) : (
+                        <button type="button" className="txt notif-text-btn" title="点击标为已读" onClick={() => void markNotifRead(n)}>{n.text}</button>
+                      )}
+                      <span className="small muted" style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(n.created_at)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        )}
+          )
+        })()}
       </div>
     </div>
   )
