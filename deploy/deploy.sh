@@ -48,7 +48,11 @@ echo "[deploy] 发布包 sha256=$PKG_HASH"
 scp_run "$ROOT/.local/release.tgz" "/tmp/bsv2pkg.tgz"
 scp_run "$ROOT/.local/release.tgz.sha256" "/tmp/bsv2pkg.tgz.sha256"
 
-ssh_run "REMOTE='$REMOTE' EXPECT='$VERSION' bash -s" <<'REMOTE'
+# 远端发布脚本先落到本地临时文件，再通过 stdin 每次重试完整送入：
+# 直接把 here-doc 挂在 ssh 命令上时，首次连接失败会耗掉 stdin，重试的空脚本会误报成功。
+REMOTE_SCRIPT="$(mktemp)"
+trap 'rm -f "$REMOTE_SCRIPT"' EXIT
+cat > "$REMOTE_SCRIPT" <<'REMOTE'
 set -euo pipefail
 export EXPECT REMOTE
 # 工作区命令/插件/LSP 依赖 bubblewrap 做文件系统与密钥隔离，白名单代理模式依赖 socat 做沙箱内 TCP↔Unix 转发；缺失时尽力补装一次。
@@ -135,5 +139,15 @@ rm -rf /tmp/bsv2x /tmp/bsv2pkg.tgz /tmp/bsv2pkg.tgz.sha256 /tmp/bsv2assets /tmp/
 echo "[deploy] 已上线 v$EXPECT，发布包：$REL"
 curl -fsS http://127.0.0.1:4400/api/health
 REMOTE
+ssh_script_run() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    ssh "${SSH_OPTS[@]}" "$HOST" "REMOTE='$REMOTE' EXPECT='$VERSION' bash -s" < "$REMOTE_SCRIPT" && return 0
+    echo "[deploy] 远端发布脚本失败，重试 $i/6…" >&2
+    sleep 8
+  done
+  return 1
+}
+ssh_script_run
 rm -rf "$ROOT/.local/release" "$ROOT/.local/release.tgz" "$ROOT/.local/release.tgz.sha256"
 echo "[deploy] 完成"
