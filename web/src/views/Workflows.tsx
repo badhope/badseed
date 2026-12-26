@@ -867,9 +867,13 @@ export function Workflows() {
   }
 
   useEffect(() => {
+    const runSeqRef = runSeq
+    const historySeqRef = historySeq
+    const logSeqRef = logSeq
     setLoading(true); setErr("")
     void load()
-    return () => { runSeq.current++; historySeq.current++; logSeq.current++ }
+    return () => { runSeqRef.current++; historySeqRef.current++; logSeqRef.current++ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载加载一次流程与运行记录；load 只读取最新状态
   }, [])
 
   useEffect(() => {
@@ -877,25 +881,30 @@ export function Workflows() {
     const delay = filters.q ? 280 : 0
     const t = window.setTimeout(() => { void loadHistory(filters) }, delay)
     return () => window.clearTimeout(t)
-  }, [filters.q, filters.status, filters.trigger_source, filters.range])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在筛选条件变化时防抖重载运行历史；loadHistory 只读取最新筛选
+  }, [filters])
 
+  const selectedId = selected?.id
+  const selectedStatus = selected?.status
   useEffect(() => {
     if (!runActive(selected)) return
-    const id = selected!.id
+    const id = selectedId!
     const t = window.setInterval(() => { if (document.visibilityState !== "hidden") void loadRun(id) }, 2000)
     return () => window.clearInterval(t)
-  }, [selected?.id, selected?.status])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随选中任务的 id/状态启停轮询；loadRun 只读取最新状态
+  }, [selectedId, selectedStatus])
 
   useEffect(() => {
     logSeq.current++
     setOpenResult({})
     setRunLogs([])
     setLogsLoading(false)
-  }, [selected?.id])
+  }, [selectedId])
 
   useEffect(() => {
-    if (selected?.id) void loadLogs(selected.id)
-  }, [selectedLogKey])
+    if (selectedId) void loadLogs(selectedId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 选中任务或其步骤状态变化时刷新步骤日志
+  }, [selectedLogKey, selectedId])
 
   function fromTemplate(t: WorkflowTemplate): Editor {
     const base = editorFromDocument(t.document)

@@ -122,7 +122,13 @@ def main() -> int:
     ap.add_argument("--build", action="store_true", help="运行前构建前端")
     ap.add_argument("--keep", action="store_true", help="结束后保留临时数据目录与日志")
     ap.add_argument("--screenshots", default=os.getenv("BS_E2E_SCREENSHOT_DIR", ""), help="传给 smoke.py 的截图目录")
+    visual = ap.add_mutually_exclusive_group()
+    visual.add_argument("--visual", action="store_true", help="在种子数据上对比已有 8 张视觉回归基线（不覆盖基线）")
+    visual.add_argument("--visual-update", action="store_true", help="在种子数据上重拍 8 张视觉回归基线并立即对比验证")
+    ap.add_argument("--skip-smoke", action="store_true", help="只执行视觉基线步骤，跳过 smoke.py")
     args = ap.parse_args()
+    if args.skip_smoke and not (args.visual or args.visual_update):
+        ap.error("--skip-smoke 需要与 --visual 或 --visual-update 一起使用")
 
     if args.build or not (WEB / "dist" / "index.html").exists():
         print("[local-e2e] 构建前端…", flush=True)
@@ -188,6 +194,25 @@ def main() -> int:
         write_workspace_file(opener, base, "outputs/e2e-report.md", "# E2E 工作区产物\n\n由本地 E2E 种子生成，用于验证产物动作。\n")
         seed_agent_task(opener, base)
         seed_chat_session(opener, base)
+
+        if args.visual or args.visual_update:
+            visual_env = os.environ.copy()
+            visual_env.update({
+                "BS_BASE_URL": base,
+                "BS_E2E_EMAIL": EMAIL,
+                "BS_E2E_PASSWORD": PASSWORD,
+            })
+            visual_script = str(HERE / "visual.py")
+            if args.visual_update:
+                print("[local-e2e] 重拍 8 张视觉回归基线…", flush=True)
+                subprocess.run([sys.executable, visual_script, "--update"], cwd=WEB, env=visual_env, check=True, timeout=480)
+                print("[local-e2e] 对比刚重拍的视觉基线…", flush=True)
+            else:
+                print("[local-e2e] 对比已有 8 张视觉回归基线…", flush=True)
+            subprocess.run([sys.executable, visual_script], cwd=WEB, env=visual_env, check=True, timeout=480)
+            if args.skip_smoke:
+                print("[local-e2e] 视觉基线步骤通过（已跳过 smoke）。", flush=True)
+                return 0
 
         print("[local-e2e] 运行 web/e2e/smoke.py（完整桌面 + 移动端）…", flush=True)
         smoke_env = os.environ.copy()

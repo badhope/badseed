@@ -26,7 +26,7 @@ export function Notes({ focus }: { focus?: { id: number; nonce: number } | null 
     if (loading) return
     const sp = new URLSearchParams(window.location.search)
     if (nq.trim()) sp.set("sq", nq); else sp.delete("sq")
-    if (editing && cur) sp.set("note", String(cur.id)); else sp.delete("note")
+    if (editing && cur?.id != null) sp.set("note", String(cur.id)); else sp.delete("note")
     const qs = sp.toString()
     const next = window.location.pathname + (qs ? "?" + qs : "")
     if (next !== window.location.pathname + window.location.search) {
@@ -59,16 +59,20 @@ export function Notes({ focus }: { focus?: { id: number; nonce: number } | null 
   useEffect(() => {
     const id = Number(new URLSearchParams(window.location.search).get("note") || "0")
     void load(id > 0 ? id : undefined, id > 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时按地址栏 note 参数决定是否打开笔记；load 只读取最新状态
   }, [])
 
   // 命令面板打开指定笔记：列表已加载时直接切过去，不再重新请求。
+  const focusId = focus?.id
+  const focusNonce = focus?.nonce
   useEffect(() => {
-    if (!focus || focus.nonce === focusNonceRef.current) return
-    const n = notes.find((x) => x.id === focus.id)
+    if (!focusId || focusNonce == null || focusNonce === focusNonceRef.current) return
+    const n = notes.find((x) => x.id === focusId)
     if (!n) return
-    focusNonceRef.current = focus.nonce
+    focusNonceRef.current = focusNonce
     pick(n)
-  }, [focus?.nonce, notes])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随命令面板请求 nonce/id 与笔记列表变化触发；pick 只更新本地编辑状态
+  }, [focusNonce, focusId, notes])
 
   function pick(n: Note) { setCur(n); setTitle(n.title); setContent(n.content); setMsg(""); setErr(""); setPdfFile(null); setEditing(true) }
   function newNote() { setCur(null); setTitle(""); setContent(""); setMsg(""); setErr(""); setPdfFile(null); setEditing(true) }
@@ -149,7 +153,8 @@ export function Notes({ focus }: { focus?: { id: number; nonce: number } | null 
               <div className="empty">没有匹配「{nq.trim()}」的笔记。</div>
             )}
             {notes.filter((n) => !nq.trim() || (n.title || "").toLowerCase().includes(nq.trim().toLowerCase()) || (n.content || "").toLowerCase().includes(nq.trim().toLowerCase())).map((n) => (
-              <div key={n.id} className={`note-item ${cur?.id === n.id && editing ? "on" : ""}`} onClick={() => pick(n)}>
+              <div key={n.id} role="button" tabIndex={0} className={`note-item ${cur?.id === n.id && editing ? "on" : ""}`} onClick={() => pick(n)}
+                onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click() } }}>
                 <div className="t">{n.title || "未命名笔记"}</div>
                 <div className="small muted">{fmtDateTime(n.updated_at)}</div>
                 <button className="x" onClick={(e) => { e.stopPropagation(); void remove(n.id) }} title="删除"><IconTrash size={14} /></button>

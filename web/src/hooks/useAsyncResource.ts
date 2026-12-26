@@ -72,12 +72,15 @@ export function useAsyncResource<T>(
   }, [])
 
   useEffect(() => {
+    // 捕获 ref 对象本身（不是当前值），清理时递增最新序号并中止当前请求。
+    const seq = seqRef
+    const ctrl = ctrlRef
     if (opts.immediate === false) return
     void reload()
     return () => {
-      seqRef.current++
-      ctrlRef.current?.abort()
-      ctrlRef.current = null
+      seq.current++
+      ctrl.current?.abort()
+      ctrl.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)

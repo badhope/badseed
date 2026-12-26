@@ -146,6 +146,7 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
     } catch { /* 沙箱策略加载失败不阻塞助手页 */ }
     await refreshLSP(true)
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 挂载时加载助手、技能、策略与沙箱配置；load 每次渲染重建，仅挂载执行一次
   useEffect(() => { void load() }, [])
 
   async function saveSkill() {

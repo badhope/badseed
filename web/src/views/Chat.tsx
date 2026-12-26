@@ -503,9 +503,11 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   }
 
   useEffect(() => {
+    const reqSeqRef = reqSeq
+    const openSeqRefLocal = openSeqRef
     return () => {
-      reqSeq.current++
-      openSeqRef.current++
+      reqSeqRef.current++
+      openSeqRefLocal.current++
       openCtrlRef.current?.abort()
       abortRef.current?.abort()
       streamRef.current?.dispose()
@@ -1609,6 +1611,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       })
     }
     return items.filter((it) => !slashFilter || it.label.toLowerCase().includes(slashFilter) || it.key.includes(slashFilter))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 斜杠菜单只由筛选词、模型与指令列表驱动；insertSlash/newChat 为每次渲染重建的输入辅助函数
   }, [slashFilter, models, commands])
 
   function startEditMsg(m: Msg) {
@@ -1834,6 +1837,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const moreActive = [useKb, !!assistant, voiceMode, listening, web, workMode].filter(Boolean).length
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 拖放上传是上传按钮的补充，键盘用户走上传按钮 — 保留拖放
     <div className="chat" style={{ display: hidden ? "none" : "flex" }}
       onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); if (!dragOver) setDragOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false) }}
@@ -2179,7 +2183,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
 
       {drawer && (
         <>
-          <div className="drawer-mask" onClick={() => closeDrawer()} />
+          <div className="drawer-mask" role="presentation" onClick={() => closeDrawer()} />
           <div className="drawer">
             <div className="drawer-head">
               <input ref={searchRef} className="input" placeholder="搜标题和全部消息…" title="搜索标题和全部消息（Ctrl/⌘ + K）" value={q}
@@ -2221,7 +2225,9 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             <div className="drawer-list">
               {sessions.length === 0 && <div className="empty">{sessView === "archived" ? "还没有归档的对话" : "还没有对话"}</div>}
               {sessions.map((s) => (
-                <div key={s.id} className={`sess-item ${sessionId === s.id ? "on" : ""}`} onClick={() => { if (selMode) { setSelected((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }) } else if (editId !== s.id) void openSession(s.id) }}>
+                <div key={s.id} role="button" tabIndex={0} className={`sess-item ${sessionId === s.id ? "on" : ""}`}
+                  onClick={() => { if (selMode) { setSelected((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }) } else if (editId !== s.id) void openSession(s.id) }}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click() } }}>
                   {selMode && <input type="checkbox" checked={selected.has(s.id)} readOnly style={{ marginRight: 6 }} />}
                   {editId === s.id ? (
                     <input
@@ -2244,7 +2250,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                     <span key={t} className="tag-tag">#{t}</span>
                   ))}
                   <span className="d">{relTime(s.updated_at)}</span>
-                  <div className={`sess-actions ${sessMoreId === s.id ? "open" : ""}`} onClick={(e) => e.stopPropagation()}>
+                  <div className={`sess-actions ${sessMoreId === s.id ? "open" : ""}`}>
                     <button
                       type="button"
                       className="x sess-more-btn"
@@ -2253,7 +2259,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                       aria-label="更多操作"
                       aria-expanded={sessMoreId === s.id}
                     ><MoreHorizontal size={15} /></button>
-                    <div className="sess-act-inner" onClick={() => setSessMoreId(null)}>
+                    <div className="sess-act-inner">
                       <button className={`x ${s.pinned ? "on" : ""}`} data-label={s.pinned ? "取消置顶" : "置顶"} onClick={(e) => void togglePin(s, e)} title={s.pinned ? "取消置顶" : "置顶"} aria-label={s.pinned ? "取消置顶" : "置顶"}><IconPin size={14} /></button>
                       <button className="x x-text" onClick={(e) => void editTags(s, e)} title="编辑标签" aria-label="编辑标签"><span className="tag-hash">#</span><span className="x-text-long">标签</span></button>
                       <button className="x x-text" onClick={(e) => void toggleArchive(s, e)} title={s.archived ? "恢复到对话列表" : "归档（从对话列表收起）"} aria-label={s.archived ? "恢复" : "归档"}>{s.archived ? "恢复" : "归档"}</button>

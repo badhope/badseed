@@ -23,7 +23,14 @@ npm run test:e2e
 cd web && npm run test:e2e:local
 ```
 
-它会启动 `e2e/mock_upstream.py`（OpenAI 兼容假上游）与临时数据目录的 Badseed，自动创建临时账号并种入测试资料、工作区产物、一条已完成的智能体任务和对话会话，再完整运行 `smoke.py` 的桌面、移动与横屏链路（当前 169 项检查），结束后清理临时数据；加 `-- --keep` 可保留日志，`-- --build` 会先构建前端。
+它会启动 `e2e/mock_upstream.py`（OpenAI 兼容假上游）与临时数据目录的 Badseed，自动创建临时账号并种入测试资料、工作区产物、一条已完成的智能体任务和对话会话，再完整运行 `smoke.py` 的桌面、移动与横屏链路（当前 175 项检查，含 390px 连续旅程：侧栏切资料库→查看资料正文→笔记分区→工具页远程工作区→回对话），结束后清理临时数据；加 `-- --keep` 可保留日志，`-- --build` 会先构建前端。
+
+视觉基线可直接在本地种子环境复现（不依赖线上账号）：
+
+```bash
+cd web && python3 e2e/local_e2e.py --visual --skip-smoke          # 对比已有 8 张基线（不覆盖）
+cd web && python3 e2e/local_e2e.py --visual-update --skip-smoke   # 重拍 8 张基线并立即对比
+```
 
 环境变量：
 
@@ -32,9 +39,11 @@ cd web && npm run test:e2e:local
 - `BS_E2E_SCREENSHOT_DIR`：设置后保存关键截图
 - `CHROMIUM_PATH`：默认 `/usr/local/bin/chromium`（存在则使用）
 
-覆盖：公开页标题与运行时错误；登录表单；`/` 聚焦输入框；`Ctrl+K` 历史抽屉与 Esc；资料库 / 笔记 / 工具导航与标题（含 `/tools?tab=compare` 深链选中多模型对比）；设置页三档自动路由与模型来源文案、自动化通知中心筛选、工作区、任务中心、改试卷页可达及成绩趋势展开；任务中心概览/筛选 URL 同步；390px 主页面（含多模型对比、通知页）标题、横向溢出与 ≥44px 触控目标；移动端侧栏焦点圈闭与 Esc 收起。
+覆盖：公开页标题与运行时错误；登录表单；`/` 聚焦输入框；`Ctrl+K` 历史抽屉与 Esc；资料库 / 笔记 / 工具导航与标题（含 `/tools?tab=compare` 深链选中多模型对比）；设置页三档自动路由与模型来源文案、自动化通知中心筛选、工作区、任务中心、改试卷页可达及成绩趋势展开；任务中心概览/筛选 URL 同步；390px 主页面（含多模型对比、通知页）标题、横向溢出与 ≥44px 触控目标；移动端侧栏焦点圈闭与 Esc 收起；390px 连续旅程（侧栏切页、查看资料正文、笔记分区、远程工作区页签、回对话）。
 
 # 视觉回归基线
+
+基线由本地假模型种子环境生成，推荐用上面的 `local_e2e.py --visual --skip-smoke` / `--visual-update --skip-smoke` 对比与更新；也可以对指定环境（如 `dev.badhope.top` 测试账号）直接跑 `visual.py`：
 
 ```bash
 # 对比 e2e/visual-baseline/ 中的 8 张基线（桌面 4 + 移动 4）
@@ -43,6 +52,8 @@ BS_BASE_URL=https://dev.badhope.top BS_E2E_EMAIL=... BS_E2E_PASSWORD=... npm run
 # 确认是预期 UI 改动后更新基线
 BS_BASE_URL=https://dev.badhope.top BS_E2E_EMAIL=... BS_E2E_PASSWORD=... npm run visual:update
 ```
+
+注意：基线图片与种子数据内容相关；跨环境直接对比时，若页面数据不同会自然产生差异，请优先使用 `local_e2e.py` 的种子模式。
 
 - 基线：`e2e/visual-baseline/`（`manifest.json` 记录视口、选择器与图片 sha256）
 - 像素容差 `BS_VISUAL_PIXEL_TOLERANCE` 默认 18；差异占比阈值 `BS_VISUAL_MAX_DIFF_RATIO` 默认 0.0015（0.15%）

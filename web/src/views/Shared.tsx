@@ -52,6 +52,7 @@ export function Shared({ id }: { id: string }) {
     setLoading(false)
   }
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅分享 id 变化时重新读取分享内容，loadShare 每次渲染重建
   useEffect(() => { void loadShare() }, [id])
   useEffect(() => {
     if (!data) return

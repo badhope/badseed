@@ -540,6 +540,9 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [workspaceSkills, setWorkspaceSkills] = useState<string[]>([])
   const [mention, setMention] = useState<{ kind: "@" | "$"; q: string } | null>(null)
   const [preview, setPreview] = useState<PreviewState | null>(null)
+  const previewPath = preview?.path
+  const previewKind = preview?.kind
+  const previewDims = preview?.dims
   const [previewFile, setPreviewFile] = useState<WFile | null>(null)
   const [previewWidth, setPreviewWidth] = useState<"auto" | "mobile" | "tablet" | "desktop">("auto")
   const [picking, setPicking] = useState(false)
@@ -628,16 +631,16 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       const d = e.data
-      if (!d || d.__bsPicked !== true || !preview?.path) return
+      if (!d || d.__bsPicked !== true || !previewPath) return
       const snippet = String(d.text || "").replace(/\s+/g, " ").slice(0, 80)
-      const line = `[页面元素] ${preview.path} 中的 ${d.selector}${snippet ? `（文字：${snippet}）` : ""}`
+      const line = `[页面元素] ${previewPath} 中的 ${d.selector}${snippet ? `（文字：${snippet}）` : ""}`
       setInput((v) => (v ? v.trimEnd() + "\n" : "") + line)
       setPicking(false)
       setNotice("已选取页面元素并加入任务描述，可继续补充要求后发送")
     }
     window.addEventListener("message", onMsg)
     return () => window.removeEventListener("message", onMsg)
-  }, [preview?.path])
+  }, [previewPath])
 
   useEffect(() => {
     if (!previewWide) return
@@ -650,19 +653,19 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
 
   // 图片很小或命中缓存时 load 事件可能早于 React 监听触发；在 DOM 挂载后再主动补一次尺寸读取。
   useEffect(() => {
-    if (!preview || preview.kind !== "image" || preview.dims) return
+    if (!previewPath || previewKind !== "image" || previewDims) return
     const img = previewImgRef.current
     if (!img) return
     let stop = false
     const apply = () => {
       if (stop || !img.naturalWidth || !img.naturalHeight) return
-      const w = img.naturalWidth, h = img.naturalHeight, path = preview.path
+      const w = img.naturalWidth, h = img.naturalHeight, path = previewPath
       setPreview((prev) => prev && prev.path === path ? { ...prev, dims: { w, h } } : prev)
     }
     if (img.complete) apply()
     img.addEventListener("load", apply)
     return () => { stop = true; img.removeEventListener("load", apply) }
-  }, [preview?.path, preview?.kind, preview?.dims])
+  }, [previewPath, previewKind, previewDims])
 
   async function loadProjects() {
     try {
@@ -938,6 +941,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   useEffect(() => {
     const t = setTimeout(() => { void loadSessions(sessQ, sessView, projectFilter) }, 260)
     return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随搜索词/视图/项目筛选防抖刷新会话；loadSessions 只读取最新状态
   }, [sessQ, sessView, projectFilter])
 
   useEffect(() => {
@@ -987,6 +991,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       }
       agentDraftLoadedRef.current = true
     })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时恢复草稿/种子/续跑并读取一次会话；初始会话参数只消费一次
   }, [])
 
   // 切换项目目录：同步 Cookie，清空上一个项目的文件/预览/差异，重新读取新目录的产物与运行状态。
@@ -1004,6 +1009,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     void loadTrash()
     void loadRuntime()
     void loadGitRemotes()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 切换项目目录时重新读取该目录的文件/回收站/运行时与 Git 远端
   }, [activeProjectId])
 
   // 工作区任务描述草稿：长任务写一半刷新 / 误关页面后自动恢复。
@@ -1039,12 +1045,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     void tick()
     const iv = setInterval(() => { void tick() }, 600)
     return () => { stop = true; clearInterval(iv) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随当前会话启动/停止任务轮询；loadSessions/loadFiles 只读取最新状态
   }, [sessionId])
 
+  const taskEventCount = tasks.reduce((n, t) => n + (t.events?.length || 0), 0)
   useEffect(() => {
     const el = threadRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [tasks.length, runningTask?.id, tasks.reduce((n, t) => n + (t.events?.length || 0), 0)])
+  }, [tasks.length, runningTask?.id, taskEventCount])
 
   async function startNew() {
     setSessionId("")
@@ -2100,6 +2108,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           </div>
         </aside>
 
+        {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 拖放上传/内容是文件选择按钮的补充，键盘用户走文件操作按钮 */}
         <section
           className={`agent-main ${dragOver ? "drag-over" : ""}`}
           onDragOver={(e) => {
@@ -2719,6 +2728,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     </div>
                   )}
                   {preview.kind === "image" && (
+                    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad 只读取图片尺寸，不是用户交互
                     <img
                       ref={previewImgRef}
                       data-path={preview.path}
@@ -2744,6 +2754,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   )}
                   {preview.kind === "html" && preview.url !== undefined && preview.mode !== "source" && (
                     <div className={`html-stage w-${previewWidth}`}>
+                      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad 只向沙箱 iframe 发送框选开关，不是用户交互 */}
                       <iframe ref={previewFrameRef} className="html-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups" src={preview.url} title={preview.path} onLoad={() => { if (picking) previewFrameRef.current?.contentWindow?.postMessage({ __bsPickOn: true }, "*") }} />
                     </div>
                   )}

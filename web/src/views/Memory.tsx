@@ -95,6 +95,7 @@ export function Memory() {
       } catch { /* 项目列表失败不影响记忆页 */ }
       await load("")
     })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 挂载时先读项目列表再加载全局记忆；load 只读取最新状态
   }, [])
 
   async function reloadItems(keyword = query, scopeArg = scope) {
@@ -113,6 +114,7 @@ export function Memory() {
   useEffect(() => {
     const t = setTimeout(() => { void reloadItems(query, scope) }, 260)
     return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 搜索防抖只随 query/scope 触发，reloadItems 每次渲染重建但只使用传入参数
   }, [query, scope])
 
   function switchScope(next: string) {

@@ -947,7 +947,7 @@ export default function App() {
                     <MoreHorizontal size={14} />
                   </button>
                   {recentMenu?.id === s.id && (
-                    <div className="rail-recent-menu" role="menu" tabIndex={-1} style={{ top: recentMenu.top, right: recentMenu.right }} onClick={(e) => e.stopPropagation()}>
+                    <div className="rail-recent-menu" role="menu" tabIndex={-1} style={{ top: recentMenu.top, right: recentMenu.right }}>
                       <button type="button" role="menuitem" onClick={() => void renameRecent(s)}><IconPencil size={13} />重命名</button>
                       <button type="button" role="menuitem" onClick={() => void pinRecent(s)}><IconPin size={13} />{s.pinned ? "取消置顶" : "置顶"}</button>
                       <button type="button" role="menuitem" className="danger" onClick={() => void deleteRecent(s)}><IconTrash size={13} />删除</button>
@@ -972,7 +972,7 @@ export default function App() {
               <span className="rail-account-more" aria-hidden="true"><MoreHorizontal size={16} /></span>
             </button>
             {accountMenuOpen && (
-              <div className="rail-account-menu" role="menu" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+              <div className="rail-account-menu" role="menu" tabIndex={-1}>
                 {me.is_guest && (
                   <button type="button" role="menuitem" className="primary" onClick={() => { setAccountMenuOpen(false); mobileGo(() => setShowLogin(true)) }}>登录 / 注册</button>
                 )}

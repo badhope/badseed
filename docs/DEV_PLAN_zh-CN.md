@@ -1,15 +1,15 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-26
-当前版本：`v1.21.0`
-当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
+当前版本：`v1.21.1`
+当前阶段：**M9 远程工作区主链路已在 v1.21.0 收尾，v1.21.1 完成发版硬化与视觉基线收口；后续按真实需求维护，不为了补清单增加常驻复杂度。**
 
 ## 一、当前阶段原则
 
 - 测试跟着功能长：只给已确定的行为、修复过的 bug、数据安全相关逻辑补测试。
-- 不提前锁死会变化的 UI：功能未定稿前不新增/更新浏览器 E2E 选择器与视觉回归基线。
-- 不把覆盖率数字当开发期门槛；封板后再集中补高风险缺口。
-- 开发期保留快且稳定的护栏，完整验收放到功能封板/发版前。
+- UI 主链路已收口：本地假模型全链路 E2E（`local_e2e.py`）与 8 张视觉基线随真实界面改动更新，不依赖线上账号或生产数据。
+- 不把覆盖率数字当开发期门槛；只给确定的行为、修复过的 bug 与高风险路径补测试。
+- 保留快且稳定的护栏，完整验收按发版清单执行。
 
 ## 二、开发期护栏（现在执行）
 
@@ -18,7 +18,7 @@
 | 改后端逻辑 | 对应包单测 + `go vet`；新逻辑补小单测 | 不追全量覆盖率 |
 | 改 Git 协作 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestGit|TestPRConnector|TestWorkspaceGitCollab|TestParseRemoteLocation'`；覆盖本地 bare 远程 fetch/pull/push/分叉、分支对比与草稿、四家 provider 假服务、gh CLI、断网拦截、push/pr 强制确认与项目隔离 | 不访问真实 GitHub/GitLab/Gitee/GitCode，不保存真实令牌；不用线上仓库做测试 |
 | 构建/搜索代码索引 | CGO 编译 tree-sitter（需 gcc）；`CGO_ENABLED=1 go test ./internal/codeindex`（含 FTS5 关键词、中文分词与伪 embedder 混合检索测试）；1 万文件验收 `BADSEED_CI_PERF=1 ... -run TestLargeRepoPerformance`；LSP 改动跑 `go test ./internal/lsp ./internal/api -run 'TestLSP|TestFormat'`，真实服务器验收设 `BADSEED_REAL_LSP=1` 并保证 `gopls` / `typescript-language-server` 在 PATH | 不把 CGO 关掉，否则 tree-sitter 绑定无法编译；混合检索测试不访问真实模型，API 测试用本地假 `/embeddings` 服务；真实 LSP 测试默认跳过，不依赖线上环境 |
-| 改前端页面/交互 | `npm run build`；必要时做 390px 页面冒烟 | 不锁 E2E、不更新视觉基线 |
+| 改前端页面/交互 | `npm run lint`（0 errors / 0 warnings）、`npm run typecheck`、`npm run build`；按改动跑本地完整 E2E（`python3 e2e/local_e2e.py`）或 390px 页面冒烟；涉及视觉改动跑 `python3 e2e/local_e2e.py --visual --skip-smoke` 对比 8 张基线，确认是预期改动后用 `--visual-update --skip-smoke` 重拍并复验 | 不把真实账号/线上内容当视觉基线，不在未对比的情况下直接覆盖基线 |
 | 改工作流 DAG | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（依赖图预览、ID 重命名、Schema 拒绝、跳过/重试展示、暂停定时保留新字段） | 不用线上主工作区写测试工作流；不依赖真实模型跑 UI 冒烟（本地运行态用种子数据验证，调度/重试由假模型集成测试覆盖） |
 | 改工作流触发器与调度 | `CGO_ENABLED=1 go test ./internal/workdays ./internal/store -run 'TestChinaOfficialCalendar|TestNextWorkflowRunTimezoneAndWorkday' -count=1`、`go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（触发面板、Webhook 签名与重复回调幂等、轮换、运行来源展示） | 不请求真实外部 Webhook/监控地址，不写入线上主工作区；节假日数据只来自内嵌官方年度安排，不猜未公布年份调休 |
 | 改工作流运行观测/重跑/历史导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（步骤日志与多次尝试、Token/费用统计、沿用上次与失败分支重跑、历史筛选与导出 CSV） | 不依赖真实模型跑 UI 冒烟（重跑集成由假模型测试覆盖），不写入线上主工作区 |
@@ -33,7 +33,7 @@
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |
 | 修 bug | 补一条能复现该 bug 的回归测试 | 不顺手扩成全量测试工程 |
 | 合并/每日收尾 | `cd server && go vet ./... && go test ./... -count=1`（约 16 秒） | 不每次跑线上全量 E2E |
-| 部署前 | 前端构建 + 受改动影响页面/接口的冒烟 | 不强制 142 项全过 |
+| 部署前 | 前端构建 + 受改动影响页面/接口的冒烟；发版跑本地完整 E2E、视觉基线与线上公开冒烟 | 不强制每次跑线上全量 E2E，不向生产写测试数据 |
 
 命令：
 
@@ -51,20 +51,21 @@ cd ../web && npm run build
 
 说明：这次只调整了测试账号自己的模型配置，没有给平台内置模型，也没有向其他账号提供或代配模型来源。
 
-## 四、功能封板后硬化清单（现在不做）
+## 四、功能封板后硬化清单（v1.21.1 已收尾）
 
 - [x] 给浏览器 E2E 配稳定测试模型（本地假模型服务）并全量跑通主链路（v1.19.2：`web/e2e/mock_upstream.py` + `local_e2e.py` / `npm run test:e2e:local`，桌面 + 移动 158 项全过；含移动侧栏 Esc 双重后退修复）。
-- [ ] 全量 142 项线上 E2E 与 8 张视觉基线集中更新并全部通过。
+- [x] 全量本地 E2E（175 项，含移动端连续旅程）与 8 张视觉基线集中更新并全部通过（v1.21.1：`local_e2e.py --visual-update --skip-smoke` 重拍 8 张基线，随后在全新种子环境执行 `--visual --skip-smoke` 8/8 差异 0.000% 通过；原 142 项线上口径已由本地假模型全链路 E2E 取代）。
 - [x] 为 `store` 补迁移、事务回滚、并发写入、备份恢复测试（v1.18.0：旧库升级幂等、并发聚合、任务事务回滚、备份加密错口令/篡改检测；覆盖率继续按高风险路径补）。
 - [x] 自动备份演练（可恢复校验 + 加密回环 + 旧备份清理）与管理员告警已实现（v1.18.0）；异地 WebDAV 实际口令由部署环境「外部服务 → 异地备份」配置，首次配置后仍需人工执行一次真实恢复演练。
 - [x] 外部定时探测主入口/备用入口/隧道与备份状态、告警与恢复通知已实现（v1.18.0，通过 `BS_ALERT_PROBE_URLS` / `BS_TUNNEL_URL` 配置，具体生产地址见私有环境）。
 - [x] 错误率、慢请求、SSE/任务/模型/工具指标、trace 查询与探测告警面板已上线（v1.18.0，管理后台「可观测」与受保护 `/metrics`）。
 - [x] 拆分改试卷等大页面与 CSS，做前端体积与维护性优化（v1.17.0：styles.css 拆 10 个模块、ExamGrader 抽离 model.ts 与纯函数、长列表分页与 ESLint/Prettier；组件 JSX 可按需继续细分）。
+- [x] ESLint 警告清零与可访问性语义收尾（v1.21.1：93 条警告清零，0 errors / 0 warnings；弹窗遮罩改用 `role="presentation"` + 仅点击遮罩自身关闭，可点击题卡/会话行/笔记行补 `role="button"`、`tabIndex` 与 Enter/Space，题框操作按钮自行阻止冒泡；hooks 清理 ref cleanup、拆分复杂依赖并标注挂载加载；`npm run lint` / `typecheck` / `build` 通过）。
 - [x] 多模型对比保存/分享/路由可视化与成本预估、改试卷题库导出导入/成绩趋势、通知中心筛选与单条已读已上线（v1.19.0，M8 核心项完成；M8-2 多模态按需暂缓）。
 - [x] SSH 远程工作区主链路已上线（v1.20.0：凭据 AES-256-GCM 加密、主机指纹校验、SFTP 文件/同步冲突保护、远程端口预览、远程命令、智能体 `remote` 工具与统一项目会话）。
 - [x] Docker/WSL 运行环境与远程交互 PTY 已上线（v1.21.0：经 SSH 宿主机 `docker exec` / `wsl.exe` 执行命令、文件与同步；远程 PTY 终端 SSE 回放/重连/调整/停止、日志与审计；桌面与 390px 移动端真实浏览器验收）。
-- [x] README、运行手册、PRD、路线图、变更记录、OpenAPI 与版本号已同步（v1.21.0）。
-- [ ] 再做一轮真实移动端长流程体验与品牌细节打磨。
+- [x] README、运行手册、PRD、路线图、变更记录、OpenAPI 与版本号已同步（v1.21.1；v1.21.0 为 M9-4 版本）。
+- [x] 再做一轮真实移动端长流程体验与品牌细节打磨（v1.21.1：390px 连续旅程经侧栏切换资料库→查看种子资料正文→笔记分区→工具页远程工作区页签→回到对话输入框，6 项新增断言通过；页面无横向溢出、触控目标 ≥44px、无控制台错误）。
 
 ## 五、版本与文档同步
 

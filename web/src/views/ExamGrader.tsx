@@ -277,6 +277,10 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
   useFocusTrap(bankSaveOpen, bankModalRef, { initialSelector: "input" })
   useFocusTrap(batchScoreOpen, batchScoreModalRef, { initialSelector: "select" })
   const selectedQuestion = useMemo(() => batch?.questions.find((q) => q.id === selectedItemId) || null, [batch, selectedItemId])
+  const selectedQuestionTitle = selectedQuestion?.title || ""
+  const selectedQuestionAnswer = selectedQuestion?.answer || ""
+  const selectedQuestionRubric = selectedQuestion?.rubric || ""
+  const selectedQuestionMax = selectedQuestion ? String(selectedQuestion.max_score) : ""
   const cropFieldsRef = useRef({ title: "", answer: "", rubric: "", max: "" })
   cropFieldsRef.current = { title: cropTitle, answer: cropAnswer, rubric: cropRubric, max: cropMax }
   const selectedItemRef = useRef("")
@@ -321,11 +325,11 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
   // 切到哪一题，单题框选打分面板就载入哪一题的标准答案与给分标准。
   useEffect(() => {
-    setCropTitle(selectedQuestion?.title || "")
-    setCropAnswer(selectedQuestion?.answer || "")
-    setCropRubric(selectedQuestion?.rubric || "")
-    setCropMax(selectedQuestion ? String(selectedQuestion.max_score) : "")
-  }, [detailId, selectedItemId, selectedQuestion?.id, selectedQuestion?.title, selectedQuestion?.answer, selectedQuestion?.rubric, selectedQuestion?.max_score])
+    setCropTitle(selectedQuestionTitle)
+    setCropAnswer(selectedQuestionAnswer)
+    setCropRubric(selectedQuestionRubric)
+    setCropMax(selectedQuestionMax)
+  }, [detailId, selectedItemId, selectedQuestionTitle, selectedQuestionAnswer, selectedQuestionRubric, selectedQuestionMax])
   useEffect(() => { setCropLast(""); setCropStdOpen(false) }, [detailId, selectedItemId])
 
   const doneNForReport = papers.filter((p) => p.status === "done").length
@@ -2563,8 +2567,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 新建任务弹窗 */}
       {newOpen && (
-        <div className="exam-modal-mask" onClick={() => !creating && setNewOpen(false)}>
-          <div ref={newModalRef} className="exam-modal" role="dialog" aria-modal="true" aria-label="新建批改任务" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !creating) setNewOpen(false) }}>
+          <div ref={newModalRef} className="exam-modal" role="dialog" aria-modal="true" aria-label="新建批改任务">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">新建批改任务</div><h3>这次批改什么试卷？</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setNewOpen(false)} aria-label="关闭"><X size={16} /></button>
@@ -2629,8 +2633,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 试卷详情 / 复核抽屉 */}
       {detailPaper && batch && (
-        <div className="exam-drawer-mask" onClick={() => setDetailId("")}>
-          <aside ref={detailRef} className="exam-drawer" role="dialog" aria-modal="true" aria-label="试卷批改详情" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-drawer-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setDetailId("") }}>
+          <aside ref={detailRef} className="exam-drawer" role="dialog" aria-modal="true" aria-label="试卷批改详情">
             <header className="exam-drawer-head">
               <div className="exam-drawer-title">
                 <div className="exam-kicker">{batch.title}</div>
@@ -3049,8 +3053,12 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
                           <div
                             key={it.question_id}
                             ref={(el) => { itemRefs.current[it.question_id] = el }}
+                            role="button"
+                            tabIndex={0}
+                            aria-pressed={selectedItemId === it.question_id}
                             className={`exam-item-card ${selectedItemId === it.question_id ? "selected" : ""}`}
                             onClick={() => selectCropItem(it.question_id)}
+                            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectCropItem(it.question_id) } }}
                           >
                             <div className="exam-item-head">
                               <div className="exam-item-title"><b>第 {it.no} 题</b><span>{q?.title || ""}</span>{it.objective && <span className="exam-rule-pill">规则判分</span>}</div>
@@ -3072,12 +3080,12 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
                               <span className={it.confidence < 0.6 ? "low" : ""} title="AI 对这一题给分的把握程度；低于 60% 建议看一眼">把握度 {fmtNum(it.confidence * 100, 0)}%</span>
                               {it.flag && <em>{it.flag}</em>}
                               {imagePageActive && detailPaper.result?.vision && (
-                                <span className="exam-bbox-actions" onClick={(e) => e.stopPropagation()}>
-                                  <button type="button" className="exam-bbox-act" onClick={() => locateItem(it)}>
+                                <span className="exam-bbox-actions">
+                                  <button type="button" className="exam-bbox-act" onClick={(e) => { e.stopPropagation(); locateItem(it) }}>
                                     {hasBox ? (boxOnOtherPage ? `第 ${be!.page_index + 1} 页定位` : "整卷定位") : "手动框选"}
                                   </button>
-                                  {hasBox && <button type="button" className="exam-bbox-act" onClick={() => startDrawing(it)}>重框</button>}
-                                  {hasBox && <button type="button" className="exam-bbox-act subtle" onClick={() => clearItemBox(it.question_id)}>清除</button>}
+                                  {hasBox && <button type="button" className="exam-bbox-act" onClick={(e) => { e.stopPropagation(); startDrawing(it) }}>重框</button>}
+                                  {hasBox && <button type="button" className="exam-bbox-act subtle" onClick={(e) => { e.stopPropagation(); clearItemBox(it.question_id) }}>清除</button>}
                                 </span>
                               )}
                             </div>
@@ -3208,8 +3216,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 导出与存到资料库弹窗 */}
       {saveOpen && batch && (
-        <div className="exam-modal-mask" onClick={() => !saveBusy && setSaveOpen(false)}>
-          <div ref={saveModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="导出与存到资料库" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !saveBusy) setSaveOpen(false) }}>
+          <div ref={saveModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="导出与存到资料库">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">导出与沉淀</div><h3>下载成绩或存到资料库</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setSaveOpen(false)} aria-label="关闭" disabled={!!saveBusy}><X size={16} /></button>
@@ -3264,8 +3272,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 家长版反馈链接弹窗 */}
       {shareOpen && detailPaper && batch && detailPaper.result && (
-        <div className="exam-modal-mask" onClick={() => !shareBusy && setShareOpen(false)}>
-          <div ref={shareModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="家长版反馈链接" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !shareBusy) setShareOpen(false) }}>
+          <div ref={shareModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="家长版反馈链接">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">家长版反馈</div><h3>{detailPaper.student_name || "学生"} · 只读链接</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setShareOpen(false)} aria-label="关闭" disabled={shareBusy}><X size={16} /></button>
@@ -3308,8 +3316,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 删除批次弹窗（可选同时删原卷） */}
       {deleteBatchOpen && batch && (
-        <div className="exam-modal-mask" onClick={() => setDeleteBatchOpen(false)}>
-          <div ref={deleteBatchModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="删除批改任务" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setDeleteBatchOpen(false) }}>
+          <div ref={deleteBatchModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="删除批改任务">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">删除任务</div><h3>删除「{batch.title || "未命名考试"}」？</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setDeleteBatchOpen(false)} aria-label="关闭"><X size={16} /></button>
@@ -3329,8 +3337,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 移除单份试卷弹窗（可选同时删原卷） */}
       {deletePaperTarget && (
-        <div className="exam-modal-mask" onClick={() => setDeletePaperTarget(null)}>
-          <div ref={deletePaperModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="移除试卷" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setDeletePaperTarget(null) }}>
+          <div ref={deletePaperModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="移除试卷">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">移除试卷</div><h3>移除「{deletePaperTarget.student_name || deletePaperTarget.file_name}」？</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setDeletePaperTarget(null)} aria-label="关闭"><X size={16} /></button>
@@ -3350,8 +3358,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 学生学习档案弹窗 */}
       {archiveOpen && (
-        <div className="exam-modal-mask" onClick={() => setArchiveOpen(false)}>
-          <div ref={archiveModalRef} className="exam-modal exam-archive-modal" role="dialog" aria-modal="true" aria-label="学生学习档案" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setArchiveOpen(false) }}>
+          <div ref={archiveModalRef} className="exam-modal exam-archive-modal" role="dialog" aria-modal="true" aria-label="学生学习档案">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">跨考试成长记录</div><h3>{archive?.name || detailPaper?.student_name || "学生"} · 学习档案 {archive?.student_no ? <small className="muted">学号 {archive.student_no}</small> : null}</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setArchiveOpen(false)} aria-label="关闭学习档案"><X size={16} /></button>
@@ -3422,8 +3430,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 存为题库模板弹窗 */}
       {bankSaveOpen && (
-        <div className="exam-modal-mask" onClick={() => !bankSaving && setBankSaveOpen(false)}>
-          <div ref={bankModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="存为题库模板" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !bankSaving) setBankSaveOpen(false) }}>
+          <div ref={bankModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="存为题库模板">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">题库模板</div><h3>把当前题目与规则存为模板</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setBankSaveOpen(false)} aria-label="关闭存为模板" disabled={bankSaving}><X size={16} /></button>
@@ -3449,8 +3457,8 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
 
       {/* 班级批量改分弹窗 */}
       {batchScoreOpen && batch && (
-        <div className="exam-modal-mask" onClick={() => !batchScoreBusy && setBatchScoreOpen(false)}>
-          <div ref={batchScoreModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="批量改分" onClick={(e) => e.stopPropagation()}>
+        <div className="exam-modal-mask" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !batchScoreBusy) setBatchScoreOpen(false) }}>
+          <div ref={batchScoreModalRef} className="exam-modal exam-modal-sm" role="dialog" aria-modal="true" aria-label="批量改分">
             <div className="exam-modal-head">
               <div><div className="exam-kicker">批量调整</div><h3>给全班统一改分</h3></div>
               <button type="button" className="btn ghost small exam-icon-btn" onClick={() => setBatchScoreOpen(false)} aria-label="关闭"><X size={16} /></button>

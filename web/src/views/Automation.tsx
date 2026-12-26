@@ -91,6 +91,7 @@ export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: n
       setLoadErr(e.message || "加载自动化数据失败，请稍后重试")
     }
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- notifSignal 变化（含挂载）时刷新自动化数据，load 内部只读取最新状态
   useEffect(() => { void load() }, [notifSignal])
 
   async function markNotifRead(n: Notif) {

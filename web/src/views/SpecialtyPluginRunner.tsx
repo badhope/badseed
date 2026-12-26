@@ -85,7 +85,9 @@ export function SpecialtyPluginRunner({ name, onBack }: { name: string; onBack: 
 
   useEffect(() => {
     const ctrl = new AbortController()
-    runSeq.current++; taskSeq.current++
+    const runSeqRef = runSeq
+    const taskSeqRef = taskSeq
+    runSeqRef.current++; taskSeqRef.current++
     setLoading(true); setErr(""); setPlugin(null); setRuns([]); setSelected(null); selectedRef.current = null
     ;(async () => {
       try {
@@ -104,19 +106,22 @@ export function SpecialtyPluginRunner({ name, onBack }: { name: string; onBack: 
       }
     })()
     return () => {
-      ctrl.abort(); runSeq.current++; taskSeq.current++
+      ctrl.abort(); runSeqRef.current++; taskSeqRef.current++
       if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 插件名或重载标记变化时重新读取插件详情与运行记录
   }, [name, reloadTick])
 
+  const selectedId = selected?.id
+  const selectedStatus = selected?.status
   useEffect(() => {
     if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
-    if (!selected) return
-    if (!["queued", "running", "waiting"].includes(selected.status)) return
-    const id = selected.id
-    pollRef.current = window.setInterval(() => { if (document.visibilityState !== "hidden") void loadTask(id) }, 2000)
+    if (!selectedId || !selectedStatus) return
+    if (!["queued", "running", "waiting"].includes(selectedStatus)) return
+    pollRef.current = window.setInterval(() => { if (document.visibilityState !== "hidden") void loadTask(selectedId) }, 2000)
     return () => { if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null } }
-  }, [selected?.id, selected?.status])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随选中任务的 id 与状态启停轮询；loadTask 只读取最新状态
+  }, [selectedId, selectedStatus])
 
   async function submit() {
     if (busy) return

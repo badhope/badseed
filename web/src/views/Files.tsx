@@ -300,13 +300,15 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
   }, [res.data])
 
   // 命令面板打开指定资料：不需要刷新整页，直接定位并读取正文。
+  const focusId = focus?.id
+  const focusNonce = focus?.nonce
   useEffect(() => {
-    if (!focus || !res.data || focus.nonce === focusNonceRef.current) return
-    focusNonceRef.current = focus.nonce
+    if (!focusId || !res.data || focusNonce == null || focusNonce === focusNonceRef.current) return
+    focusNonceRef.current = focusNonce
     setFq("")
     setFolderFilter("")
-    void focusFileById(focus.id, null).catch((e: any) => setErr(e?.message || "读取正文失败"))
-  }, [focus?.nonce, res.data])
+    void focusFileById(focusId, null).catch((e: any) => setErr(e?.message || "读取正文失败"))
+  }, [focusId, focusNonce, res.data])
 
   // 命令面板「上传资料」：进入本页后直接打开文件选择器。
   useEffect(() => {
@@ -442,6 +444,7 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
   const allFilteredSelected = filteredFiles.length > 0 && filteredFiles.every((f) => selectedFiles.has(f.id))
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 拖放上传是上传按钮的补充，键盘用户走上传按钮 — 保留页面级拖放
     <div className="page"
       onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); if (!dragOver) setDragOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false) }}

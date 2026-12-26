@@ -111,25 +111,31 @@ export function SpecialtyRunner({ kind, onBack }: { kind: Kind; onBack: () => vo
     setLoading(true)
     setErr("")
     void loadRuns()
+    const runSeqRefLocal = runSeqRef
+    const taskSeqRefLocal = taskSeqRef
+    const runCtrlRefLocal = runCtrlRef
+    const taskCtrlRefLocal = taskCtrlRef
     return () => {
-      runSeqRef.current++
-      taskSeqRef.current++
-      runCtrlRef.current?.abort()
-      taskCtrlRef.current?.abort()
+      runSeqRefLocal.current++
+      taskSeqRefLocal.current++
+      runCtrlRefLocal.current?.abort()
+      taskCtrlRefLocal.current?.abort()
       if (pollRef.current) window.clearInterval(pollRef.current)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 专项类型或重载标记变化时重新初始化列表与任务状态
   }, [kind, reloadTick])
 
+  const selectedId = selected?.id
+  const selectedStatus = selected?.status
   useEffect(() => {
     if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
-    if (!selected) return
-    const active = selected.status === "queued" || selected.status === "running" || selected.status === "waiting"
+    if (!selectedId || !selectedStatus) return
+    const active = selectedStatus === "queued" || selectedStatus === "running" || selectedStatus === "waiting"
     if (!active) return
-    const id = selected.id
-    pollRef.current = window.setInterval(() => { if (document.visibilityState !== "hidden") void loadTask(id) }, 2000)
+    pollRef.current = window.setInterval(() => { if (document.visibilityState !== "hidden") void loadTask(selectedId) }, 2000)
     return () => { if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null } }
-  }, [selected?.id, selected?.status])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随选中任务的 id 与状态启停轮询；loadTask 只读取最新状态
+  }, [selectedId, selectedStatus])
 
   function toggleCat(id: string) {
     setCats((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])

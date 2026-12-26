@@ -160,7 +160,10 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     if (isGuest || !pushSupported()) return
     try { setPushStatus(await getPushStatus()) } catch (e: any) { setPushErr(e.message || "读取推送状态失败") }
   }
-  useEffect(() => { void refreshPushStatus() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isGuest])
+  useEffect(() => {
+    void refreshPushStatus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- isGuest 变化（含挂载）时读取一次推送状态；refreshPushStatus 只读最新状态
+  }, [isGuest])
   async function turnOnPush() {
     setPushErr(""); setPushMsg(""); setPushBusy(true)
     try {
@@ -313,6 +316,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
         }
       })
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时加载设置页的命令、模型、预设、支付套餐并确认回跳订单
   }, [])
 
   useEffect(() => { setPwSet(!!me.has_password) }, [me.has_password])

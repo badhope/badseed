@@ -624,6 +624,42 @@ def main():
             page.wait_for_timeout(350)
             check("Esc 关闭移动端命令面板", page.locator(".cmd-dialog").count() == 0)
 
+            # 移动端连续旅程：侧栏切资料库 → 查看正文 → 笔记分区 → 工具远程页签 → 回到对话
+            def mobile_nav(label: str):
+                page.locator(".mobile-nav-btn").tap()
+                page.wait_for_timeout(400)
+                page.get_by_role("button", name=label).tap()
+                page.wait_for_timeout(750)
+
+            mobile_nav("资料库 · 资料、产物、笔记与关于我")
+            check("移动端连续链路：进入资料库", "/library" in page.url and title_has(page, "资料库"), f"{page.url} / {page.title()}")
+            try:
+                page.wait_for_selector(".file-row", timeout=8000)
+            except Exception:
+                pass
+            check("移动端连续链路：种子资料可见", page.locator(".file-row").count() >= 1)
+            txt_btn = page.locator(".file-row").first.get_by_role("button", name="正文")
+            if txt_btn.count():
+                txt_btn.tap()
+                page.wait_for_timeout(500)
+                ocr = page.locator(".ocr-text").first.inner_text() if page.locator(".ocr-text").count() else ""
+                check("移动端连续链路：打开文件正文", "E2E 资料引用测试文档" in ocr, ocr[:80])
+                page.locator(".ocr-panel").get_by_role("button", name="关闭").tap()
+                page.wait_for_timeout(250)
+            page.get_by_role("tablist", name="资料库分区").get_by_role("tab", name="笔记").tap()
+            page.wait_for_timeout(700)
+            check("移动端连续链路：切到笔记分区", "tab=notes" in page.url and page.locator(".notes-layout, .notes-empty").count() >= 1, page.url)
+            mobile_nav("工具 · 助手、专项工具、远程工作区与多模型对比")
+            page.get_by_role("tablist", name="工具分区").get_by_role("tab", name="远程工作区").tap()
+            page.wait_for_timeout(600)
+            try:
+                page.wait_for_selector(".remote-intro", timeout=7000)
+            except Exception:
+                pass
+            check("移动端连续链路：工具页切到远程工作区", "tab=remote" in page.url and page.locator(".remote-intro").count() == 1, page.url)
+            mobile_nav("对话 · 普通问答与工作区执行")
+            check("移动端连续链路：回到对话输入框可用", title_has(page, "Badseed") and page.locator('.composer textarea[aria-label="输入消息"]').count() == 1)
+
             for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/library?tab=notes", "笔记"), ("/agent", "工作区"), ("/automation", "自动化"), ("/automation?tab=workflows", "自动化"), ("/automation?tab=notifs", "自动化"), ("/tools", "工具"), ("/tools?tab=specialties", "工具"), ("/tools?tab=compare", "多模型对比"), ("/tools?tab=remote", "远程工作区"), ("/settings", "设置"), ("/settings?tab=models", "设置"), ("/settings?tab=prefs", "设置"), ("/tasks", "任务中心"), ("/tools/specialties/exam-grader", "改试卷")]:
                 page.goto(BASE + path, wait_until="domcontentloaded", timeout=30000)
                 wait_ready(page)
