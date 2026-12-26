@@ -1,5 +1,5 @@
 # Badseed —— 文档生成服务（docx / pptx / xlsx / pdf）
-FROM python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 RUN pip install --no-cache-dir python-docx python-pptx openpyxl reportlab pymupdf
 WORKDIR /app
 COPY docs_service/server.py /app/server.py
