@@ -22,7 +22,7 @@
   --paper-2: #ECE0C5;
   --paper-ink: #142019;
   --paper-ink-2: #3B4A3F;
-  --paper-sub: #6D7B6E;
+  --paper-sub: #556558;
   --paper-line: rgba(20, 32, 25, .17);
   --paper-line-soft: rgba(20, 32, 25, .09);
 
@@ -67,7 +67,7 @@
   --rail: #0B1511;
   --ink: #142019;
   --ink-2: #3B4A3F;
-  --sub: #6D7B6E;
+  --sub: #556558;
   --text: var(--ink);
   --line: rgba(20, 32, 25, .16);
   --line-soft: rgba(20, 32, 25, .09);
@@ -134,8 +134,8 @@ a { color: var(--lime); }
   --panel-2: #EFE2C6;
   --ink: #142019;
   --ink-2: #3B4A3F;
-  --sub: #6D7B6E;
-  --muted: #6D7B6E;
+  --sub: #556558;
+  --muted: #556558;
   --text: #142019;
   --line: rgba(20, 32, 25, .18);
   --line-soft: rgba(20, 32, 25, .10);
@@ -428,7 +428,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
 .login-hero-foot { position: relative; z-index: 1; font-family: var(--mono); font-size: 9px; letter-spacing: .2em; color: rgba(143, 166, 151, .55); }
 .login-card {
   --bg: #F0E4C9; --bg-soft: #E7D9BB; --bg-hover: #DFCFAD; --panel: #F7EEDB; --panel-2: #EFE2C6;
-  --ink: #142019; --ink-2: #3B4A3F; --sub: #6D7B6E; --muted: #6D7B6E; --text: #142019;
+  --ink: #142019; --ink-2: #3B4A3F; --sub: #556558; --muted: #556558; --text: #142019;
   --line: rgba(20, 32, 25, .18); --line-soft: rgba(20, 32, 25, .10);
   --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .13); --accent-ink: #F7EEDB;
   --danger: #B4472F; --danger-soft: rgba(180, 71, 47, .12);
@@ -448,7 +448,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
   background: rgba(20, 32, 25, .075); border: 1px solid rgba(20, 32, 25, .08);
 }
 .login-card .login-tab {
-  flex: 1; height: 34px; border-radius: 9px; font-size: 12.5px; color: #6D7B6E; background: transparent; border: 0;
+  flex: 1; height: 34px; border-radius: 9px; font-size: 12.5px; color: #556558; background: transparent; border: 0;
 }
 .login-card .login-tab.on { background: #172219; color: #F3E9D2; font-weight: 650; box-shadow: 0 6px 14px rgba(20, 32, 25, .20); }
 .login-card .field { margin-bottom: 16px; }
@@ -619,7 +619,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
 .msg.assistant {
   position: relative; padding: 20px 24px 12px; border-radius: 22px;
   --bg: #F0E4C9; --bg-soft: #E7D9BB; --bg-hover: #DFCFAD; --panel: #F7EEDB; --panel-2: #EFE2C6;
-  --ink: #142019; --ink-2: #3B4A3F; --sub: #6D7B6E; --muted: #6D7B6E; --text: #142019;
+  --ink: #142019; --ink-2: #3B4A3F; --sub: #556558; --muted: #556558; --text: #142019;
   --line: rgba(20, 32, 25, .18); --line-soft: rgba(20, 32, 25, .10);
   --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .13); --accent-ink: #F7EEDB;
   --ok: #2F6B3F; --ok-soft: rgba(47, 107, 63, .12); --danger: #B4472F; --danger-soft: rgba(180, 71, 47, .12); --warn: #9A6415; --warn-soft: rgba(154, 100, 21, .13);
@@ -808,7 +808,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
 .compare-pick label { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--sub); }
 .compare-empty { color: var(--sub); }
 .compare-col, .compare-card, .compare-result { border-radius: 18px; }
-.compare-card, .compare-result { background-color: var(--paper) !important; background-image: url("/nocturne-grain.svg"); border: 1px solid var(--paper-line) !important; color: var(--paper-ink); --ink: #142019; --ink-2: #3B4A3F; --sub: #6D7B6E; --line: rgba(20, 32, 25, .17); --line-soft: rgba(20, 32, 25, .09); --panel: #F7EEDB; --bg-soft: #E7D9BB; --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .12); }
+.compare-card, .compare-result { background-color: var(--paper) !important; background-image: url("/nocturne-grain.svg"); border: 1px solid var(--paper-line) !important; color: var(--paper-ink); --ink: #142019; --ink-2: #3B4A3F; --sub: #556558; --line: rgba(20, 32, 25, .17); --line-soft: rgba(20, 32, 25, .09); --panel: #F7EEDB; --bg-soft: #E7D9BB; --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .12); }
 
 /* 改试卷 / 专项 / 助手卡片 */
 .spec-page { background: transparent !important; }
@@ -971,7 +971,7 @@ th { color: var(--sub); font-family: var(--mono); font-size: 10px; letter-spacin
 /* 工作区右栏：纸张产物面板（对应概念图的论文式产物卡） */
 .agent-files {
   --bg: #F0E4C9; --bg-soft: #E7D9BB; --bg-hover: #DFCFAD; --panel: #F7EEDB; --panel-2: #EFE2C6;
-  --ink: #142019; --ink-2: #3B4A3F; --sub: #6D7B6E; --muted: #6D7B6E; --text: #142019;
+  --ink: #142019; --ink-2: #3B4A3F; --sub: #556558; --muted: #556558; --text: #142019;
   --line: rgba(20, 32, 25, .18); --line-soft: rgba(20, 32, 25, .10);
   --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .13); --accent-ink: #F7EEDB;
   --ok: #2F6B3F; --ok-soft: rgba(47, 107, 63, .12); --danger: #B4472F; --danger-soft: rgba(180, 71, 47, .12); --warn: #9A6415; --warn-soft: rgba(154, 100, 21, .13);
