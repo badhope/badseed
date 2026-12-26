@@ -64,7 +64,7 @@
 
 > 截图取自 v1.23.0 线上真实界面（Nocturne Seed 暗夜种子图书馆视觉），桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
 
-| 桌面首页 | 能力自检（逐项真实测试） |
+| 桌面首页 · 今日花园 | 能力自检（逐项真实测试） |
 | --- | --- |
 | ![桌面首页](docs/assets/screenshots/home-desktop.png) | ![能力自检](docs/assets/screenshots/settings-selfcheck.png) |
 
@@ -76,9 +76,9 @@
 | --- | --- |
 | ![手机首页](docs/assets/screenshots/home-mobile.png) | ![手机侧栏](docs/assets/screenshots/mobile-drawer.png) |
 
-| 管理后台 · 可观测性（v1.18.0 本地真实界面） |
-| --- |
-| ![可观测性后台](docs/assets/screenshots/observability-admin.png) |
+| 登录页 · 暗夜种子图书馆封面 | 管理后台 · 可观测性（Nocturne 纸张卡片） |
+| --- | --- |
+| ![登录页](docs/assets/screenshots/login-desktop.png) | ![可观测性后台](docs/assets/screenshots/observability-admin.png) |
 
 ## 架构
 

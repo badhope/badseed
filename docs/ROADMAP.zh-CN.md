@@ -214,7 +214,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 任务 | 状态与说明 |
 |---|---|
 | 视觉方向与出图 | 用户嫌原界面普通，要求先逐界面出图；先输出 9 张高保真概念图（登录、对话、工作区、资料库、自动化、远程、设置、移动对话、移动资料库），方向定为「暗夜种子图书馆 / Nocturne Seed」并获确认。 |
-| 全站实装 | 新增 `web/src/styles/nocturne.css`（令牌、纸张/玻璃作用域、壳层、登录双栏、今日花园、纸张回答卡、工作区纸张产物栏、页签/卡片/弹窗/命令面板/分享与移动端样式）+ `nocturne-botanical.svg` / `nocturne-grain.svg`；重写 `BrandMark` 并新增 `SeedOrb`；更新登录页、App 默认主题/编号侧栏/移动胶囊底栏、Chat 首页与今日花园、设置主题文案；PWA 图标（SVG/192/512/180/32）、`theme-init.js`、manifest 与 `index.html` 配色同步；不新增后端接口，保留全部既有功能与选择器。 |
+| 全站实装 | 新增 `web/src/styles/nocturne.css`（令牌、纸张/玻璃作用域、壳层、登录双栏、今日花园、纸张回答卡、工作区纸张产物栏、页签/卡片/弹窗/命令面板/分享与移动端样式）+ `nocturne-botanical.svg` / `nocturne-grain.svg`；重写 `BrandMark` 并新增 `SeedOrb`；更新登录页、App 默认主题/编号侧栏/移动胶囊底栏、Chat 首页与今日花园、设置主题文案；PWA 图标（SVG/192/512/180/32）、`theme-init.js`、manifest 与 `index.html` 配色同步；管理后台 `/admin` 嵌入式单页叠入同一深林/纸张/嫩芽绿视觉；不新增后端接口，保留全部既有功能与选择器。 |
 | 验收 | 本地 `local_e2e.py --visual`：8 张视觉基线 0.000% 通过、175 项 smoke 与 14 项多模态全过；桌面 1440/移动 390/浅色备选主题/访客门禁/工作流/对比/笔记/协议页真实浏览器实拍检查；线上部署后实拍刷新 README `docs/assets/screenshots/`。 |
 
 ### M9 远程工作区（P2，v1.20.0 启动、v1.21.0 完成全部主链路、v1.22.0 补齐本机直连）
