@@ -397,7 +397,7 @@
   "info": {
     "description": "Badseed 工作台 HTTP API。本文档由 internal/api/api.go 的 mux 注册扫描生成，与 docs/openapi.json 同源。\n\n鉴权：浏览器登录使用 HttpOnly Cookie `bs_v2`；脚本与集成使用 API 令牌 `Authorization: Bearer bsk_...`。令牌 scope 分 `full`、`tasks`、`read`：read 仅 GET/HEAD；tasks 仅智能体任务/审批/版本/取消与工作区只读、/api/me、/api/models；full 等同账号身份。管理员接口还要求管理员账号。\n\n错误响应：统一为 JSON `{\"error\": \"说明\"}`（需要登录时可能附带 `login_required: true`），并使用 HTTP 400/401/403/404/409/429/5xx 状态码。\n\n任务 SSE 契约（badseed.sse.v1）：`GET /api/agent/tasks/{id}/events/stream`，响应头 `X-Badseed-SSE-Schema: badseed.sse.v1`；每帧 `event: task\\ndata: \u003cTask JSON\u003e\\n\\n`；15 秒无变化发送注释心跳 `: ping`；任务终态（done/error/cancelled）发送最后一条快照后关闭。\n\n任务完成回调：创建任务时传 `callback_url` 会获得一次性 `callback_secret`；终态后 POST 到该地址，请求头 `X-Badseed-Event: task.finished`、`X-Badseed-Task: \u003ctask_id\u003e`、`X-Badseed-Signature: sha256=\u003chex(HMAC-SHA256(callback_secret, raw_body))\u003e`；负载为 `{event, delivered_at, task}`；最多尝试 3 次（失败后间隔 1s、3s 重试）。\n\nApp Server 协议：`badseed-cli app-server` 提供 stdio 换行分隔 JSON-RPC 2.0 适配层（协议版本 badseed.app-server.v1），复用同一套 API 与 SSE。",
     "title": "Badseed API",
-    "version": "1.19.1"
+    "version": "1.19.2"
   },
   "openapi": "3.1.0",
   "paths": {

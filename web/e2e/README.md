@@ -17,6 +17,14 @@ python3 e2e/smoke.py
 npm run test:e2e
 ```
 
+本地一键全链路（推荐，无需真实模型与线上账号）：
+
+```bash
+cd web && npm run test:e2e:local
+```
+
+它会启动 `e2e/mock_upstream.py`（OpenAI 兼容假上游）与临时数据目录的 Badseed，自动创建临时账号并种入测试资料、工作区产物、一条已完成的智能体任务和对话会话，再完整运行 `smoke.py` 的桌面、移动与横屏链路（当前 158 项检查），结束后清理临时数据；加 `-- --keep` 可保留日志，`-- --build` 会先构建前端。
+
 环境变量：
 
 - `BS_BASE_URL`：默认 `http://127.0.0.1:4400`

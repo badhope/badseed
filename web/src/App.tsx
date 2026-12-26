@@ -119,6 +119,7 @@ export default function App() {
   const lastChatSRef = useRef<string | null>(new URLSearchParams(window.location.search).get("s"))
   const viewRef = useRef(view)
   viewRef.current = view
+  const navClosingRef = useRef(false)
 
   // 空闲时预取设置、工作区等非首屏路由分块：弱网/跨境链路上首次打开设置页不再长时间停在「正在加载页面」。
   useEffect(() => {
@@ -335,8 +336,10 @@ export default function App() {
 
   function closeMobileNav(action?: () => void) {
     if (action) mobileNavActionRef.current = action
+    if (navClosingRef.current) return
     if (window.history.state?.bsNav) {
-      try { window.history.back(); return } catch { /* 忽略 */ }
+      navClosingRef.current = true
+      try { window.history.back(); return } catch { navClosingRef.current = false }
     }
     setMobileNavOpen(false)
     const next = mobileNavActionRef.current
@@ -345,6 +348,7 @@ export default function App() {
   }
 
   function openMobileNav() {
+    navClosingRef.current = false
     setRecentMenu(null)
     setMobileNavOpen(true)
   }
@@ -372,17 +376,15 @@ export default function App() {
     }
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); closeMobileNav() } }
     const onPop = () => {
+      navClosingRef.current = false
       setMobileNavOpen(false)
       const next = mobileNavActionRef.current
       mobileNavActionRef.current = null
       if (next) setTimeout(next, 0)
     }
-    window.addEventListener("keydown", onKey)
     window.addEventListener("popstate", onPop)
     return () => {
-      window.removeEventListener("keydown", onKey)
       window.removeEventListener("popstate", onPop)
       document.body.style.overflow = prevOverflow
       if (window.history.state?.bsNav) {

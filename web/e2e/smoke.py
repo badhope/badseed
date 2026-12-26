@@ -97,6 +97,25 @@ def login_if_needed(page):
     return ok
 
 
+def login_small_screen(page):
+    """移动端/横屏登录：等待表单真正出现再提交，避免本地快响应时误跳过。"""
+    page.goto(BASE + "/?login=1", wait_until="domcontentloaded", timeout=30000)
+    wait_ready(page)
+    try:
+        page.wait_for_selector("#login-email", timeout=4000)
+    except Exception:
+        pass
+    if page.locator("#login-email").count() > 0:
+        page.fill("#login-email", EMAIL)
+        page.fill("#login-password", PASSWORD)
+        page.get_by_role("button", name="登录", exact=True).click()
+    try:
+        page.wait_for_selector(".mobile-nav-btn, .rail", timeout=12000)
+    except Exception:
+        pass
+    page.wait_for_timeout(500)
+
+
 def main():
     with sync_playwright() as p:
         launch_args = ["--no-sandbox"]
@@ -432,9 +451,9 @@ def main():
                 # 轻量工作流：创建两步流程（第二步前人工确认）→ 运行 → 确认 → 完成 → 删除
                 goto(page, "/automation", "自动化", errs, wait_ms=700)
                 page.locator(".auto-tabs button", has_text="工作流").click()
-                page.wait_for_selector(".wf-top", timeout=6000)
-                check("自动化包含轻量工作流分区", "轻量工作流" in page.locator(".wf-top").inner_text())
-                page.locator(".wf-top button", has_text="新建工作流").click()
+                page.wait_for_selector(".wf-hero", timeout=6000)
+                check("自动化包含工作流编排分区", "工作流编排" in page.locator(".wf-hero").inner_text())
+                page.locator(".wf-hero-actions button", has_text="新建工作流").click()
                 page.wait_for_selector(".wf-editor", timeout=4000)
                 page.locator('.wf-editor input[placeholder="例如：周报生产线"]').fill("E2E 两步流程")
                 page.locator('.wf-editor input[aria-label="第 1 步名称"]').fill("先回复")
@@ -489,13 +508,13 @@ def main():
                     pass
                 notif_head = page.locator(".notif-head").inner_text() if page.locator(".notif-head").count() else ""
                 check("通知中心提供全部/未读筛选与全部已读", all(k in notif_head for k in ("全部", "未读", "全部标为已读")), notif_head[:100])
-                if page.locator(".notif-actions button", has_text="未读").count():
+                if page.locator(".notif-actions button.chip", has_text="未读").count():
                     all_rows = page.locator(".notif-row").count()
-                    page.locator(".notif-actions button", has_text="未读").click()
+                    page.locator(".notif-actions button.chip", has_text="未读").click()
                     page.wait_for_timeout(350)
                     unread_rows = page.locator(".notif-row").count()
                     check("通知中心未读筛选不增加行数", unread_rows <= all_rows, f"all={all_rows} unread={unread_rows}")
-                    page.locator(".notif-actions button", has_text="全部").click()
+                    page.locator(".notif-actions button.chip", has_text="全部").click()
                     page.wait_for_timeout(250)
 
                 # 长对话窗口化：用 75 条消息模拟长会话，首屏只渲染最近 60 条，可手动加载更早
@@ -561,16 +580,7 @@ def main():
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", is_mobile=True, has_touch=True)
             page = ctx.new_page()
             errs = attach_errors(page)
-            page.goto(BASE + "/?login=1", wait_until="domcontentloaded", timeout=30000)
-            wait_ready(page)
-            if page.locator("#login-email").count() > 0:
-                page.fill("#login-email", EMAIL)
-                page.fill("#login-password", PASSWORD)
-                page.get_by_role("button", name="登录", exact=True).click()
-                for _ in range(20):
-                    page.wait_for_timeout(400)
-                    if page.locator(".mobile-nav-btn").count() > 0:
-                        break
+            login_small_screen(page)
 
             # 移动端菜单焦点圈闭
             page.wait_for_selector(".mobile-nav-btn", timeout=10000)
@@ -585,7 +595,7 @@ def main():
             check("Tab 不会把焦点漏出移动端侧栏", bool(still_in_rail))
             page.keyboard.press("Escape")
             page.wait_for_timeout(400)
-            check("Esc 收起移动端侧栏", page.locator(".shell.mobile-nav-open").count() == 0)
+            check("Esc 收起移动端侧栏且页面不后退", page.locator(".shell.mobile-nav-open").count() == 0 and page.url.startswith(BASE), page.url)
 
             # 移动端命令面板：从侧栏按钮进入，可搜索、Esc 关闭
             page.locator(".mobile-nav-btn").click()
@@ -669,13 +679,7 @@ def main():
             ctx2 = browser.new_context(viewport={"width": 844, "height": 390}, locale="zh-CN", is_mobile=True, has_touch=True)
             page2 = ctx2.new_page()
             errs2 = attach_errors(page2)
-            page2.goto(BASE + "/?login=1", wait_until="domcontentloaded", timeout=30000)
-            wait_ready(page2)
-            if page2.locator("#login-email").count() > 0:
-                page2.fill("#login-email", EMAIL)
-                page2.fill("#login-password", PASSWORD)
-                page2.get_by_role("button", name="登录", exact=True).click()
-                page2.wait_for_timeout(1400)
+            login_small_screen(page2)
             for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/agent", "工作区"), ("/settings?tab=models", "设置"), ("/tools/specialties/exam-grader", "改试卷")]:
                 page2.goto(BASE + path, wait_until="domcontentloaded", timeout=30000)
                 wait_ready(page2)
