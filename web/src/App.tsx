@@ -87,7 +87,7 @@ function hubTabsFromLocation(): { library: LibraryTab; tools: ToolsTab } {
   const q = new URLSearchParams(window.location.search).get("tab")
   return {
     library: q === "notes" || q === "memory" || q === "artifacts" ? q : "files",
-    tools: q === "compare" || q === "specialties" ? "specialties" : "assistants",
+    tools: q === "compare" || q === "specialties" ? q : "assistants",
   }
 }
 

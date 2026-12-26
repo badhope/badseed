@@ -1852,7 +1852,7 @@ export function ExamGrader({ onBack, onOpenSettings }: { onBack?: () => void; on
         {trends && trends.points.length > 0 && (() => {
           const t = trends.trend
           const arrow = t === "up" ? "↗" : t === "down" ? "↘" : "→"
-          const trendText = t === "up" ? `近 ${trends.points.length} 场呈上升趋势` : t === "down" ? `近 ${trends.points.length} 场有所回落` : t === "flat" ? "近几场基本持平" : "仅一场数据"
+          const trendText = t === "up" ? `近 ${trends.points.length} 场较最早一场上升` : t === "down" ? `近 ${trends.points.length} 场较最早一场回落` : t === "flat" ? "近几场基本持平" : "仅一场数据"
           return (
             <section className={`exam-trends ${trendOpen ? "open" : ""}`} aria-label="班级与学科成绩趋势">
               <button type="button" className="exam-trends-summary" aria-expanded={trendOpen} onClick={() => setTrendOpen((v) => !v)}>

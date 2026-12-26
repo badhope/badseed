@@ -418,3 +418,6 @@ button.kb-link:hover { background: var(--bg-soft); }
   .compare-history-row{flex-wrap:wrap}
   .compare-history-main{flex-basis:100%}
 }
+.compare-question{max-width:900px;margin:0 auto 10px;display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--panel);font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.compare-question .small{flex:none;padding-top:2px}
+@media (max-width:640px){.compare-question{padding:7px 10px;font-size:13px}}

@@ -800,7 +800,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
             })()}
             {models.some((m) => !m.mine) && (
               <div className="small muted" style={{ marginTop: 8 }}>
-                平台通道：{Array.from(new Set(models.filter((m) => !m.mine).map((m) => m.source?.label || "平台通道"))).join("、")}
+                平台通道：{Array.from(new Set(models.filter((m) => !m.mine).map((m) => m.source?.provider || (m.source?.label || "平台通道").replace(/^平台通道 · /, "")))).join("、")}
               </div>
             )}
             {myModels.length > 0 ? (() => {
@@ -822,13 +822,17 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                   </div>
                 </div>
               )
-            })() : (
+            })() : (autoInfo?.mode === "platform" || models.some((m) => !m.mine)) ? (
+              <div className="small muted" style={{ marginTop: 10 }}>
+                这个账号还没有添加自己的模型连接，当前使用平台提供的模型通道；也可以添加自己的接口地址和 Key 作为补充。
+              </div>
+            ) : (
               <div className="model-alert" style={{ marginTop: 10 }}>
                 <span>这个账号还没有配置任何模型来源。「自动选择」目前没有可用模型，请自己去添加接口地址和 Key。</span>
               </div>
             )}
             <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
-              <button type="button" className="btn primary small" onClick={() => setSettingsTab("models")}>{myModels.length > 0 ? "管理模型来源" : "去配置模型"}</button>
+              <button type="button" className="btn primary small" onClick={() => setSettingsTab("models")}>{myModels.length > 0 ? "管理模型来源" : (autoInfo?.mode === "platform" || models.some((m) => !m.mine)) ? "添加自己的模型" : "去配置模型"}</button>
               <span className="small muted">来源按账号分开保存；切换账号后各自独立，其他账号需自己配置，平台不会统一代为提供。</span>
             </div>
           </div>

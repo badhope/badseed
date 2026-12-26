@@ -114,6 +114,9 @@ def main():
         check("首页可打开", page.locator("#root").count() == 1 and len(page.locator("#root").inner_text()) > 10)
         for path, kw in [("/try", "免登录体验"), ("/privacy", "隐私政策"), ("/terms", "用户协议")]:
             goto(page, path, kw, errs)
+        goto(page, "/tools?tab=compare", "多模型对比", errs, wait_ms=700)
+        active_tab = page.locator('.hub-tab[aria-selected="true"]').inner_text().strip() if page.locator('.hub-tab[aria-selected="true"]').count() else ""
+        check("工具对比深链默认选中多模型对比", active_tab == "多模型对比", f"实际选中：{active_tab!r}")
         assert_no_errors("公开页面", errs)
         shot(page, "e2e-public.png")
         ctx.close()
@@ -283,6 +286,23 @@ def main():
                 check("Web Push 状态接口返回订阅公钥与设备上限", bool(push_status.get("public_key")) and isinstance(push_status.get("max"), int), str(push_status)[:120])
                 check("Web Push 状态返回 VAPID 联系地址配置结果", isinstance(push_status.get("subject_configured"), bool), str(push_status)[:120])
 
+                # 设置页模型来源：三档自动路由与平台通道文案一致性（有路由数据时检查）
+                goto(page, "/settings", "设置", errs, wait_ms=800)
+                source_card = page.locator("#account-model-source")
+                if source_card.count() and source_card.locator(".auto-route-grid").count():
+                    route_items = source_card.locator(".auto-route-item")
+                    route_text = source_card.locator(".auto-route-grid").inner_text()
+                    check("设置页展示快速/深度/看图三档路由", route_items.count() == 3 and all(k in route_text for k in ("快速对话", "深度思考", "看图理解")), route_text[:120])
+                if source_card.count() and "平台通道" in source_card.inner_text():
+                    check("平台模型可用时不再误报没有模型来源", "还没有配置任何模型来源" not in source_card.inner_text(), source_card.inner_text()[:140])
+
+                # 多模型对比：深链直达与保存/分享/历史入口
+                goto(page, "/tools?tab=compare", "多模型对比", errs, wait_ms=800)
+                compare_tab = page.locator('.hub-tab[aria-selected="true"]').inner_text().strip() if page.locator('.hub-tab[aria-selected="true"]').count() else ""
+                check("登录后工具对比深链选中多模型对比", compare_tab == "多模型对比", f"实际选中：{compare_tab!r}")
+                compare_head = page.locator(".compare-head").inner_text() if page.locator(".compare-head").count() else ""
+                check("多模型对比提供保存/分享/历史入口", all(k in compare_head for k in ("保存", "分享", "历史")), compare_head[:120])
+
                 # 未注册 API 与旧专项地址：返回明确 404 / 迁移页，不再静默落回对话
                 legacy_api = page.evaluate("fetch('/api/specialties/exam-grader/extract-key', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}'}).then(async r => ({status:r.status, text:await r.text()})).catch(e => ({status:0, text:String(e)}))")
                 check("旧同步提取接口返回 JSON 404", legacy_api.get("status") == 404 and "接口不存在" in legacy_api.get("text", ""), str(legacy_api)[:120])
@@ -313,6 +333,10 @@ def main():
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(350)
                 check("Esc 关闭新建批改弹窗", page.locator(".exam-modal").count() == 0)
+                if page.locator(".exam-trends-summary").count():
+                    page.locator(".exam-trends-summary").click()
+                    page.wait_for_timeout(450)
+                    check("改试卷成绩趋势卡可展开并显示柱状数据", page.locator(".exam-trends-body").count() == 1 and page.locator(".exam-trend-col").count() >= 1, page.locator(".exam-trends-body").inner_text()[:100] if page.locator(".exam-trends-body").count() else "未展开")
 
                 # 资料引用原文高亮：拦截正文返回含命中片段的文本
                 fdata = page.evaluate("""async () => {
@@ -457,6 +481,23 @@ def main():
                             pass
                     check("可删除工作流", page.locator(".wf-card", has_text="E2E 两步流程").count() == 0)
 
+                # 通知中心：全部/未读筛选与全部标为已读入口（筛选只读，不改已读状态）
+                goto(page, "/automation?tab=notifs", "自动化", errs, wait_ms=700)
+                try:
+                    page.wait_for_selector(".notif-head", timeout=5000)
+                except Exception:
+                    pass
+                notif_head = page.locator(".notif-head").inner_text() if page.locator(".notif-head").count() else ""
+                check("通知中心提供全部/未读筛选与全部已读", all(k in notif_head for k in ("全部", "未读", "全部标为已读")), notif_head[:100])
+                if page.locator(".notif-actions button", has_text="未读").count():
+                    all_rows = page.locator(".notif-row").count()
+                    page.locator(".notif-actions button", has_text="未读").click()
+                    page.wait_for_timeout(350)
+                    unread_rows = page.locator(".notif-row").count()
+                    check("通知中心未读筛选不增加行数", unread_rows <= all_rows, f"all={all_rows} unread={unread_rows}")
+                    page.locator(".notif-actions button", has_text="全部").click()
+                    page.wait_for_timeout(250)
+
                 # 长对话窗口化：用 75 条消息模拟长会话，首屏只渲染最近 60 条，可手动加载更早
                 sid = page.evaluate("""async () => {
                   const r = await fetch('/api/sessions', {credentials:'same-origin'});
@@ -562,7 +603,7 @@ def main():
             page.wait_for_timeout(350)
             check("Esc 关闭移动端命令面板", page.locator(".cmd-dialog").count() == 0)
 
-            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/library?tab=notes", "笔记"), ("/agent", "工作区"), ("/automation", "自动化"), ("/automation?tab=workflows", "自动化"), ("/tools", "工具"), ("/tools?tab=specialties", "工具"), ("/settings", "设置"), ("/settings?tab=models", "设置"), ("/settings?tab=prefs", "设置"), ("/tasks", "任务中心"), ("/tools/specialties/exam-grader", "改试卷")]:
+            for path, kw in [("/", "Badseed"), ("/library", "资料库"), ("/library?tab=notes", "笔记"), ("/agent", "工作区"), ("/automation", "自动化"), ("/automation?tab=workflows", "自动化"), ("/automation?tab=notifs", "自动化"), ("/tools", "工具"), ("/tools?tab=specialties", "工具"), ("/tools?tab=compare", "多模型对比"), ("/settings", "设置"), ("/settings?tab=models", "设置"), ("/settings?tab=prefs", "设置"), ("/tasks", "任务中心"), ("/tools/specialties/exam-grader", "改试卷")]:
                 page.goto(BASE + path, wait_until="domcontentloaded", timeout=30000)
                 wait_ready(page)
                 if path == "/tasks":
@@ -578,6 +619,16 @@ def main():
                 if path == "/tools?tab=specialties":
                     try:
                         page.wait_for_selector(".market-actions", timeout=7000)
+                    except Exception:
+                        pass
+                if path == "/tools?tab=compare":
+                    try:
+                        page.wait_for_selector(".compare-head", timeout=7000)
+                    except Exception:
+                        pass
+                if path == "/automation?tab=notifs":
+                    try:
+                        page.wait_for_selector(".notif-head", timeout=7000)
                     except Exception:
                         pass
                 page.wait_for_timeout(700)

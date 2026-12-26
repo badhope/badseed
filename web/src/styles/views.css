@@ -1729,7 +1729,8 @@ body.soft-keyboard-open .agent-layout { overscroll-behavior: contain; }
 .auto-route-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .auto-route-main b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auto-route-main small{font-size:12px;color:var(--sub);line-height:1.45}
-@media (max-width:640px){.auto-route-item{align-items:flex-start;flex-wrap:wrap}.auto-route-main{flex-basis:calc(100% - 80px)}}
+.auto-route-item .badge{flex:none;width:auto;white-space:nowrap;text-align:center;overflow-wrap:normal}
+@media (max-width:640px){.auto-route-item{align-items:flex-start;gap:7px;padding:8px}.auto-route-tag{font-size:11.5px;padding:2px 6px}.auto-route-main{flex:1;min-width:0;flex-basis:auto}.auto-route-item .badge{flex:none;width:auto;font-size:11px}}
 
 /* M8：通知中心筛选与按天分组 */
 .notif-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}

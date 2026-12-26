@@ -16,6 +16,8 @@ type CompareRecord = {
   right_model: string; right_name?: string; right_content: string
   judge_model?: string; judge_name?: string; judge_content?: string
   web?: boolean; use_kb?: boolean; total_cost_micro?: number; created_at: number
+  left_cost_micro?: number; right_cost_micro?: number; judge_cost_micro?: number
+  left_ms?: number; right_ms?: number; judge_ms?: number
   share?: CompareShare | null
 }
 const ls = {
@@ -55,6 +57,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
   const [sharePath, setSharePath] = useState("")
   const [busy, setBusy] = useState<"" | "save" | "share" | "revoke">("")
   const [recMsg, setRecMsg] = useState("")
+  const [recDirty, setRecDirty] = useState(false)
   useLeaveGuard(running || judge.running)
   const abortRef = useRef<AbortController | null>(null)
   const judgeCtrlRef = useRef<AbortController | null>(null)
@@ -156,6 +159,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     const jm = judgeModel || left
     if (!jm) return
     setLastJudgeModel(jm)
+    setRecDirty(true)
     judgeCtrlRef.current?.abort()
     const myJudge = ++judgeSeqRef.current
     const jctrl = new AbortController()
@@ -211,7 +215,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     if (!text || running || !left || !right) return
     setInput("")
     setLastQuestion(text)
-    setActiveId(""); setSharePath(""); setRecMsg(""); setLastJudgeModel("")
+    setActiveId(""); setSharePath(""); setRecMsg(""); setLastJudgeModel(""); setRecDirty(false)
     judgeCtrlRef.current?.abort()
     judgeSeqRef.current++
     setJudge({ content: "", running: false, error: "" })
@@ -274,6 +278,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     const d = await api<{ record: CompareRecord }>("/api/compare/records", { method: "POST", body: JSON.stringify(body) })
     setActiveId(d.record.id)
     setSharePath(d.record.share?.path || "")
+    setRecDirty(false)
     setRecords((list) => [d.record, ...list.filter((r) => r.id !== d.record.id)].slice(0, 30))
     return d.record
   }
@@ -294,18 +299,21 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     setBusy("share"); setRecMsg("")
     try {
       let id = activeId
-      if (!id) {
+      let path = sharePath
+      if (!id || recDirty) {
+        // 载入历史后重新评审会产生新内容：先另存为新记录，再为它生成新分享链接，不能复用旧记录链接。
         const rec = await persistRecord()
         id = rec?.id || ""
+        path = rec?.share?.path || ""
       }
       if (!id) { setRecMsg("还没有可分享的回答"); return }
-      if (sharePath) {
-        const ok = await copyText(window.location.origin + sharePath)
+      if (path) {
+        const ok = await copyText(window.location.origin + path)
         setRecMsg(ok ? "分享链接已复制到剪贴板" : "当前环境无法自动复制，请手动复制链接")
         return
       }
       const d = await api<{ record: CompareRecord; share: CompareShare }>(`/api/compare/records/${encodeURIComponent(id)}/share`, { method: "POST", body: JSON.stringify({ ttl_hours: 72 }) })
-      const path = d.share?.path || ""
+      path = d.share?.path || ""
       setSharePath(path)
       setRecords((list) => list.map((r) => (r.id === id ? d.record : r)))
       const ok = path ? await copyText(window.location.origin + path) : false
@@ -334,16 +342,17 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     setLastQuestion(r.question)
     setInput("")
     setSides([
-      { model: r.left_model, content: r.left_content || "", reasoning: "", error: "", running: false, ms: 0, cost: 0 },
-      { model: r.right_model, content: r.right_content || "", reasoning: "", error: "", running: false, ms: 0, cost: 0 },
+      { model: r.left_model, content: r.left_content || "", reasoning: "", error: "", running: false, ms: r.left_ms || undefined, cost: r.left_cost_micro || 0 },
+      { model: r.right_model, content: r.right_content || "", reasoning: "", error: "", running: false, ms: r.right_ms || undefined, cost: r.right_cost_micro || 0 },
     ])
-    setJudge({ content: r.judge_content || "", running: false, error: "", ms: 0, cost: 0 })
+    setJudge({ content: r.judge_content || "", running: false, error: "", ms: r.judge_ms || undefined, cost: r.judge_cost_micro || 0 })
     setLastJudgeModel(r.judge_model || "")
     if (r.judge_model && ids.includes(r.judge_model)) setJudgeModel(r.judge_model)
     if (ids.includes(r.left_model)) { setLeft(r.left_model); ls.set("bs_cmp_left", r.left_model) }
     if (ids.includes(r.right_model)) { setRight(r.right_model); ls.set("bs_cmp_right", r.right_model) }
     setActiveId(r.id)
     setSharePath(r.share?.path || "")
+    setRecDirty(false)
     setShowHistory(false)
     setRecMsg("已载入历史对比，可继续提问发起新的对比")
     setTimeout(() => taRef.current?.focus(), 30)
@@ -373,7 +382,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
     try {
       await api(`/api/compare/records/${encodeURIComponent(r.id)}`, { method: "DELETE" })
       setRecords((list) => list.filter((x) => x.id !== r.id))
-      if (activeId === r.id) { setActiveId(""); setSharePath("") }
+      if (activeId === r.id) { setActiveId(""); setSharePath(""); setRecDirty(false) }
       if (recMsg) setRecMsg("已删除历史对比")
     } catch (e: any) {
       setRecMsg(e?.message || "删除失败")
@@ -418,10 +427,10 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
           ><BookOpen size={15} aria-hidden="true" /> 资料库</button>
           <button
             className="chip"
-            disabled={busy !== "" || running || judge.running || !sides || (!sides[0]?.content && !sides[1]?.content)}
+            disabled={busy !== "" || running || judge.running || !sides || (!sides[0]?.content && !sides[1]?.content) || (!!activeId && !recDirty)}
             onClick={() => void saveRecord()}
-            title="保存这次对比，之后可以在历史里回看"
-          ><Save size={15} aria-hidden="true" /> {busy === "save" ? "保存中…" : "保存"}</button>
+            title={activeId && !recDirty ? "当前对比已保存；重新评审或提新问题后可再保存" : "保存这次对比，之后可以在历史里回看"}
+          ><Save size={15} aria-hidden="true" /> {busy === "save" ? "保存中…" : activeId && !recDirty ? "已保存" : "保存"}</button>
           <button
             className="chip"
             disabled={busy !== "" || running || judge.running || !sides || (!sides[0]?.content && !sides[1]?.content)}
@@ -448,6 +457,12 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
                 <button className="btn ghost small icon-only" aria-label="关闭分享提示" onClick={() => { setSharePath(""); setRecMsg("") }}><X size={14} /></button>
               </span>
             )}
+          </div>
+        )}
+        {sides && lastQuestion && (
+          <div className="compare-question" title={lastQuestion}>
+            <span className="small muted">问题</span>
+            <span>{lastQuestion}</span>
           </div>
         )}
         {showHistory && (
@@ -584,7 +599,7 @@ export function Compare({ models, hidden, onUsage, onNav }: { models: Model[]; h
                   const p = priceOf(id)
                   if (!p || p <= 0) return "未标价"
                   const est = p * chars / 1000
-                  return `¥${est < 0.01 ? est.toFixed(4) : est.toFixed(3)}`
+                  return `¥${est < 0.0001 ? est.toFixed(5) : est < 0.01 ? est.toFixed(4) : est.toFixed(3)}`
                 }
                 return `按 ${chars} 字粗估输入成本：左 ${fmt(left)} · 右 ${fmt(right)}（不含回答与提示词）`
               })()}
