@@ -7,6 +7,8 @@ import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
 import PtyTerminal from "../components/PtyTerminal"
+import { usePagedList } from "../hooks/usePagedList"
+import { ListLoadMore } from "../components/PageState"
 
 type AgentEvent = {
   id: number
@@ -240,7 +242,7 @@ function parseUnifiedDiff(diff: string): DiffHunkView[] {
     }
     if (!cur) continue
     if (raw.startsWith("diff --git") || raw.startsWith("index ") || raw.startsWith("--- ") || raw.startsWith("+++ ")) continue
-    if (raw.startsWith("\ No newline")) {
+    if (raw.startsWith("\\ No newline")) {
       cur.lines.push({ kind: "meta", text: raw })
       continue
     }
@@ -485,7 +487,7 @@ async function buildHtmlPreview(raw: string, path: string): Promise<string> {
       e.preventDefault(); e.stopPropagation();
       var t=e.target; if(!t||t.nodeType!==1) return;
       var txt='';
-      try{ txt=(t.innerText||t.getAttribute('aria-label')||t.getAttribute('placeholder')||t.getAttribute('alt')||'').replace(/\s+/g,' ').trim().slice(0,120); }catch(_){}
+      try{ txt=(t.innerText||t.getAttribute('aria-label')||t.getAttribute('placeholder')||t.getAttribute('alt')||'').replace(/\\s+/g,' ').trim().slice(0,120); }catch(_){}
       try{ window.parent.postMessage({__bsPicked:true, selector:sel(t), text:txt, tag:t.tagName.toLowerCase()}, '*'); }catch(_){}
       setOn(false);
     }, true);
@@ -505,6 +507,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [renameVal, setRenameVal] = useState("")
   const [projects, setProjects] = useState<Project[]>([])
   const [projectFilter, setProjectFilter] = useState<"all" | "__none__" | string>("all")
+  const pagedSessions = usePagedList(sessions, { pageSize: 30, resetKey: sessQ + "|" + sessView + "|" + projectFilter })
   // 真正生效的“当前工作区目录”：具体项目 id，或空字符串表示主工作区。
   const [activeProjectId, setActiveProjectId] = useState("")
   const [isolated, setIsolated] = useState(false)
@@ -2058,7 +2061,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           </div>
           <div className="agent-sess-scroll">
             {sessions.length === 0 && <div className="empty">{sessView === "archived" ? (sessQ ? "没有匹配的已归档任务" : "还没有归档的任务") : (sessQ ? "没有匹配的任务" : "还没有任务。\n在右侧写下要做的事开始。")}</div>}
-            {sessions.map((s) => (
+            {pagedSessions.visible.map((s) => (
               <div key={s.session_id} className={`agent-sess ${sessionId === s.session_id ? "on" : ""}`}>
                 {renamingSess === s.session_id ? (
                   <input
@@ -2093,6 +2096,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 </div>
               </div>
             ))}
+            <ListLoadMore hidden={pagedSessions.hidden} total={pagedSessions.total} onMore={pagedSessions.loadMore} />
           </div>
         </aside>
 
@@ -2459,7 +2463,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <div className="agent-slash agent-mention" role="listbox" aria-label={mention.kind === "@" ? "引用工作区文件" : "调用工作区技能"}>
                 <div className="agent-slash-title">{mention.kind === "@" ? "@ 引用工作区文件作为上下文" : "$ 选择要调用的工作区技能"}</div>
                 {mentionItems.map((it) => (
-                  <button type="button" role="option" key={it.value} className="agent-slash-item" onMouseDown={(e) => { e.preventDefault(); insertMention(it.value) }}>
+                  <button type="button" role="option" aria-selected={false} key={it.value} className="agent-slash-item" onMouseDown={(e) => { e.preventDefault(); insertMention(it.value) }}>
                     <b>{mention.kind === "@" ? "@" + it.value : "$" + it.value}</b><span>{it.meta}</span>
                   </button>
                 ))}

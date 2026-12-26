@@ -16,7 +16,7 @@ const MAX_QUEUE = 40
 const BATCH_SIZE = 20
 const FLUSH_DELAY = 6000
 
-let queue: ClientEvent[] = []
+const queue: ClientEvent[] = []
 let timer: number | null = null
 let started = false
 let errorsSent = 0

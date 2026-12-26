@@ -46,7 +46,7 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  useFocusTrap(open, dialogRef, { initialSelector: "input" })
+  useFocusTrap(open, dialogRef, { initialSelector: "input", onEscape: onClose })
 
   useEffect(() => {
     if (!open) return

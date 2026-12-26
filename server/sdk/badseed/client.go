@@ -158,6 +158,7 @@ type Task struct {
 	PermissionMode string       `json:"permission_mode,omitempty"`
 	RolledBack     bool         `json:"rolled_back,omitempty"`
 	LiveText       string       `json:"live_text,omitempty"`
+	ResumePrompt   string       `json:"resume_prompt,omitempty"`
 	Changes        []FileChange `json:"changes,omitempty"`
 	Events         []Event      `json:"events,omitempty"`
 	CreatedAt      int64        `json:"created_at"`

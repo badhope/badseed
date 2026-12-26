@@ -78,3 +78,18 @@ export function ErrorState({ title = "这一块暂时没加载出来", message, 
     </div>
   )
 }
+/** 长列表「显示更多」条：与 usePagedList 配套，统一说明还剩多少条并给出可点击按钮。 */
+export function ListLoadMore({ hidden, total, onMore, label = "显示更多" }: {
+  hidden: number
+  total: number
+  onMore: () => void
+  label?: string
+}) {
+  if (hidden <= 0) return null
+  return (
+    <div className="list-more" role="status" aria-live="polite">
+      <button type="button" className="btn small ghost" onClick={onMore}>{label}（还有 {hidden} 条）</button>
+      <span className="small muted">已显示 {total - hidden} / {total} 条，分批加载保持页面流畅</span>
+    </div>
+  )
+}

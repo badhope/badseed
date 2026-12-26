@@ -313,6 +313,7 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 		{Type: "function", Function: map[string]any{"name": "git_read", "description": "只读查看工作区 Git 信息与协作状态：status（默认）、diff、log、branch_list、worktree_list、branch_diff（对比两个分支的提交/文件/差异）、remote_list（远程仓库与 provider 识别）、pr_draft（生成可复制的 PR/MR 草稿及凭据指引，不会创建）", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "diff", "log", "branch_list", "worktree_list", "branch_diff", "remote_list", "pr_draft"}}, "path": str("可选，diff 只看某个文件"), "staged": map[string]any{"type": "boolean", "description": "可选，diff 是否看已暂存内容"}, "limit": num("可选，log 条数，默认 10"), "base": str("可选，branch_diff / pr_draft 的基线分支，留空自动检测 main/master 或 origin/main"), "head": str("可选，branch_diff / pr_draft 的对比分支，留空为当前分支"), "remote": str("可选，远程名，默认 origin"), "title": str("可选，pr_draft 自定义标题"), "body": str("可选，pr_draft 自定义正文")})}},
 		{Type: "function", Function: map[string]any{"name": "git_write", "description": "修改 Git 仓库与协作：init、commit、branch_create、branch_switch、worktree_add、worktree_remove、fetch（获取远程引用）、pull（仅快进拉取）、push（普通推送，必须人工确认，不能绕过确认或被自动记住允许）、pr_create（通过 gh/glab 或 provider API 创建草稿 PR/MR，必须人工确认）", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"init", "commit", "branch_create", "branch_switch", "worktree_add", "worktree_remove", "fetch", "pull", "push", "pr_create"}}, "message": str("commit 时的提交说明"), "name": str("分支名或工作树名称"), "create": map[string]any{"type": "boolean", "description": "branch_switch 时不存在则创建"}, "remote": str("可选，远程名，默认 origin"), "branch": str("可选，fetch/pull/push 的分支名，留空用当前分支或上游分支"), "set_upstream": map[string]any{"type": "boolean", "description": "push 时是否设置上游跟踪，默认 true"}, "base": str("可选，pr_create 的基线分支，留空自动检测"), "head": str("可选，pr_create 的源分支，留空为当前分支"), "title": str("可选，pr_create 的 PR/MR 标题"), "body": str("可选，pr_create 的 PR/MR 正文")})}},
 		{Type: "function", Function: map[string]any{"name": "terminal", "description": "后台长任务（dev server / watch / 长构建）：start 启动并立即返回 id，output 读日志（offset=-1 看最新），stop 停止，list 列出", "parameters": obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"start", "output", "stop", "list"}}, "command": str("start 时要执行的 shell 命令"), "id": str("后台任务 id，如 t1"), "offset": num("可选，output 的字节偏移；-1 表示读末尾最新输出")}, "action")}},
+		{Type: "function", Function: map[string]any{"name": "generate_doc", "description": "把整理好的结构化文本生成真正的文档文件并写入工作区产物：docx（Word）/ pptx（演示文稿）/ xlsx（表格）/ pdf。适合用户要“导出成 Word/PDF/PPT/Excel”“生成周报文件”“做一份报告”等请求；正文支持 # 标题、- 列表与 Markdown 表格。生成后产物会出现在工作区与任务产物列表，可下载或继续 attach。", "parameters": obj(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"docx", "pptx", "xlsx", "pdf"}, "description": "文档格式"}, "title": str("文档标题（也用于默认文件名）"), "content": str("文档正文，支持 Markdown 风格标题、列表与表格"), "path": str("可选，工作区内的输出路径；默认 outputs/<标题>.<格式>")}, "kind", "content")}},
 		{Type: "function", Function: map[string]any{"name": "skill", "description": "读取工作区里某个技能的完整说明（skills/<名字>/SKILL.md）", "parameters": obj(map[string]any{"name": str("技能名字（系统提示里列出的名字）")}, "name")}},
 	}
 	out := make([]agentToolDef, 0, len(all))
@@ -598,6 +599,8 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 		return runGitWriteTool(ctx, root, strings.TrimSpace(argStr(args, "action")), args)
 	case "terminal":
 		return runTerminalTool(ctx, root, strings.TrimSpace(argStr(args, "action")), args)
+	case "generate_doc":
+		return a.runGenerateDocTool(ctx, root, args)
 	case "skill":
 		name := strings.TrimSpace(argStr(args, "name"))
 		if !workspace.IsSkillEnabled(root, name) {
@@ -1080,6 +1083,8 @@ func agentToolSummary(name string, args map[string]any) string {
 			return "子智能体 · " + truncRunes(argStr(args, "description"), 28) + "（后台）"
 		}
 		return "子智能体 · " + truncRunes(argStr(args, "description"), 28)
+	case "generate_doc":
+		return "生成文档 " + argStr(args, "title")
 	case "skill":
 		return "加载技能 " + argStr(args, "name")
 	}
@@ -2642,6 +2647,9 @@ func (a *API) handleAgentTaskGet(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	tm := a.agentTaskMap(u, t)
+	if t.Status == "error" || t.Status == "cancelled" {
+		tm["resume_prompt"] = taskCenterResumePrompt(t)
+	}
 	if subs, err := a.st.ListAgentSubtasks(t.ID); err == nil && len(subs) > 0 {
 		tm["subtasks"] = subs
 	}

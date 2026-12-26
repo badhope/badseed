@@ -22,7 +22,7 @@ function visibleFocusables(root: HTMLElement) {
  * 把键盘焦点圈在抽屉 / 自定义弹层内；打开时聚焦第一个可操作项，关闭后归还触发元素。
  * Radix 弹窗自带此能力；这个 hook 用来补齐其余自定义浮层。
  */
-export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElement | null>, opts?: { initialSelector?: string }) {
+export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElement | null>, opts?: { initialSelector?: string; onEscape?: () => void }) {
   useEffect(() => {
     if (!active) return
     const root = containerRef.current
@@ -35,11 +35,17 @@ export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElemen
     }, 0)
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return
-      // 嵌套弹层：焦点在更上层的 dialog 里时，底层抽屉不再抢 Tab。
+      if (e.key !== "Tab" && e.key !== "Escape") return
+      // 嵌套弹层：焦点在更上层的 dialog 里时，底层抽屉不再抢 Tab / Escape。
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
       const owner = active?.closest('[role="dialog"][aria-modal="true"]')
       if (owner && owner !== root) return
+      if (e.key === "Escape") {
+        if (!opts?.onEscape) return
+        e.preventDefault()
+        opts.onEscape()
+        return
+      }
       const list = visibleFocusables(root)
       if (list.length === 0) { e.preventDefault(); root.focus({ preventScroll: true }); return }
       const first = list[0]

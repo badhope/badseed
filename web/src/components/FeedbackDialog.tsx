@@ -136,8 +136,8 @@ export function FeedbackDialog() {
           />
           <div className="fb-meta"><span className="muted">{text.length}/1000</span>{page && <span className="muted">附带当前页面：<code>{pageLabel}</code></span>}</div>
           {recentErrors.length > 0 && (
-            <label className="fb-context">
-              <input type="checkbox" checked={attachContext} onChange={(e) => setAttachContext(e.target.checked)} />
+            <label className="fb-context" htmlFor="fb-attach-context">
+              <input id="fb-attach-context" type="checkbox" checked={attachContext} onChange={(e) => setAttachContext(e.target.checked)} />
               <span>
                 <b>附带最近 {recentErrors.length} 条错误摘要</b>
                 <small>只含错误信息与接口路径（已脱敏），不含聊天、文件内容或账号信息；最近一条：{recentErrors[recentErrors.length - 1].detail}</small>

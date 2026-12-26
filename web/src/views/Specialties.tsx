@@ -263,7 +263,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
     }
   }
 
-  function useTemplate(t: Template) {
+  function applyTemplate(t: Template) {
     openEditor({ ...EMPTY_EDITOR, name: t.name, title: t.title, tagline: t.tagline, prompt: t.prompt })
   }
 
@@ -580,7 +580,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
                     <p className="small muted">从模板开始，一分钟做一个自己的专项；也可以导入别人分享的 Agent Plugins 包。</p>
                     <div className="market-templates">
                       {templates.map((t) => (
-                        <button type="button" key={t.name} className="chip" onClick={() => useTemplate(t)} title={t.tagline}>用模板：{t.title}</button>
+                        <button type="button" key={t.name} className="chip" onClick={() => applyTemplate(t)} title={t.tagline}>用模板：{t.title}</button>
                       ))}
                     </div>
                   </div>

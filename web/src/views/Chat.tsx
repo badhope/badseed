@@ -223,16 +223,28 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [outbox, setOutbox] = useState<OutboxItem[]>([])
   const outboxRef = useRef<OutboxItem[]>([])
   const [onlineTick, setOnlineTick] = useState(0)
+  const [outboxPaused, setOutboxPaused] = useState(false)
   useEffect(() => {
     const list = readOutbox(uidStr)
     outboxRef.current = list
     setOutbox(list)
+    setOutboxPaused(false)
   }, [uidStr])
   useEffect(() => {
-    const bump = () => setOnlineTick((n) => n + 1)
-    window.addEventListener("online", bump)
-    window.addEventListener("offline", bump)
-    return () => { window.removeEventListener("online", bump); window.removeEventListener("offline", bump) }
+    const onNet = () => {
+      if (typeof navigator === "undefined" || navigator.onLine) setOutboxPaused(false)
+      setOnlineTick((n) => n + 1)
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && (typeof navigator === "undefined" || navigator.onLine)) {
+        setOutboxPaused(false)
+        setOnlineTick((n) => n + 1)
+      }
+    }
+    window.addEventListener("online", onNet)
+    window.addEventListener("offline", onNet)
+    document.addEventListener("visibilitychange", onVisible)
+    return () => { window.removeEventListener("online", onNet); window.removeEventListener("offline", onNet); document.removeEventListener("visibilitychange", onVisible) }
   }, [])
   function updateOutbox(next: OutboxItem[]) {
     const clean = next.filter((x) => x.text.trim()).slice(-20)
@@ -248,16 +260,16 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       else void loadSessions()
       return
     }
-    if (sending || sendingRef.current || models.length === 0) return
+    if (sending || sendingRef.current || models.length === 0 || outboxPaused) return
     const queue = outboxRef.current
     const idx = queue.findIndex((q) => !q.sessionId || q.sessionId === sessionId)
     if (idx < 0) return
     const item = queue[idx]
     updateOutbox(queue.filter((_, i) => i !== idx))
     setErr("")
-    void send(item.text, { docs: [], images: [] })
+    void send(item.text, { docs: [], images: [] }, { outboxId: item.id, outboxSessionId: item.sessionId, rawText: item.text })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onlineTick, outbox, offlineReading, sending, models.length, sessionId, model])
+  }, [onlineTick, outbox, offlineReading, sending, models.length, sessionId, model, outboxPaused])
   const prefUserRef = useRef<string>("")
   // 按账号记住上次选择的模型：账号切换时读取各自的偏好，互不串用。
   useEffect(() => {
@@ -1324,7 +1336,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     }
   }
 
-  async function send(textArg?: string, preset?: { docs: { id: string; name: string }[]; images: string[] }) {
+  async function send(textArg?: string, preset?: { docs: { id: string; name: string }[]; images: string[] }, opts?: { outboxId?: string; outboxSessionId?: string | null; rawText?: string }) {
     const rawText = (textArg ?? input).trim()
     const parsedCmd = splitBuiltinCommand(rawText)
     if (parsedCmd && !parsedCmd.text) {
@@ -1347,6 +1359,11 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         notify("当前离线，已加入待发送队列；恢复联网后会自动发出")
         return
       }
+      if (opts?.outboxId && !outboxRef.current.some((x) => x.id === opts.outboxId)) {
+        const back: OutboxItem = { id: opts.outboxId, sessionId: opts.outboxSessionId ?? sessionId, text: opts.rawText || rawText, createdAt: Date.now() }
+        updateOutbox([back, ...outboxRef.current])
+        setOutboxPaused(true)
+      }
       setErr("当前网络已断开，带附件或工作区执行的内容请联网后再发送；文字草稿已保留在输入框。")
       return
     }
@@ -1355,7 +1372,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       return
     }
     // 统一入口：输入框里开启“执行”或使用 /code 时，直接在当前会话/新线程里交给工作区智能体执行。
-    if ((workMode || parsedCmd?.force === "code") && text) {
+    if (!opts?.outboxId && (workMode || parsedCmd?.force === "code") && text) {
       if (useImages.length > 0 || useDocs.length > 0) {
         setErr("工作区执行暂不支持同时附带图片或文档，请先移除附件后再发送。")
         return
@@ -1522,6 +1539,18 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           stopped: false,
           error: m.content ? "网络断开了一下，已保留写好的部分；可以点「继续写」接着完成。" : (e.message || "请求失败"),
         }))
+        // 从待发送队列自动发出的消息如果发送失败，必须放回队列，避免断网/刷新导致消息丢失。
+        if (opts?.outboxId && !outboxRef.current.some((x) => x.id === opts.outboxId)) {
+          const failedItem: OutboxItem = {
+            id: opts.outboxId,
+            sessionId: opts.outboxSessionId ?? sessionId,
+            text: opts.rawText || rawText,
+            createdAt: Date.now(),
+          }
+          updateOutbox([failedItem, ...outboxRef.current])
+          setOutboxPaused(true)
+          setErr(isOfflineFailure(e) ? "网络仍不可用，消息已保留在待发送队列；恢复联网后可自动重发。" : "发送失败，消息已保留在待发送队列，可点重试重新发送。")
+        }
       }
     } finally {
       // 已被新对话或更新的请求取代时，这里不能重置发送状态
@@ -2192,7 +2221,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             <div className="drawer-list">
               {sessions.length === 0 && <div className="empty">{sessView === "archived" ? "还没有归档的对话" : "还没有对话"}</div>}
               {sessions.map((s) => (
-                <div key={s.id} className={`sess-item ${sessionId === s.id ? "on" : ""}`} onClick={() => { if (selMode) { setSelected((prev) => { const n = new Set(prev); n.has(s.id) ? n.delete(s.id) : n.add(s.id); return n }) } else if (editId !== s.id) void openSession(s.id) }}>
+                <div key={s.id} className={`sess-item ${sessionId === s.id ? "on" : ""}`} onClick={() => { if (selMode) { setSelected((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }) } else if (editId !== s.id) void openSession(s.id) }}>
                   {selMode && <input type="checkbox" checked={selected.has(s.id)} readOnly style={{ marginRight: 6 }} />}
                   {editId === s.id ? (
                     <input
@@ -2288,7 +2317,10 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       <div className="outbox-bar" role="status" aria-live="polite">
         <div className="outbox-head">
           <b>待发送 {cur.length} 条</b>
-          <span className="small muted">{onlineNow ? "正在自动发出…" : "当前离线，恢复联网后自动发出"}</span>
+          <span className="small muted">{outboxPaused ? "上次发送未成功，消息已保留" : onlineNow ? "正在自动发出…" : "当前离线，恢复联网后自动发出"}</span>
+          {outboxPaused && (
+            <button type="button" className="btn small ghost" onClick={() => { setOutboxPaused(false); setOnlineTick((n) => n + 1) }}>重试发送</button>
+          )}
         </div>
         <div className="outbox-list">
           {cur.slice(0, 3).map((q) => (

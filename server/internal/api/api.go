@@ -231,6 +231,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/admin/2fa/setup", a.admin(a.handleAdmin2FASetup))
 	a.mux.HandleFunc("POST /api/admin/2fa/enable", a.admin(a.handleAdmin2FAEnable))
 	a.mux.HandleFunc("POST /api/admin/2fa/disable", a.admin(a.handleAdmin2FADisable))
+	a.mux.HandleFunc("GET /api/openapi.json", a.handleOpenAPISpec)
 	a.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
 			"ok": true, "name": "badseed", "version": version.Version, "time": time.Now().Unix(),

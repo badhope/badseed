@@ -240,7 +240,7 @@ export default function App() {
   const railRef = useRef<HTMLElement | null>(null)
   const firstViewRef = useRef(true)
   usePrefetchViews()
-  useFocusTrap(mobileNavOpen, railRef, { initialSelector: ".rail-close" })
+  useFocusTrap(mobileNavOpen, railRef, { initialSelector: ".rail-close", onEscape: closeMobileNav })
 
   // 页面标题随模块 / 当前会话同步：浏览器标签、收藏、分享和读屏都能知道当前在哪。
   useEffect(() => {
@@ -944,7 +944,7 @@ export default function App() {
                     <MoreHorizontal size={14} />
                   </button>
                   {recentMenu?.id === s.id && (
-                    <div className="rail-recent-menu" role="menu" style={{ top: recentMenu.top, right: recentMenu.right }} onClick={(e) => e.stopPropagation()}>
+                    <div className="rail-recent-menu" role="menu" tabIndex={-1} style={{ top: recentMenu.top, right: recentMenu.right }} onClick={(e) => e.stopPropagation()}>
                       <button type="button" role="menuitem" onClick={() => void renameRecent(s)}><IconPencil size={13} />重命名</button>
                       <button type="button" role="menuitem" onClick={() => void pinRecent(s)}><IconPin size={13} />{s.pinned ? "取消置顶" : "置顶"}</button>
                       <button type="button" role="menuitem" className="danger" onClick={() => void deleteRecent(s)}><IconTrash size={13} />删除</button>
@@ -969,7 +969,7 @@ export default function App() {
               <span className="rail-account-more" aria-hidden="true"><MoreHorizontal size={16} /></span>
             </button>
             {accountMenuOpen && (
-              <div className="rail-account-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+              <div className="rail-account-menu" role="menu" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
                 {me.is_guest && (
                   <button type="button" role="menuitem" className="primary" onClick={() => { setAccountMenuOpen(false); mobileGo(() => setShowLogin(true)) }}>登录 / 注册</button>
                 )}

@@ -171,7 +171,7 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
     } catch (e: any) { setSkillErr(e.message || "删除技能失败") }
   }
 
-  function useRoleTemplate(t: RoleTemplate) {
+  function applyRoleTemplate(t: RoleTemplate) {
     setErr("")
     setDraft({
       name: t.name, emoji: t.emoji, description: t.description, category: t.category, tools: t.tools || [],
@@ -477,7 +477,7 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
                   <div className="assist-desc">{t.description}</div>
                   {t.skills && t.skills.length > 0 && <div className="role-skills">{t.skills.map((k) => <span className="badge" key={k}>{k}</span>)}</div>}
                   <div className="assist-actions">
-                    <button type="button" className="btn small" onClick={() => useRoleTemplate(t)}>用此角色创建助手</button>
+                    <button type="button" className="btn small" onClick={() => applyRoleTemplate(t)}>用此角色创建助手</button>
                   </div>
                 </article>
               ))}

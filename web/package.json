@@ -1,7 +1,7 @@
 {
   "name": "badseed-web",
   "private": true,
-  "version": "1.16.0",
+  "version": "1.17.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,11 @@
     "preview": "vite preview",
     "test:e2e": "python3 e2e/smoke.py",
     "test:visual": "python3 e2e/visual.py",
-    "visual:update": "python3 e2e/visual.py --update"
+    "visual:update": "python3 e2e/visual.py --update",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "lint:quiet": "eslint src --quiet",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.4",
@@ -25,11 +29,17 @@
     "sonner": "^2.0.8"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "prettier": "^3.10.3",
     "typescript": "^5.6.3",
+    "typescript-eslint": "^8.77.0",
     "vite": "^5.4.10"
   }
 }

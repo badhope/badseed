@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"badseed.local/internal/apispec"
 	"badseed.local/internal/store"
 )
 
@@ -18,6 +19,7 @@ func (a *API) handleAgentTaskStream(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("X-Badseed-SSE-Schema", apispec.TaskSSESchema)
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")

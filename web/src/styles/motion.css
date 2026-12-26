@@ -1,0 +1,95 @@
+/* ============================================================
+   Motion & Streaming · v0.0.143
+   参考 ChatGPT / Claude / 豆包 / ZCode 的公开交互模式：
+   ① 流式文本双指针缓冲、自适应追赶，不整段弹出；
+   ② 自动跟随用即时滚动，不与用户滚轮抢控制；
+   ③ 视图切换统一用 View Transitions 淡入上浮，侧栏保持稳定；
+   ④ 弹层/菜单/消息入场使用同一组缓动与时长。
+   ============================================================ */
+@keyframes menu-in { from { opacity: 0; transform: translateY(6px) scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes dlgIn { from { opacity: 0; transform: translate(-50%, -48%) scale(.98); } }
+@keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes actions-in { from { opacity: 0; transform: translateY(-3px); } }
+@keyframes pop-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+@keyframes caret-blink { 0%, 45% { opacity: 1; } 60%, 100% { opacity: .18; } }
+@keyframes stop-breathe { 0%, 100% { transform: scale(1); border-radius: 2px; } 50% { transform: scale(.82); border-radius: 3px; } }
+@keyframes orb-spin { to { transform: rotate(360deg); } }
+@keyframes dot-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .35; } 40% { transform: translateY(-3px); opacity: 1; } }
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* 消息入场：只在消息挂载时播放，流式更新不会反复触发 */
+.msg { animation: msg-in var(--dur-slow) var(--ease-out) both; }
+.msg.user .bubble { box-shadow: 0 1px 2px rgba(0, 0, 0, .03); }
+
+/* 菜单 / 浮层统一入场 */
+.menu, .rail-recent-menu, .rail-account-menu { transform-origin: bottom left; animation: menu-in var(--dur-base) var(--ease-out); }
+.rail-account-menu { transform-origin: bottom center; }
+.to-bottom { animation: pop-in var(--dur-base) var(--ease-out) both; transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast) var(--ease-out); }
+.to-bottom:hover { background: var(--bg-soft); color: var(--ink); transform: translate(-50%, -2px); }
+.toast { animation: pop-in var(--dur-base) var(--ease-out) both; }
+
+/* 回答正文：流式光标贴在最后一个块元素末尾，避免单独一行闪烁 */
+.body.streaming .md > :last-child::after {
+  content: ""; display: inline-block; width: 2px; height: 1.02em; margin-left: 3px;
+  vertical-align: -.14em; border-radius: 1px; background: var(--ink);
+  animation: caret-blink 1.05s ease-in-out infinite;
+}
+.msg.assistant .body.streaming .md > .code-block:last-child::after,
+.msg.assistant .body.streaming .md > .table-wrap:last-child::after { display: none; }
+
+/* 首个 token 之前的等待态：呼吸光点 + 三点跳动，避免空白干等 */
+.thinking-indicator { display: inline-flex; align-items: center; gap: 8px; min-height: 26px; color: var(--sub); font-size: 13px; }
+.thinking-orb {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  background: conic-gradient(from 0deg, transparent 0deg, var(--ink) 300deg, var(--ink) 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.2px), #000 calc(100% - 1.6px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.2px), #000 calc(100% - 1.6px));
+  animation: orb-spin 1.1s linear infinite;
+}
+.thinking-dots { display: inline-flex; align-items: center; gap: 3px; }
+.thinking-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--sub); animation: dot-bounce 1.15s ease-in-out infinite; }
+.thinking-dots i:nth-child(2) { animation-delay: .14s; }
+.thinking-dots i:nth-child(3) { animation-delay: .28s; }
+
+/* 思考过程折叠：展开更柔和，正文更克制 */
+.think summary { color: var(--sub); border-radius: 6px; padding: 4px 6px 4px 2px; transition: color var(--dur-fast), background var(--dur-fast); }
+.think summary:hover { color: var(--ink-2); background: var(--bg-soft); }
+.think-body { border-left-color: var(--line); animation: fadeIn var(--dur-base) var(--ease-std); max-height: 320px; overflow: auto; }
+
+/* 助手 / 用户消息的细节节奏 */
+.bubble-wrap .bubble, .msg .body { overflow-wrap: anywhere; }
+.msg-stopped, .msg-error, .context-note { animation: actions-in var(--dur-base) var(--ease-out) both; }
+.code-block, .md .table-wrap { animation: fadeIn var(--dur-slow) var(--ease-std); }
+.ask-options { animation: actions-in var(--dur-base) var(--ease-out) both; }
+.ask-chip { transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast) var(--ease-out); }
+.ask-chip:hover { transform: translateY(-1px); }
+
+/* 视图切换：右侧主内容淡入上浮，侧栏保持原地 */
+.main { view-transition-name: app-main; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(app-main) { animation-duration: var(--dur-slow); }
+::view-transition-old(app-main) { animation: vt-out var(--dur-fast) var(--ease-std) both; }
+::view-transition-new(app-main) { animation: vt-in var(--dur-slow) var(--ease-out) both; }
+@keyframes vt-out { to { opacity: 0; transform: translateY(-6px) scale(.994); } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(10px) scale(.995); } }
+
+/* 不支持 View Transitions 的浏览器：页面容器挂载时轻量淡入 */
+@supports not (view-transition-name: app-main) {
+  .page, .hub, .agent-layout, .route-loading { animation: page-in var(--dur-slow) var(--ease-out) both; }
+}
+
+/* 其它常用交互统一节奏 */
+.btn, .chip, .suggestion, .input, .rail-account, .rail-recent-item, .sess-item, .settings-tab, .hub-tab, .rail-icon-btn, .rail-toggle {
+  transition-timing-function: var(--ease-std);
+}
+.card { transition: border-color var(--dur-base) var(--ease-std), box-shadow var(--dur-base) var(--ease-std); }
+.route-loading { animation: fadeIn var(--dur-base) var(--ease-std) both; }
+.route-loading .spinner { animation: orb-spin .72s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  ::view-transition-old(root), ::view-transition-new(root), ::view-transition-old(app-main), ::view-transition-new(app-main) { animation: none !important; }
+}
+
+

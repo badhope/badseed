@@ -5,6 +5,8 @@ import { IconClose, IconCopy, IconDownload, IconPaperclip, IconTrash } from "../
 import { copyText, fmtDateTime, fmtSize } from "../utils"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useAsyncResource } from "../hooks/useAsyncResource"
+import { usePagedList } from "../hooks/usePagedList"
+import { ListLoadMore } from "../components/PageState"
 import { ErrorState, PageSkeleton } from "../components/PageState"
 
 const KIND_LABEL: Record<string, string> = {
@@ -434,6 +436,9 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
   const emb = indexView?.embedding
   const embStats = indexView?.embedding_stats
   const filteredFiles = files.filter((f) => (!fq.trim() || f.name.toLowerCase().includes(fq.trim().toLowerCase()) || (f.tags || "").toLowerCase().includes(fq.trim().toLowerCase())) && (!folderFilter || f.folder === folderFilter))
+  const revealFileId = textRes?.id || (focus ? focus.id : "")
+  const revealIndex = revealFileId ? filteredFiles.findIndex((f) => f.id === revealFileId) : -1
+  const pagedFiles = usePagedList(filteredFiles, { pageSize: 30, resetKey: fq.trim() + "|" + folderFilter, revealIndex })
   const allFilteredSelected = filteredFiles.length > 0 && filteredFiles.every((f) => selectedFiles.has(f.id))
 
   return (
@@ -609,7 +614,7 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
               )}
               {filteredFiles.length === 0 ? (
                 <div className="empty">{ksRep && ksRep.results.length > 0 ? `文件名与标签没有匹配「${fq.trim()}」，可查看上方知识检索结果。` : `没有匹配「${fq.trim()}」的文件。`}</div>
-              ) : filteredFiles.map((f) => (
+              ) : pagedFiles.visible.map((f) => (
                 <div className={`file-row ${textRes?.id === f.id ? "on" : ""}`} key={f.id} id={"file-focus-" + f.id}>
                   <input type="checkbox" className="file-select" checked={selectedFiles.has(f.id)} onChange={() => toggleSelectFile(f.id)} aria-label={`选择 ${f.name}`} />
                   <div className="file-ico">{KIND_LABEL[f.kind] || "FILE"}</div>
@@ -645,6 +650,7 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
                   </div>
                 </div>
               ))}
+              <ListLoadMore hidden={pagedFiles.hidden} total={pagedFiles.total} onMore={pagedFiles.loadMore} />
             </>
           )}
         </div>

@@ -251,33 +251,16 @@ func (a *API) handleGenerateFile(w http.ResponseWriter, r *http.Request, u store
 		writeErr(w, 400, "内容不能为空")
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"kind": in.Kind, "title": in.Title, "content": in.Content})
-	req, err := http.NewRequestWithContext(r.Context(), "POST", strings.TrimRight(a.cfg.DocsURL, "/")+"/generate", bytes.NewReader(payload))
-	if err != nil {
-		writeErr(w, 500, "文档服务地址不对")
+	raw, gerr := a.generateDocumentBytes(r.Context(), in.Kind, in.Title, in.Content)
+	if gerr != nil {
+		if strings.Contains(gerr.Error(), "不可达") || strings.Contains(gerr.Error(), "地址不对") {
+			writeErr(w, 502, gerr.Error())
+		} else {
+			writeErr(w, 500, gerr.Error())
+		}
 		return
 	}
-	req.Header.Set("Content-Type", "application/json")
-	cli := &http.Client{Timeout: 60 * time.Second}
-	resp, err := cli.Do(req)
-	if err != nil {
-		writeErr(w, 502, "文档服务没启动或不可达")
-		return
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if resp.StatusCode != 200 {
-		writeErr(w, 500, "文档生成失败："+strings.TrimSpace(string(raw)))
-		return
-	}
-	name := strings.TrimSpace(in.Title)
-	if name == "" {
-		name = "badseed-" + time.Now().Format("20060102-150405")
-	}
-	name = strings.NewReplacer("/", "_", "\\", "_", "\n", " ").Replace(name)
-	if !strings.HasSuffix(strings.ToLower(name), "."+in.Kind) {
-		name += "." + in.Kind
-	}
+	name := documentFileName(in.Title, in.Kind)
 	row, err := a.saveUserFile(u, name, in.SessionID, raw)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -492,4 +475,55 @@ func mergeFileTags(current, input, mode string) string {
 		cur = cur[:12]
 	}
 	return strings.Join(cur, ",")
+}
+
+// generateDocumentBytes 复用本地 docs_service 的 /generate 接口，把结构化文本转成 docx / pptx / xlsx / pdf 字节。
+// 前端「生成文档」入口与智能体 generate_doc 工具共用这一份实现。
+func (a *API) generateDocumentBytes(ctx context.Context, kind, title, content string) ([]byte, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	switch kind {
+	case "docx", "pptx", "xlsx", "pdf":
+	default:
+		return nil, fmt.Errorf("kind 只支持 docx / pptx / xlsx / pdf")
+	}
+	if strings.TrimSpace(content) == "" {
+		return nil, fmt.Errorf("内容不能为空")
+	}
+	base := strings.TrimRight(strings.TrimSpace(a.cfg.DocsURL), "/")
+	if base == "" {
+		return nil, fmt.Errorf("文档服务地址不对：未配置 BS_DOCS_URL")
+	}
+	payload, _ := json.Marshal(map[string]any{"kind": kind, "title": title, "content": content})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/generate", bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("文档服务地址不对：%v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	cli := &http.Client{Timeout: 60 * time.Second}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("文档服务没启动或不可达：%v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("文档生成失败：%s", strings.TrimSpace(string(raw)))
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("文档服务返回了空文件")
+	}
+	return raw, nil
+}
+
+// documentFileName 由标题与格式得到安全文件名（保留扩展名，替换路径分隔符与控制字符）。
+func documentFileName(title, kind string) string {
+	name := strings.TrimSpace(title)
+	if name == "" {
+		name = "badseed-" + time.Now().Format("20060102-150405")
+	}
+	name = strings.NewReplacer("/", "_", "\\", "_", "\n", " ", "\r", " ").Replace(name)
+	if !strings.HasSuffix(strings.ToLower(name), "."+kind) {
+		name += "." + kind
+	}
+	return name
 }

@@ -864,9 +864,14 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                   <button className="x" onClick={() => void removeToken(t)} title="删除令牌"><IconTrash size={15} /></button>
                 </div>
               ))}
-              <div className="small muted" style={{ marginTop: 8, lineHeight: 1.7 }}>
-                CLI 示例：<code>BADSEED_TOKEN=bsk_… badseed-cli run "检查项目结构" --mode plan</code><br />
-                SDK：<code>import sdk "badseed.local/sdk/badseed"</code>，源码位于仓库 <code>server/sdk/badseed</code>。
+              <div className="small muted settings-api-docs" style={{ marginTop: 8, lineHeight: 1.7 }}>
+                <div>CLI 示例：<code>BADSEED_TOKEN=bsk_… badseed-cli run "检查项目结构" --mode plan</code></div>
+                <div>更多命令：<code>watch / resume / git status / workflow list / memory search / models / completion bash</code>；<code>badseed-cli app-server</code> 提供 stdio JSON-RPC 适配（badseed.app-server.v1）。</div>
+                <div>SDK：<code>import sdk "badseed.local/sdk/badseed"</code>，源码位于 <code>server/sdk/badseed</code>。</div>
+                <div className="settings-api-links">
+                  <a href="/api/openapi.json" target="_blank" rel="noreferrer">OpenAPI 3.1 契约</a>
+                  <a href="/api/mcp" target="_blank" rel="noreferrer">MCP 接入入口</a>
+                </div>
               </div>
               </div>
             </details>

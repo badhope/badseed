@@ -209,8 +209,8 @@ export async function renderAnnotatedPage(
         const textW = Math.max(...lines.map((l) => ctx.measureText(l).width), fontPx)
         const boxW = textW + fontPx * 1.1
         const boxH = lineH * lines.length + fontPx * 0.7
-        let tx = clamp(cx, 4, Math.max(4, W - boxW - 4))
-        let ty = clamp(cy, 4, Math.max(4, H - boxH - 4))
+        const tx = clamp(cx, 4, Math.max(4, W - boxW - 4))
+        const ty = clamp(cy, 4, Math.max(4, H - boxH - 4))
         ctx.fillStyle = "rgba(255,255,255,.93)"
         roundRect(ctx, tx, ty, boxW, boxH, Math.max(5, W * 0.008))
         ctx.fill()

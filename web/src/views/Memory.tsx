@@ -4,6 +4,8 @@ import { api, type MemoryItem, type MemoryVersion } from "../api"
 import { IconPencil, IconSearch, IconTrash } from "../components/Icons"
 import { fmtDateTime } from "../utils"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
+import { usePagedList } from "../hooks/usePagedList"
+import { EmptyState, ErrorState, ListLoadMore, PageSkeleton } from "../components/PageState"
 
 type Project = { id: string; name: string }
 type DupGroup = { ids: number[]; items: MemoryItem[]; score: number; reason: string }
@@ -281,6 +283,7 @@ export function Memory() {
   }
 
   const list = view === "active" ? items : view === "archived" ? archived : trash
+  const pagedList = usePagedList(list, { pageSize: 40, resetKey: view + "|" + scope + "|" + query.trim() })
   const scopeName = scope ? (projects.find((p) => p.id === scope)?.name || "当前项目") : "全局"
 
   return (
@@ -288,7 +291,7 @@ export function Memory() {
       <div className="page-col">
         <h2>关于我</h2>
         <p className="lead">助手每次对话会按相关度读取你的自我介绍与对应范围的记忆。全局记忆在所有对话生效；项目记忆只在对应项目会话中生效，不串到其他项目或全局。</p>
-        {err && <div className="error-bar">{err}</div>}
+        {err && <ErrorState title="记忆操作未完成" message={err} onRetry={() => void load(scope)} />}
         {notice && <div className="mem-notice" role="status">{notice}<button type="button" className="x" onClick={() => setNotice("")} aria-label="关闭提示">×</button></div>}
 
         <div className="card">
@@ -412,12 +415,13 @@ export function Memory() {
           {view === "trash" && <p className="small muted mem-view-hint">删除的记忆会先放在这里，可随时恢复；彻底删除后无法找回，全部历史版本也会清空。</p>}
 
           {!loading && list.length === 0 && (
-            <div className="empty">
-              {view === "active" ? (query.trim() ? "没有匹配的记忆。" : scope ? "这个项目还没有专属记忆。" : "还没有记忆。聊几句之后，它会自己记下你的偏好和情况。") : view === "archived" ? "没有归档的记忆。" : "回收站是空的。"}
-            </div>
+            <EmptyState
+              title={view === "active" ? (query.trim() ? "没有匹配的记忆" : scope ? "这个项目还没有专属记忆" : "还没有记忆") : view === "archived" ? "没有归档的记忆" : "回收站是空的"}
+              description={view === "active" ? (query.trim() ? "换个关键词试试，或切换到全局范围查看。" : scope ? "在对应项目的对话里聊几句，专属记忆会出现在这里。" : "聊几句之后，它会自己记下你的偏好和情况；也可以手动添加。") : view === "archived" ? "归档的记忆不会进入对话或检索，可在这里随时恢复。" : "删除的记忆会先放在这里，可在彻底删除前恢复。"}
+            />
           )}
-          {loading && list.length === 0 && <div className="empty">正在读取记忆…</div>}
-          {view === "active" && list.map((it) => {
+          {loading && list.length === 0 && <PageSkeleton rows={4} />}
+          {view === "active" && pagedList.visible.map((it) => {
             const editing = editId === it.id
             const showingHistory = historyId === it.id
             return (
@@ -439,7 +443,7 @@ export function Memory() {
                     </div>
                   ) : (
                     <>
-                      <input type="checkbox" checked={selected.has(it.id)} onChange={(e) => setSelected((p) => { const n = new Set(p); e.target.checked ? n.add(it.id) : n.delete(it.id); return n })} title="勾选两条以上可合并；或与重复建议一起合并" />
+                      <input type="checkbox" checked={selected.has(it.id)} onChange={(e) => setSelected((p) => { const n = new Set(p); if (e.target.checked) n.add(it.id); else n.delete(it.id); return n })} title="勾选两条以上可合并；或与重复建议一起合并" />
                       <span className={`badge ${it.kind === "long" ? "accent" : ""}`}>{it.kind === "long" ? "长期" : "临时"}</span>
                       <span className="txt">{it.text}</span>
                     </>
@@ -476,7 +480,7 @@ export function Memory() {
             )
           })}
 
-          {view === "archived" && archived.map((it) => (
+          {view === "archived" && pagedList.visible.map((it) => (
             <div className="mem-item mem-item-rich" key={it.id}>
               <div className="mem-item-main">
                 <span className={`badge ${it.kind === "long" ? "accent" : ""}`}>{it.kind === "long" ? "长期" : "临时"}</span>
@@ -492,7 +496,7 @@ export function Memory() {
             </div>
           ))}
 
-          {view === "trash" && trash.map((it) => (
+          {view === "trash" && pagedList.visible.map((it) => (
             <div className="mem-item mem-item-rich" key={it.id}>
               <div className="mem-item-main">
                 <span className="badge">{it.kind === "long" ? "长期" : "临时"}</span>
@@ -507,6 +511,7 @@ export function Memory() {
               </div>
             </div>
           ))}
+          <ListLoadMore hidden={pagedList.hidden} total={pagedList.total} onMore={pagedList.loadMore} />
         </div>
       </div>
     </div>
