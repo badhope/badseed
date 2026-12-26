@@ -8,9 +8,9 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/creack/pty v1.1.24
 	github.com/disintegration/imaging v1.6.2
-	github.com/elazarl/goproxy v1.7.2
+	github.com/elazarl/goproxy v1.9.5
 	github.com/expr-lang/expr v1.18.2
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
