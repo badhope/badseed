@@ -1,0 +1,126 @@
+{
+  "generated_at": "",
+  "mode": "deterministic",
+  "version": "1.18.0",
+  "total": 9,
+  "passed": 9,
+  "failed": 0,
+  "pass_rate": 1,
+  "tool_calls_total": 8,
+  "tool_success_total": 6,
+  "tool_success_rate": 0.75,
+  "avg_rounds": 2,
+  "failure_reasons": {},
+  "tool_failure_reasons": {
+    "bash:error": 1,
+    "read:error": 1
+  },
+  "duration_ms": 0,
+  "cases": [
+    {
+      "id": "file_modify",
+      "name": "文件修改",
+      "category": "files",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 1,
+      "duration_ms": 0
+    },
+    {
+      "id": "apply_patch",
+      "name": "apply_patch 多文件补丁",
+      "category": "files",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 1,
+      "duration_ms": 0
+    },
+    {
+      "id": "grep",
+      "name": "grep 检索与回报",
+      "category": "files",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 1,
+      "duration_ms": 0
+    },
+    {
+      "id": "bash_policy",
+      "name": "bash 危险命令策略",
+      "category": "security",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 0,
+      "tool_failures": [
+        "bash:error"
+      ],
+      "duration_ms": 0
+    },
+    {
+      "id": "browser_click",
+      "name": "浏览器 MCP 点击",
+      "category": "browser",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 1,
+      "duration_ms": 0
+    },
+    {
+      "id": "tool_approval",
+      "name": "确认模式工具审批",
+      "category": "approval",
+      "passed": true,
+      "status": "done",
+      "rounds": 2,
+      "tool_calls": 1,
+      "tool_success": 1,
+      "duration_ms": 0
+    },
+    {
+      "id": "workflow",
+      "name": "工作流步骤执行",
+      "category": "workflow",
+      "passed": true,
+      "status": "done",
+      "rounds": 0,
+      "tool_calls": 0,
+      "tool_success": 0,
+      "duration_ms": 0
+    },
+    {
+      "id": "memory_retrieval",
+      "name": "记忆检索注入",
+      "category": "memory",
+      "passed": true,
+      "status": "done",
+      "rounds": 1,
+      "tool_calls": 0,
+      "tool_success": 0,
+      "duration_ms": 0
+    },
+    {
+      "id": "fault_recovery",
+      "name": "工具失败后恢复",
+      "category": "recovery",
+      "passed": true,
+      "status": "done",
+      "rounds": 3,
+      "tool_calls": 2,
+      "tool_success": 1,
+      "tool_failures": [
+        "read:error"
+      ],
+      "duration_ms": 0
+    }
+  ]
+}

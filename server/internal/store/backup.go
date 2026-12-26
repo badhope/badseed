@@ -52,11 +52,26 @@ func (s *Store) BackupNow(dir string) (string, error) {
 		return "", err
 	}
 	// 清理旧备份
-	list, _ := ListBackups(dir)
-	for i := 14; i < len(list); i++ {
-		_ = os.Remove(filepath.Join(dir, list[i].Name))
-	}
+	_, _ = PruneBackups(dir, 14)
 	return name, nil
+}
+
+// PruneBackups 只保留最近 keep 份备份，返回删除的文件名列表（按文件名倒序即时间倒序）。
+func PruneBackups(dir string, keep int) ([]string, error) {
+	if keep <= 0 {
+		keep = 14
+	}
+	list, err := ListBackups(dir)
+	if err != nil {
+		return nil, err
+	}
+	removed := []string{}
+	for i := keep; i < len(list); i++ {
+		if err := os.Remove(filepath.Join(dir, list[i].Name)); err == nil {
+			removed = append(removed, list[i].Name)
+		}
+	}
+	return removed, nil
 }
 
 func ListBackups(dir string) ([]BackupInfo, error) {

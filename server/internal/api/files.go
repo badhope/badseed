@@ -21,7 +21,15 @@ import (
 	"badseed.local/internal/store"
 )
 
-const fileQuotaBytes int64 = 1 << 30 // 每人 1GB
+const defaultFileQuotaBytes int64 = 1 << 30 // 默认每人 1GB，可用 BS_FILE_QUOTA_MB 调整
+
+// fileQuotaBytes 返回当前部署的单用户上传空间配额。
+func (a *API) fileQuotaBytes() int64 {
+	if a != nil && a.cfg.FileQuotaMB > 0 {
+		return int64(a.cfg.FileQuotaMB) << 20
+	}
+	return defaultFileQuotaBytes
+}
 
 func (a *API) filesDir(userID int64) string {
 	return filepath.Join(a.cfg.DataDir, "files", fmt.Sprintf("%d", userID))
@@ -137,8 +145,9 @@ func (a *API) saveUserFile(u store.User, name, sessionID string, data []byte) (s
 		}
 	}
 	total, _ := a.st.TotalSize(u.ID)
-	if total+int64(len(data)) > fileQuotaBytes {
-		return store.FileRow{}, fmt.Errorf("空间不够了：每人 1GB，已用 %.1fMB", float64(total)/(1<<20))
+	quota := a.fileQuotaBytes()
+	if total+int64(len(data)) > quota {
+		return store.FileRow{}, fmt.Errorf("空间不够了：每人 %dMB，已用 %.1fMB", quota>>20, float64(total)/(1<<20))
 	}
 	dir := a.filesDir(u.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -164,7 +173,14 @@ func (a *API) saveUserFile(u store.User, name, sessionID string, data []byte) (s
 func (a *API) handleListFiles(w http.ResponseWriter, r *http.Request, u store.User) {
 	files, _ := a.st.ListFiles(u.ID, 100)
 	total, _ := a.st.TotalSize(u.ID)
-	writeJSON(w, 200, map[string]any{"files": files, "used_bytes": total, "quota_bytes": fileQuotaBytes})
+	quota := a.fileQuotaBytes()
+	resp := map[string]any{"files": files, "used_bytes": total, "quota_bytes": quota, "retention_days": a.cfg.UploadRetentionDays}
+	a.cleanupMu.Lock()
+	if a.lastUploadCleanup != nil {
+		resp["last_cleanup"] = a.lastUploadCleanup
+	}
+	a.cleanupMu.Unlock()
+	writeJSON(w, 200, resp)
 }
 
 func (a *API) handleUploadFile(w http.ResponseWriter, r *http.Request, u store.User) {

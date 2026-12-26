@@ -61,6 +61,15 @@ type Config struct {
 	SearchAPIKey     string
 	AgentCallTimeout time.Duration // 单次智能体模型调用超时，默认 5 分钟；本地慢模型可调大
 	AgentTaskTimeout time.Duration // 单个智能体任务总超时，默认 15 分钟
+	// M7 可观测性与健康告警
+	SlowRequestMS       int           // 慢请求阈值，默认 800ms
+	AlertProbeURLs      []string      // 外部健康探测地址（不填则用 BS_PUBLIC_URL / BS_TUNNEL_URL）
+	AlertProbeInterval  time.Duration // 外部探测与备份检查间隔，默认 5 分钟
+	AlertEmail          string        // 告警接收管理员邮箱；空则取首个管理员
+	AlertCooldown       time.Duration // 同一目标持续失败时的重复告警间隔，默认 30 分钟
+	BackupMaxAgeHours   int           // 备份过期阈值，默认 30 小时
+	UploadRetentionDays int           // 未被任何会话/知识库/试卷/记忆引用的上传文件清理天数，0=不自动清理，默认 30
+	FileQuotaMB         int           // 每个用户的上传空间配额（MB），默认 1024
 }
 
 func Load() Config {
@@ -110,6 +119,31 @@ func Load() Config {
 	c.SearchAPIKey = env("BS_SEARCH_API_KEY", "")
 	c.AgentCallTimeout = time.Duration(envInt("BS_AGENT_CALL_TIMEOUT_SEC", 300)) * time.Second
 	c.AgentTaskTimeout = time.Duration(envInt("BS_AGENT_TASK_TIMEOUT_SEC", 900)) * time.Second
+	c.SlowRequestMS = envInt("BS_SLOW_REQUEST_MS", 800)
+	if c.SlowRequestMS <= 0 {
+		c.SlowRequestMS = 800
+	}
+	c.AlertEmail = strings.TrimSpace(env("BS_ALERT_EMAIL", ""))
+	c.AlertProbeInterval = time.Duration(envInt("BS_HEALTH_PROBE_INTERVAL_SEC", 300)) * time.Second
+	c.AlertCooldown = time.Duration(envInt("BS_ALERT_COOLDOWN_SEC", 1800)) * time.Second
+	c.BackupMaxAgeHours = envInt("BS_BACKUP_MAX_AGE_HOURS", 30)
+	c.UploadRetentionDays = envInt("BS_UPLOAD_RETENTION_DAYS", 30)
+	c.FileQuotaMB = envInt("BS_FILE_QUOTA_MB", 1024)
+	if c.FileQuotaMB <= 0 {
+		c.FileQuotaMB = 1024
+	}
+	rawProbes := append(envList("BS_ALERT_PROBE_URLS"), envList("BS_TUNNEL_URL")...)
+	if len(rawProbes) == 0 && c.PublicURL != "" {
+		rawProbes = append(rawProbes, c.PublicURL)
+	}
+	seen := map[string]bool{}
+	for _, u := range rawProbes {
+		u = strings.TrimSpace(u)
+		if u != "" && !seen[u] {
+			seen[u] = true
+			c.AlertProbeURLs = append(c.AlertProbeURLs, u)
+		}
+	}
 	return c
 }
 
@@ -118,6 +152,22 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func envList(k string) []string {
+	raw := strings.TrimSpace(os.Getenv(k))
+	if raw == "" {
+		return nil
+	}
+	raw = strings.ReplaceAll(raw, "\n", ",")
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' })
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func envInt(k string, def int) int {

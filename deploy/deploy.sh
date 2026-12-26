@@ -39,8 +39,14 @@ rm -rf "$ROOT/.local/release"/*
 (cd "$ROOT/server" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
 mkdir -p "$ROOT/.local/release/web"
 cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
-tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web
+# 发布包校验和：远端解包前校验，发布目录保留 SHA256SUMS 便于事后核验。
+(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html > SHA256SUMS)
+tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web SHA256SUMS
+PKG_HASH="$(sha256sum "$ROOT/.local/release.tgz" | awk '{print $1}')"
+printf '%s  bsv2pkg.tgz\n' "$PKG_HASH" > "$ROOT/.local/release.tgz.sha256"
+echo "[deploy] 发布包 sha256=$PKG_HASH"
 scp_run "$ROOT/.local/release.tgz" "/tmp/bsv2pkg.tgz"
+scp_run "$ROOT/.local/release.tgz.sha256" "/tmp/bsv2pkg.tgz.sha256"
 
 ssh_run "REMOTE='$REMOTE' EXPECT='$VERSION' bash -s" <<'REMOTE'
 set -euo pipefail
@@ -57,7 +63,9 @@ mkdir -p "$REL"
 if [ -f "$REMOTE/badseed" ]; then
   tar -C "$REMOTE" -czf "$REL/prev.tgz" badseed web
 fi
+(cd /tmp && sha256sum -c bsv2pkg.tgz.sha256)
 rm -rf /tmp/bsv2x && mkdir -p /tmp/bsv2x && tar -C /tmp/bsv2x -xzf /tmp/bsv2pkg.tgz
+(cd /tmp/bsv2x && sha256sum -c SHA256SUMS)
 systemctl stop badseed-v2
 install -m755 /tmp/bsv2x/badseed "$REMOTE/badseed"
 # 保留历史带哈希的静态资源：手机上打开的旧页面/添加到主屏幕的 PWA 可能跨越多次发布，
@@ -79,6 +87,7 @@ fi
 cp /tmp/bsv2newassets.txt "$REMOTE/web/build-assets.txt"
 install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
 install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
+install -m644 /tmp/bsv2x/SHA256SUMS "$REL/SHA256SUMS"
 ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
 ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
 chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web"
@@ -122,9 +131,9 @@ ln -sfn "$REL" "$REMOTE/releases/latest"
 # 上线成功后清理旧回滚包；只保留当前最新发布目录。
 rm -f "$REL/prev.tgz"
 ls -1dt "$REMOTE"/releases/2* 2>/dev/null | tail -n +2 | xargs -r rm -rf
-rm -rf /tmp/bsv2x /tmp/bsv2pkg.tgz /tmp/bsv2assets /tmp/bsv2newassets.txt
+rm -rf /tmp/bsv2x /tmp/bsv2pkg.tgz /tmp/bsv2pkg.tgz.sha256 /tmp/bsv2assets /tmp/bsv2newassets.txt
 echo "[deploy] 已上线 v$EXPECT，发布包：$REL"
 curl -fsS http://127.0.0.1:4400/api/health
 REMOTE
-rm -rf "$ROOT/.local/release" "$ROOT/.local/release.tgz"
+rm -rf "$ROOT/.local/release" "$ROOT/.local/release.tgz" "$ROOT/.local/release.tgz.sha256"
 echo "[deploy] 完成"

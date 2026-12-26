@@ -26,11 +26,15 @@ import (
 	"badseed.local/internal/execpolicy"
 	"badseed.local/internal/mcpclient"
 	"badseed.local/internal/modelcaps"
+	"badseed.local/internal/observability"
 	"badseed.local/internal/safehttp"
 	"badseed.local/internal/search"
 	"badseed.local/internal/store"
 	"badseed.local/internal/tokenizer"
 	"badseed.local/internal/workspace"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 const agentSystemPrompt = `你是 Badseed 工作区里的智能体，在自己的工作区目录中帮用户完成任务。你像 OpenCode / Codex / Claude Code 一样工作，但回答保持清楚、克制、直接。
@@ -332,6 +336,41 @@ func (a *API) agentToolDefsFor(readOnly, allowTask bool) []agentToolDef {
 
 // agentComplete 复用与助手工具相同的 completeToolHTTP，自身只负责模型通道选择与流式回调。
 func (a *API) agentComplete(ctx context.Context, am agentModel, msgs []map[string]any, tools []agentToolDef, onDelta func(string)) (string, []nativeToolCall, upstreamUsage, string, error) {
+	obs := a.obsRuntime()
+	provider := "platform"
+	if am.Own {
+		provider = "own"
+	}
+	attrs := []attribute.KeyValue{attribute.String("badseed.model", am.ID), attribute.String("badseed.provider", provider)}
+	if tid := observability.TaskIDFromContext(ctx); tid != "" {
+		attrs = append(attrs, attribute.String("badseed.task_id", tid))
+	}
+	ctx, span := obs.StartSpan(ctx, "model.agent.complete", attrs...)
+	started := time.Now()
+	var firstDelta time.Time
+	wrappedDelta := onDelta
+	if onDelta != nil {
+		wrappedDelta = func(d string) {
+			if firstDelta.IsZero() {
+				firstDelta = time.Now()
+			}
+			onDelta(d)
+		}
+	}
+	out, calls, usage, prov, err := a.agentCompleteInner(ctx, am, msgs, tools, wrappedDelta)
+	if prov != "" {
+		provider = prov
+	}
+	observability.FinishSpan(span, err)
+	var ttft time.Duration
+	if !firstDelta.IsZero() {
+		ttft = firstDelta.Sub(started)
+	}
+	obs.RecordModel(provider, am.ID, err == nil, time.Since(started), ttft)
+	return out, calls, usage, prov, err
+}
+
+func (a *API) agentCompleteInner(ctx context.Context, am agentModel, msgs []map[string]any, tools []agentToolDef, onDelta func(string)) (string, []nativeToolCall, upstreamUsage, string, error) {
 	eps := a.agentEndpoints(am)
 	if len(eps) == 0 {
 		return "", nil, upstreamUsage{}, "", errors.New("尚未配置可用的模型通道")
@@ -377,7 +416,28 @@ type agentToolOutcome struct {
 	IsError bool
 }
 
-func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name string, args map[string]any, callID string) agentToolOutcome {
+func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name string, args map[string]any, callID string) (out agentToolOutcome) {
+	obs := a.obsRuntime()
+	attrs := []attribute.KeyValue{
+		attribute.String("badseed.tool", name), attribute.String("badseed.tool.call_id", callID),
+	}
+	if tid := observability.TaskIDFromContext(ctx); tid != "" {
+		attrs = append(attrs, attribute.String("badseed.task_id", tid))
+	}
+	ctx, span := obs.StartSpan(ctx, "agent.tool."+name, attrs...)
+	started := time.Now()
+	out = a.execAgentToolForUserInner(ctx, u, root, name, args, callID)
+	span.SetAttributes(attribute.Bool("badseed.tool.is_error", out.IsError))
+	var spanErr error
+	if out.IsError {
+		spanErr = errors.New(truncRunes(out.Summary, 180))
+	}
+	observability.FinishSpan(span, spanErr)
+	obs.RecordTool(name, !out.IsError, time.Since(started))
+	return out
+}
+
+func (a *API) execAgentToolForUserInner(ctx context.Context, u store.User, root, name string, args map[string]any, callID string) agentToolOutcome {
 	switch name {
 	case "ls":
 		path := strings.TrimSpace(argStr(args, "path"))
@@ -1651,8 +1711,38 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		}
 		return fmt.Sprintf("任务运行超过 %d 分钟，已停止；可把任务拆小后继续。", int(defaultTaskTimeout/time.Minute))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+	traceID := task.TraceID
+	if traceID == "" {
+		traceID = a.st.GetAgentTaskTrace(task.ID)
+	}
+	traceBase := observability.ContextWithTaskTrace(context.Background(), task.ID, traceID)
+	ctx, cancel := context.WithTimeout(traceBase, taskTimeout)
 	defer cancel()
+	obs := a.obsRuntime()
+	ctx = observability.WithTaskID(ctx, task.ID)
+	ctx, taskSpan := obs.StartSpan(ctx, "agent.task",
+		attribute.String("badseed.task_id", task.ID), attribute.String("badseed.model", am.ID),
+		attribute.Int64("badseed.user_id", u.ID), attribute.String("badseed.permission_mode", task.PermissionMode))
+	taskStarted := time.Now()
+	if traceID == "" {
+		if newTrace := observability.TraceIDFromContext(ctx); newTrace != "" {
+			_ = a.st.SetAgentTaskTrace(task.ID, newTrace)
+		}
+	}
+	defer func() {
+		finalStatus := "error"
+		if cur, err := a.st.GetAgentTask(u.ID, task.ID); err == nil && cur.Status != "" {
+			finalStatus = cur.Status
+		}
+		taskSpan.SetAttributes(attribute.String("badseed.task_status", finalStatus))
+		if finalStatus == "error" || finalStatus == "cancelled" {
+			taskSpan.SetStatus(codes.Error, finalStatus)
+		} else {
+			taskSpan.SetStatus(codes.Ok, "")
+		}
+		taskSpan.End()
+		obs.RecordTask(finalStatus, am.ID, time.Since(taskStarted))
+	}()
 	if task.SandboxOffline {
 		ctx = workspace.WithSandboxOffline(ctx)
 	}
@@ -2563,6 +2653,9 @@ func (a *API) agentTaskMap(u store.User, t store.AgentTask) map[string]any {
 	raw, _ := json.Marshal(t)
 	m := map[string]any{}
 	_ = json.Unmarshal(raw, &m)
+	if tid := a.st.GetAgentTaskTrace(t.ID); tid != "" {
+		m["trace_id"] = tid
+	}
 	mainRoot := workspace.Root(a.cfg.DataDir, u.ID)
 	root := agentTaskRoot(mainRoot, t)
 	snap := workspace.SnapshotDir(root, t.ID)
@@ -2809,6 +2902,10 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		releaseQuota()
 		writeErr(w, 500, "创建任务失败")
 		return
+	}
+	if traceID := observability.TraceIDFromContext(r.Context()); traceID != "" {
+		_ = a.st.SetAgentTaskTrace(task.ID, traceID)
+		task.TraceID = traceID
 	}
 	if workdir != "" {
 		_ = a.st.SetAgentTaskWorkdir(task.ID, workdir)

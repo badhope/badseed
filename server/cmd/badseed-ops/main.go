@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"badseed.local/internal/agenteval"
 	"badseed.local/internal/store"
 	"badseed.local/internal/version"
 	_ "modernc.org/sqlite"
@@ -16,7 +18,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "用法: badseed-ops <backup-drill|db-audit|version> [参数]")
+		fmt.Fprintln(os.Stderr, "用法: badseed-ops <backup-drill|db-audit|eval|version> [参数]")
 		os.Exit(2)
 	}
 	var code int
@@ -25,6 +27,8 @@ func main() {
 		code = backupDrill(os.Args[2:])
 	case "db-audit":
 		code = dbAudit(os.Args[2:])
+	case "eval":
+		code = agentEval(os.Args[2:])
 	case "version":
 		fmt.Println("badseed-ops " + version.Version)
 		code = 0
@@ -203,4 +207,73 @@ func dbAudit(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func evalEnv(primary string, fallbacks ...string) string {
+	if v := strings.TrimSpace(os.Getenv(primary)); v != "" {
+		return v
+	}
+	for _, k := range fallbacks {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// agentEval 运行 Agent 黄金评测：默认确定性假模型（CI 可跑），-real 使用真实上游模型回归。
+func agentEval(args []string) int {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	realMode := fs.Bool("real", false, "使用真实上游模型运行轻量回归（需提供 base-url 与 model）")
+	baseURL := fs.String("base-url", evalEnv("BS_EVAL_BASE_URL", "BS_UPSTREAM_BASE"), "真实模型上游 OpenAI 兼容地址")
+	apiKey := fs.String("api-key", evalEnv("BS_EVAL_API_KEY", "BS_UPSTREAM_KEY"), "真实模型上游 API Key")
+	modelID := fs.String("model", evalEnv("BS_EVAL_MODEL"), "真实模型 ID")
+	baseline := fs.String("baseline", "../docs/eval/golden-baseline.json", "确定性评测基线文件")
+	updateBaseline := fs.Bool("update-baseline", false, "把本次确定性结果写回基线文件")
+	workDir := fs.String("work-dir", "", "评测临时数据目录（默认自动创建并清理）")
+	keepData := fs.Bool("keep-data", false, "保留评测临时数据目录用于排查")
+	timeout := fs.Duration("timeout", 30*time.Second, "单用例超时")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	sum, err := agenteval.Run(agenteval.Options{
+		Real: *realMode, BaseURL: *baseURL, APIKey: *apiKey, ModelID: *modelID,
+		WorkDir: *workDir, KeepData: *keepData, TimeoutPerCase: *timeout,
+	})
+	if err != nil {
+		printJSON(map[string]any{"ok": false, "error": err.Error()})
+		return 1
+	}
+	out := map[string]any{"ok": true, "summary": sum}
+	code := 0
+	if !*realMode {
+		if *updateBaseline {
+			if err := agenteval.WriteBaseline(*baseline, sum); err != nil {
+				out["ok"] = false
+				out["baseline_error"] = err.Error()
+				printJSON(out)
+				return 1
+			}
+			out["baseline_updated"] = *baseline
+		} else if base, rerr := agenteval.ReadBaseline(*baseline); rerr == nil {
+			diffs := agenteval.CompareBaseline(sum, base)
+			out["baseline"] = *baseline
+			out["diffs"] = diffs
+			if len(diffs) > 0 {
+				out["ok"] = false
+				code = 1
+			}
+		} else {
+			out["baseline_warning"] = "未读取到基线文件（仅检查本次是否全通过）：" + rerr.Error()
+		}
+		if sum.Passed != sum.Total || sum.Failed > 0 {
+			out["ok"] = false
+			code = 1
+		}
+	} else if sum.Passed == 0 {
+		out["ok"] = false
+		code = 1
+	}
+	printJSON(out)
+	return code
 }

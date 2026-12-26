@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -23,11 +24,15 @@ import (
 
 	"badseed.local/internal/config"
 	"badseed.local/internal/modelcaps"
+	"badseed.local/internal/observability"
 	"badseed.local/internal/router"
 	"badseed.local/internal/safehttp"
 	"badseed.local/internal/store"
 	"badseed.local/internal/version"
 	"badseed.local/internal/workspace"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type API struct {
@@ -52,10 +57,26 @@ type API struct {
 	agentLease           time.Duration        // 智能体任务持久队列租约时长，测试可调小；默认 60s
 	agentHeartbeat       time.Duration        // 智能体任务心跳间隔，测试可调小；默认租约的 1/3
 	pluginMarketHTTP     *http.Client         // 插件目录拉取专用；测试可注入，默认走 safehttp 防 SSRF
+	// M7 可观测性与健康探测
+	obs               *observability.Runtime
+	obsOnce           sync.Once
+	obsStop           chan struct{}
+	probeMu           sync.Mutex
+	probeRunning      bool
+	probeResults      map[string]probeResult
+	probeLastRunAt    int64
+	alertLast         map[string]time.Time
+	probeHTTP         *http.Client // 探测用客户端；测试可注入
+	drillMu           sync.Mutex
+	lastDrill         *BackupDrillResult
+	cleanupMu         sync.Mutex
+	lastUploadCleanup *UploadCleanupResult
 }
 
 func New(cfg config.Config, st *store.Store) *API {
-	a := &API{cfg: cfg, st: st, cls: router.New(cfg.ClassifierURL, cfg.UpstreamKey), mux: http.NewServeMux(), metrics: newMetrics(), mh: newModelHealth(), examSem: make(chan struct{}, 4), agentBus: newAgentEventBus()}
+	obs := observability.NewRuntime(cfg.DataDir, observability.WithSlowRequestThreshold(time.Duration(cfg.SlowRequestMS)*time.Millisecond))
+	a := &API{cfg: cfg, st: st, cls: router.New(cfg.ClassifierURL, cfg.UpstreamKey), mux: http.NewServeMux(), metrics: newMetrics(), mh: newModelHealth(), examSem: make(chan struct{}, 4), agentBus: newAgentEventBus(), obs: obs, obsStop: make(chan struct{}), probeResults: map[string]probeResult{}, alertLast: map[string]time.Time{}}
+	a.clientLog.SetDataDir(cfg.DataDir)
 	store.SetAgentChangeHook(a.notifyAgentChange)
 	a.ownHTTP = safehttp.NewModelClient(0)
 	// 仅显式开启时允许本地/内网目录源，便于本地验收或自建内网插件目录；生产默认走 safehttp 防 SSRF。
@@ -104,6 +125,7 @@ func New(cfg config.Config, st *store.Store) *API {
 	default:
 		log.Printf("[sandbox] 工作区命令沙箱：%s", mode)
 	}
+	a.startObservabilityLoops()
 	return a
 }
 
@@ -189,14 +211,45 @@ func (a *API) Handler() http.Handler {
 		}
 		sw := &statusWriter{ResponseWriter: w}
 		started := time.Now()
+		obs := a.obsRuntime()
+		reqPath := r.URL.Path
+		isAPI := strings.HasPrefix(reqPath, "/api/")
+		ctx, span := obs.StartSpan(r.Context(), "http "+r.Method+" "+normalizeRoutePath(reqPath),
+			attribute.String("http.method", r.Method), attribute.String("http.target", reqPath))
+		r = r.WithContext(ctx)
+		traceID := observability.TraceIDFromContext(ctx)
+		if traceID != "" {
+			w.Header().Set("X-Trace-Id", traceID)
+		}
+		var panicErr any
+		if isAPI {
+			endInFlight := obs.StartHTTP()
+			defer endInFlight()
+		}
 		defer func() {
-			if a.metrics != nil && strings.HasPrefix(r.URL.Path, "/api/") {
-				status := sw.status
-				if status == 0 {
-					status = http.StatusOK
-				}
-				a.metrics.RecordRequest(status, time.Since(started))
+			status := sw.status
+			if status == 0 {
+				status = http.StatusOK
 			}
+			dur := time.Since(started)
+			route := r.Pattern
+			if route == "" {
+				route = normalizeRoutePath(reqPath)
+			}
+			if isAPI {
+				if a.metrics != nil {
+					a.metrics.RecordRequest(status, dur)
+				}
+				obs.RecordHTTP(r.Method, route, status, dur, traceID)
+				a.logRequest(r, route, status, dur, traceID)
+			}
+			span.SetAttributes(attribute.String("http.route", route), attribute.Int("http.status_code", status))
+			if status >= 500 || panicErr != nil {
+				span.SetStatus(codes.Error, http.StatusText(status))
+			} else {
+				span.SetStatus(codes.Ok, "")
+			}
+			span.End()
 		}()
 		if !sameOriginMutation(r) {
 			writeErr(w, http.StatusForbidden, "跨站请求被拒绝，请从 Badseed 页面重新操作")
@@ -204,6 +257,9 @@ func (a *API) Handler() http.Handler {
 		}
 		defer func() {
 			if rec := recover(); rec != nil {
+				panicErr = rec
+				span.RecordError(fmt.Errorf("panic: %v", rec))
+				slog.Error("http_panic", "trace_id", traceID, "method", r.Method, "path", r.URL.Path, "panic", fmt.Sprint(rec))
 				log.Printf("[panic] %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
 				if !sw.wrote {
 					sw.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -563,8 +619,14 @@ func (a *API) routes() {
 
 	// 管理后台
 	a.mux.HandleFunc("GET /admin", a.handleAdminPage)
+	a.mux.HandleFunc("GET /metrics", a.admin(a.handleAdminMetrics))
+	a.mux.HandleFunc("GET /api/admin/observability", a.admin(a.handleAdminObservability))
+	a.mux.HandleFunc("GET /api/admin/traces", a.admin(a.handleAdminTraces))
+	a.mux.HandleFunc("POST /api/admin/observability/probe-now", a.admin(a.handleAdminProbeNow))
 	a.mux.HandleFunc("GET /api/admin/overview", a.admin(a.handleAdminOverview))
 	a.mux.HandleFunc("GET /api/admin/backups", a.admin(a.handleAdminBackups))
+	a.mux.HandleFunc("POST /api/admin/backups/drill", a.admin(a.handleAdminBackupDrill))
+	a.mux.HandleFunc("POST /api/admin/uploads/cleanup", a.admin(a.handleAdminUploadCleanup))
 	a.mux.HandleFunc("GET /api/admin/audit", a.admin(a.handleAdminAudit))
 	a.mux.HandleFunc("POST /api/admin/eval/run", a.admin(a.handleAdminEvalRun))
 	a.mux.HandleFunc("POST /api/admin/backups/run", a.admin(a.handleAdminBackupRun))

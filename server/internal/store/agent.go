@@ -11,6 +11,7 @@ type AgentTask struct {
 	ID                string       `json:"id"`
 	UserID            int64        `json:"user_id,omitempty"`
 	SessionID         string       `json:"session_id"`
+	TraceID           string       `json:"trace_id,omitempty"`
 	Prompt            string       `json:"prompt"`
 	Model             string       `json:"model"`
 	ModelName         string       `json:"model_name,omitempty"`
@@ -110,6 +111,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_task ON agent_events(task_id, id);
 		`ALTER TABLE agent_tasks ADD COLUMN budget_cost_micro INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN budget_rounds INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN budget_seconds INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE agent_tasks ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, _ = s.db.Exec(q)
 	}

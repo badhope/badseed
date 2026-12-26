@@ -41,10 +41,13 @@ func (a *API) startAutoBackup() {
 				log.Printf("[guest] purged %d idle guest accounts", len(ids))
 			}
 			if name, err := a.st.BackupNow(a.backupDir()); err != nil {
+				a.obsRuntime().RecordBackup(false)
 				log.Printf("[backup] failed: %v", err)
 			} else if res, verr := store.VerifyBackupFile(filepath.Join(a.backupDir(), name)); verr != nil {
+				a.obsRuntime().RecordBackup(false)
 				log.Printf("[backup] created %s but verification failed: %v", name, verr)
 			} else {
+				a.obsRuntime().RecordBackup(true)
 				log.Printf("[backup] created %s (verified: tables=%d users=%d messages=%d)", name, res.Tables, res.Users, res.Messages)
 				if err := a.uploadOffsite(name); err != nil {
 					log.Printf("[offsite] upload failed: %v", err)
@@ -66,17 +69,19 @@ func (a *API) handleAdminBackups(w http.ResponseWriter, r *http.Request, u store
 		writeErr(w, 500, "读取备份列表失败")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"backups": list, "dir": "data/backups", "offsite": a.serviceReady("offsite"), "offsite_summary": a.serviceSummary("offsite")})
+	writeJSON(w, 200, map[string]any{"backups": list, "dir": "data/backups", "offsite": a.serviceReady("offsite"), "offsite_summary": a.serviceSummary("offsite"), "drill": a.backupDrillSnapshot(), "retention_keep": 14})
 }
 
 func (a *API) handleAdminBackupRun(w http.ResponseWriter, r *http.Request, u store.User) {
 	name, err := a.st.BackupNow(a.backupDir())
 	if err != nil {
+		a.obsRuntime().RecordBackup(false)
 		writeErr(w, 500, "备份失败："+err.Error())
 		return
 	}
 	verify, verr := store.VerifyBackupFile(filepath.Join(a.backupDir(), name))
 	if verr != nil {
+		a.obsRuntime().RecordBackup(false)
 		a.audit(u, "手动备份校验失败", "backup:"+name, verr.Error())
 		writeJSON(w, 500, map[string]any{"ok": false, "name": name, "error": "备份已生成但可恢复校验失败：" + verr.Error(), "result": verify})
 		return
@@ -92,6 +97,7 @@ func (a *API) handleAdminBackupRun(w http.ResponseWriter, r *http.Request, u sto
 			detail = "已上传异地加密备份"
 		}
 	}
+	a.obsRuntime().RecordBackup(true)
 	a.audit(u, "手动备份", "backup:"+name, detail)
 	writeJSON(w, 200, map[string]any{"ok": true, "name": name, "offsite_error": offsiteErr, "verification": verify})
 }

@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"badseed.local/internal/api"
 	"badseed.local/internal/config"
+	"badseed.local/internal/observability"
 	"badseed.local/internal/store"
 	"badseed.local/internal/version"
 	"badseed.local/internal/workspace"
@@ -88,6 +90,12 @@ func main() {
 		return
 	}
 
+	// 服务器模式才启用 JSON 结构化日志（带自动脱敏与滚动文件）；上面的 CLI 子命令仍输出人类可读文本。
+	if logHandle, err := observability.InitLogging(observability.LogConfig{Dir: filepath.Join(cfg.DataDir, "logs"), MaxMB: 10, MaxFiles: 5}); err != nil {
+		log.Printf("警告：JSON 日志文件初始化失败，仅输出终端：%v", err)
+	} else {
+		defer logHandle.Close()
+	}
 	if cfg.Secret == "" || cfg.Secret == "dev-secret-change-me" {
 		if !cfg.Dev {
 			log.Fatal("生产模式必须设置高强度的 BS_SECRET（当前仍是默认值）")

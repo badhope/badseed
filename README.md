@@ -23,12 +23,13 @@
   <a href="docs/ARCHITECTURE.zh-CN.md">架构说明</a> ·
   <a href="docs/DEV_PLAN_zh-CN.md">开发计划</a> ·
   <a href="docs/CHANGELOG.zh-CN.md">变更记录</a> ·
+  <a href="docs/RUNBOOK.zh-CN.md">运行手册</a> ·
   <a href="docs/badseed-v2-opencode-mindmap.html">能力地图</a>
 </p>
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.17.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.18.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -55,7 +56,8 @@
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加 |
 | ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 搜索配置、**逐项真实能力自检**、PWA 安装 |
 | 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0） |
-| 🛡️ 管理后台 `/admin` | 概览、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
+| 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
+| 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
 
 ## 界面预览
 
@@ -72,6 +74,10 @@
 | 手机端首页 | 手机端侧栏 |
 | --- | --- |
 | ![手机首页](docs/assets/screenshots/home-mobile.png) | ![手机侧栏](docs/assets/screenshots/mobile-drawer.png) |
+
+| 管理后台 · 可观测性（v1.18.0 本地真实界面） |
+| --- |
+| ![可观测性后台](docs/assets/screenshots/observability-admin.png) |
 
 ## 架构
 
@@ -113,7 +119,10 @@ export BS_SECRET="$(openssl rand -hex 32)"
 export BS_DEV=1
 go run ./cmd/badseed
 # 打开 http://127.0.0.1:4400
+# 需要管理后台：另开终端在 server/ 下执行 go run ./cmd/badseed promote you@example.com
 ```
+
+完整部署、升级回滚、备份恢复、模型配置、插件开发与排查步骤见 [docs/RUNBOOK.zh-CN.md](docs/RUNBOOK.zh-CN.md)。
 
 生产构建：
 
@@ -167,6 +176,14 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 | `BS_BROWSER_MCP_COMMAND` | `playwright-mcp` | 浏览器 MCP 可执行文件路径（默认从 PATH 查找） |
 | `BS_PLAYWRIGHT_BROWSERS_PATH` | `/usr/local/share/ms-playwright` | Playwright Chromium 安装目录，需在 bwrap 沙箱可见的只读系统路径下 |
 | `BS_SANDBOX_STRICT` | `0` | 设为 `1` 时 bwrap 不可用直接拒绝执行命令；生产由 systemd drop-in 开启，断网/白名单模式也始终 fail-closed |
+| `BS_SLOW_REQUEST_MS` | `800` | 慢请求阈值（毫秒）；超过阈值的请求写入 `logs/slow-requests.jsonl` 并输出结构化日志 |
+| `BS_ALERT_PROBE_URLS` / `BS_TUNNEL_URL` / `BS_PUBLIC_URL` | 空 | 外部健康探测地址（逗号分隔，可写主入口/隧道；不写路径自动补 `/api/health`）；都不填则只检查备份状态 |
+| `BS_HEALTH_PROBE_INTERVAL_SEC` | `300` | 外部探测与备份检查间隔（秒），设为 0 关闭定时探测（仍可手动触发） |
+| `BS_ALERT_EMAIL` | 空 | 告警接收管理员邮箱；空则取首个未禁用管理员。告警通过站内通知/Webhook/Web Push/邮件发送 |
+| `BS_ALERT_COOLDOWN_SEC` | `1800` | 同一目标持续失败时重复告警的冷却时间（秒） |
+| `BS_BACKUP_MAX_AGE_HOURS` | `30` | 最新备份超过该小时数视为备份异常并告警 |
+| `BS_FILE_QUOTA_MB` | `1024` | 每个用户的上传空间配额（MB） |
+| `BS_UPLOAD_RETENTION_DAYS` | `30` | 未被聊天消息/知识库/试卷/记忆引用的上传文件自动清理天数；0 关闭自动清理 |
 
 > **沙箱依赖准备**（自托管服务器，一次性）：安装 `bubblewrap` 与 `socat`；资源限制需要 cgroup v2 且 systemd 服务开启 `Delegate=yes`（`deploy/deploy.sh` 会自动写入 drop-in 并安装依赖）。工作区网络策略在「助手与技能 → 沙箱与资源限制」或 `GET/PUT /api/sandbox` 配置。
 >
@@ -181,16 +198,24 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 # 后端
 cd server
 go vet ./...
-go test ./... -count=1
+go run ./cmd/openapi -check
+CGO_ENABLED=1 go test ./... -count=1
+go run ./cmd/badseed-ops eval                # 9 个 Agent 黄金场景 + 基线比较
+go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -json -output /tmp/go-sbom.cdx.json .
 
 # 前端
 cd ../web
 npm ci
+npm run lint -- --quiet
+npm run typecheck
 npm run build
+npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
 
 # 端到端（需先启动服务；真实账号 E2E 会读取 BS_E2E_* 环境变量）
 python3 web/e2e/smoke.py
 ```
+
+运维与排查（部署、升级、回滚、备份恢复、模型、插件、可观测性、告警、故障处理）见 [docs/RUNBOOK.zh-CN.md](docs/RUNBOOK.zh-CN.md)。
 
 仓库内还包含：
 

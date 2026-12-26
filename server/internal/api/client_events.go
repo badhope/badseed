@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"badseed.local/internal/observability"
 	"badseed.local/internal/store"
 )
 
@@ -31,6 +32,15 @@ type clientEventLog struct {
 	max      int
 	received int64
 	skipped  int64
+	filePath string
+}
+
+// SetDataDir 指定客户端错误/监控事件的滚动 JSONL 持久化路径。
+func (l *clientEventLog) SetDataDir(dataDir string) {
+	if strings.TrimSpace(dataDir) == "" {
+		return
+	}
+	l.filePath = strings.TrimRight(dataDir, "/\\") + "/logs/client-events.jsonl"
 }
 
 const (
@@ -71,8 +81,8 @@ func (l *clientEventLog) add(events []clientEvent, now int64) int {
 			continue
 		}
 		ev.Name = clipMonitorText(ev.Name, 60)
-		ev.Path = clipMonitorText(ev.Path, 160)
-		ev.Detail = clipMonitorText(ev.Detail, 180)
+		ev.Path = observability.RedactText(clipMonitorText(ev.Path, 160))
+		ev.Detail = observability.RedactText(clipMonitorText(ev.Detail, 180))
 		if math.IsNaN(ev.Value) || math.IsInf(ev.Value, 0) {
 			ev.Value = 0
 		}
@@ -82,6 +92,11 @@ func (l *clientEventLog) add(events []clientEvent, now int64) int {
 		ev.At = now
 		l.events = append(l.events, ev)
 		added++
+		if l.filePath != "" && (ev.Type == "js_error" || ev.Type == "api_error") {
+			if line, err := json.Marshal(ev); err == nil {
+				_ = observability.AppendRotatingJSONL(l.filePath, append(line, '\n'), 5<<20, 3)
+			}
+		}
 	}
 	if len(l.events) > l.max {
 		l.events = append([]clientEvent(nil), l.events[len(l.events)-l.max:]...)
@@ -151,6 +166,7 @@ func (l *clientEventLog) summary() map[string]any {
 		"errors":     errors,
 		"recent":     recent,
 		"sampled_at": time.Now().Unix(),
+		"persisted":  l.filePath != "",
 	}
 }
 

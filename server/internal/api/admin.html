@@ -71,6 +71,20 @@ th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
 .bar-fill{width:100%;background:var(--ink);border-radius:5px 5px 0 0;min-height:0}
 .ok-text{color:var(--ok)}.err-text{color:var(--danger)}
 .bar-label{font-size:11px;color:var(--sub);margin-top:4px;white-space:nowrap}
+.obs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:10px}
+.obs-metric{border:1px solid var(--line-soft);border-radius:12px;padding:10px 12px;background:var(--panel-2)}
+.obs-metric span{font-size:12px;color:var(--sub)}
+.obs-metric b{display:block;font-size:20px;letter-spacing:-.02em;margin-top:2px}
+.obs-mini{font-size:12px;color:var(--sub);margin-top:3px}
+.obs-bars{display:flex;align-items:flex-end;gap:3px;height:110px;margin-top:10px;padding:4px 0 0}
+.obs-bar{flex:1;max-width:22px;min-width:3px;background:var(--accent);border-radius:3px 3px 0 0;opacity:.82;position:relative}
+.obs-bar.err{background:var(--danger)}
+.obs-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-top:4px}
+.obs-trace{white-space:nowrap;overflow-x:auto}
+.obs-span{border-left:2px solid var(--line);padding:6px 0 6px 10px;margin:4px 0 4px 6px}
+.obs-span.err{border-left-color:var(--danger)}
+.obs-span b{font-size:13px}
+.obs-kv{font-family:var(--mono);font-size:11px;color:var(--sub);word-break:break-all}
 
 @media (max-width:720px){
   .wrap{padding:14px 12px 50px}
@@ -153,7 +167,7 @@ function esc(v){return String(v==null?"":v).replace(/[&<>"']/g, c => ({"&":"&amp
 
 const $ = (s) => document.querySelector(s);
 let me = null, tab = 'overview';
-const TABS = [['overview','概览'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
+const TABS = [['overview','概览'],['obs','可观测'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
 
 async function api(path, opts={}) {
   const r = await fetch(path, {headers:{'Content-Type':'application/json'}, credentials:'same-origin', ...opts});
@@ -212,6 +226,7 @@ async function renderPane(){
   const p = $('#pane'); p.innerHTML = '<div class="card muted">加载中…</div>';
   try {
     if (tab==='overview') return renderOverview(p, await api('/api/admin/overview'));
+    if (tab==='obs') return renderObservability(p, await api('/api/admin/observability'));
     if (tab==='invite')   return renderInvite(p);
     if (tab==='users')    return renderUsers(p, await api('/api/admin/users?q=' + encodeURIComponent(window._uq||'')));
     if (tab==='providers')return renderProviders(p, await api('/api/admin/providers'));
@@ -358,6 +373,92 @@ async function runEval(){
       d.items.map(it => `<tr><td>${esc(it.name)}</td><td>${it.ok?'<span class="badge ok">通过</span>':'<span class="badge off">未过</span>'}</td><td>${it.ms} ms</td><td>${it.chars}</td><td>${esc(it.err || it.preview)}</td></tr>`).join('') + `</tbody></table>`;
   } catch(e){ document.getElementById('evBody').textContent = e.message; }
   btn.disabled = false; btn.textContent = '重新评测';
+}
+
+let _obsData = null;
+function obsNum(v){ return (v==null||isNaN(v)) ? '-' : String(v); }
+function obsPct(v){ return ((Number(v)||0)*100).toFixed(1) + '%'; }
+function obsAgo(sec){ if(!sec) return '-'; const s=Math.max(0,Math.floor(Date.now()/1000-sec)); if(s<60) return s+' 秒前'; if(s<3600) return Math.floor(s/60)+' 分钟前'; return (s/3600).toFixed(1)+' 小时前'; }
+function renderObservability(p, d){
+  _obsData = d;
+  const s = d.summary || {};
+  const trends = d.trends || [];
+  const alerts = d.alerts || [];
+  const probes = (d.probes && d.probes.results) || [];
+  const slow = d.slow_requests || [];
+  const errs = d.recent_errors || [];
+  const traces = d.recent_traces || [];
+  const ce = d.client_events || {};
+  const ceCounts = ce.counts || {};
+  const vitals = ce.vitals || {};
+  const maxTrend = Math.max(1, ...trends.map(t => Number(t.http_total)||0));
+  const trendBars = trends.slice(-36).map(t => {
+    const v = Number(t.http_total)||0, er = Number(t.http_errors)||0;
+    const h = Math.max(v ? 4 : 0, Math.round(v / maxTrend * 96));
+    const dt = new Date(t.bucket*1000);
+    const label = dt.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit'});
+    return `<div class="obs-bar ${er?'err':''}" style="height:${h}px" title="${esc(label)} 请求 ${v} / 错误 ${er} / 平均 ${v?Math.round((t.http_latency_ms||0)/v):0}ms"></div>`;
+  }).join('');
+  const probeRows = probes.length ? probes.map(x => `<tr><td data-label="目标">${esc(x.target)}</td><td data-label="类型">${esc(x.kind)}</td><td data-label="状态">${x.ok?'<span class="badge ok">正常</span>':'<span class="badge off">异常</span>'}</td><td data-label="详情">${esc(x.message||'')}</td><td data-label="时间">${esc(ts(x.checked_at))}</td></tr>`).join('') : `<tr><td colspan="5" class="muted">还没有探测结果，点击「立即探测」或等待定时探测。</td></tr>`;
+  const alertRows = alerts.length ? alerts.map(a => `<tr><td data-label="时间">${esc(ts(a.created_at))}</td><td data-label="类型">${esc(a.kind)}</td><td data-label="目标">${esc(a.target)}</td><td data-label="状态"><span class="badge ${a.status==='resolved'?'ok':'off'}">${esc(a.status)}</span></td><td data-label="详情">${esc(a.message)}</td></tr>`).join('') : `<tr><td colspan="5" class="muted">暂无告警记录。</td></tr>`;
+  const reqRows = (list) => list.length ? list.map(x => `<tr><td data-label="时间">${esc(ts(Math.floor((x.at||0)/1000)))}</td><td data-label="请求">${esc(x.method)} ${esc(x.route)}</td><td data-label="状态">${esc(x.status)} · ${esc((x.duration_ms||0)+'ms')}</td><td data-label="Trace">${x.trace_id?`<button class="btn ghost" onclick="lookupTrace('${esc(x.trace_id)}')">查链路</button>`:'-'}</td></tr>`).join('') : `<tr><td colspan="4" class="muted">暂无记录。</td></tr>`;
+  const traceRows = traces.length ? traces.map(t => `<tr><td data-label="Trace"><span class="mono">${esc((t.trace_id||'').slice(0,12))}…</span></td><td data-label="入口">${esc(t.root)}</td><td data-label="状态"><span class="badge ${t.status==='ERROR'?'off':'ok'}">${esc(t.status||'OK')}</span></td><td data-label="耗时">${esc(t.duration_ms)}ms · ${esc(t.spans)} spans</td><td data-label="操作"><button class="btn ghost" onclick="lookupTrace('${esc(t.trace_id)}')">查看</button></td></tr>`).join('') : `<tr><td colspan="5" class="muted">暂无 trace，发起一次请求或智能体任务后再看。</td></tr>`;
+  const ceRows = (ce.errors||[]).length ? ce.errors.slice().reverse().map(e => `<tr><td data-label="时间">${esc(ts(Math.floor((e.at||0)/1000)))}</td><td data-label="类型">${esc(e.type)}</td><td data-label="页面">${esc(e.path||'')}</td><td data-label="摘要">${esc(e.detail||e.name||'')}</td></tr>`).join('') : `<tr><td colspan="4" class="muted">暂无客户端错误。</td></tr>`;
+  const vitalRows = Object.keys(vitals).length ? Object.entries(vitals).map(([k,v]) => `<tr><td data-label="指标">${esc(k)}</td><td data-label="P50">${esc(v.p50)}</td><td data-label="P75">${esc(v.p75)}</td><td data-label="P95">${esc(v.p95)}</td><td data-label="样本">${esc(v.count)}</td></tr>`).join('') : `<tr><td colspan="5" class="muted">暂无前端 Web Vitals。</td></tr>`;
+  p.innerHTML = `
+  <div class="card"><div class="row" style="justify-content:space-between"><b>实时指标</b><span class="small muted">运行 ${esc(Math.floor((s.uptime_sec||0)/60))} 分钟 · 慢请求阈值 ${esc((d.thresholds||{}).slow_request_ms)}ms · <a href="/metrics" target="_blank">Prometheus /metrics</a></span></div>
+    <div class="obs-grid">
+      <div class="obs-metric"><span>HTTP 请求</span><b>${obsNum(s.http_requests_total)}</b><div class="obs-mini">错误率 ${obsPct(s.http_error_rate)} · 平均 ${obsNum(s.http_avg_ms)}ms</div></div>
+      <div class="obs-metric"><span>智能体任务</span><b>${obsNum(s.tasks_total)}</b><div class="obs-mini">失败率 ${obsPct(s.task_error_rate)} · 平均 ${obsNum(s.task_avg_ms)}ms</div></div>
+      <div class="obs-metric"><span>模型调用</span><b>${obsNum(s.model_requests_total)}</b><div class="obs-mini">错误率 ${obsPct(s.model_error_rate)} · 平均 ${obsNum(s.model_avg_ms)}ms</div></div>
+      <div class="obs-metric"><span>工具调用</span><b>${obsNum(s.tool_calls_total)}</b><div class="obs-mini">成功率 ${obsPct(s.tool_success_rate)} · 平均 ${obsNum(s.tool_avg_ms)}ms</div></div>
+      <div class="obs-metric"><span>SSE 活跃连接</span><b>${obsNum(s.sse_active)}</b><div class="obs-mini">累计 ${obsNum(s.sse_connections_total)} · 内存 span ${obsNum(s.spans_kept)}</div></div>
+      <div class="obs-metric"><span>备份健康</span><b>${s.backup_failures_total?obsNum(s.backup_failures_total)+' 次失败':'正常'}</b><div class="obs-mini">最近成功：${s.backup_last_success_at?esc(obsAgo(s.backup_last_success_at)):'-'}</div></div>
+    </div>
+  </div>
+  <div class="card"><b>请求与错误趋势</b><span class="small muted"> 最近 ${esc(d.hours)} 小时（每分钟聚合，红柱表示该分钟有 5xx）</span>
+    ${trends.length?`<div class="obs-bars">${trendBars}</div><div class="obs-axis"><span>${esc(new Date(trends[Math.max(0,trends.length-36)].bucket*1000).toLocaleTimeString('zh-CN',{hour12:false}))}</span><span>现在</span></div>`:'<div class="hint">暂无趋势数据</div>'}
+  </div>
+  <div class="card"><div class="row" style="justify-content:space-between"><b>外部探测与备份告警</b><button class="btn" onclick="probeNow(this)">立即探测</button></div>
+    <div class="hint">探测目标：${esc(((d.probes||{}).targets||[]).join('、')||'未配置外部地址，仅检查备份')} · 最近探测：${esc((d.probes||{}).last_run_at?ts((d.probes||{}).last_run_at):'未运行')}</div>
+    <table class="rtable"><thead><tr><th>目标</th><th>类型</th><th>状态</th><th>详情</th><th>时间</th></tr></thead><tbody>${probeRows}</tbody></table>
+  </div>
+  <div class="card"><b>告警历史</b><div style="margin-top:8px"><table class="rtable"><thead><tr><th>时间</th><th>类型</th><th>目标</th><th>状态</th><th>详情</th></tr></thead><tbody>${alertRows}</tbody></table></div></div>
+  <div class="card"><b>链路追踪</b><span class="small muted"> 输入 trace_id 或任务 ID（task_id），查看请求→任务→工具/模型 span</span>
+    <div class="row" style="margin-top:8px"><input id="traceInput" placeholder="trace_id（32 位十六进制）或 task_id" style="flex:1;min-width:220px"><button class="btn primary" onclick="searchTrace()">查询</button></div>
+    <div id="traceBox" style="margin-top:10px"></div>
+    <table class="rtable" style="margin-top:10px"><thead><tr><th>Trace</th><th>入口</th><th>状态</th><th>耗时</th><th>操作</th></tr></thead><tbody>${traceRows}</tbody></table>
+  </div>
+  <div class="card"><b>慢请求（最近 30 条）</b><div style="margin-top:8px"><table class="rtable"><thead><tr><th>时间</th><th>请求</th><th>状态</th><th>Trace</th></tr></thead><tbody>${reqRows(slow)}</tbody></table></div></div>
+  <div class="card"><b>服务端错误（5xx，最近 30 条）</b><div style="margin-top:8px"><table class="rtable"><thead><tr><th>时间</th><th>请求</th><th>状态</th><th>Trace</th></tr></thead><tbody>${reqRows(errs)}</tbody></table></div></div>
+  <div class="card"><b>客户端事件</b><span class="small muted"> 收到 ${obsNum(ce.received)} 条 · 保留 ${obsNum(ce.kept)} 条 · 错误持久化：${ce.persisted?'<span class="ok-text">logs/client-events.jsonl</span>':'未启用'}</span>
+    <div class="obs-grid">
+      <div class="obs-metric"><span>页面访问</span><b>${obsNum(ceCounts.page_view)}</b></div>
+      <div class="obs-metric"><span>JS 错误</span><b>${obsNum(ceCounts.js_error)}</b></div>
+      <div class="obs-metric"><span>接口错误</span><b>${obsNum(ceCounts.api_error)}</b></div>
+    </div>
+    <table class="rtable" style="margin-top:10px"><thead><tr><th>指标</th><th>P50</th><th>P75</th><th>P95</th><th>样本</th></tr></thead><tbody>${vitalRows}</tbody></table>
+    <table class="rtable" style="margin-top:10px"><thead><tr><th>时间</th><th>类型</th><th>页面</th><th>摘要</th></tr></thead><tbody>${ceRows}</tbody></table>
+  </div>`;
+}
+async function probeNow(btn){
+  if(btn){ btn.disabled = true; btn.textContent = '探测中…'; }
+  try { await api('/api/admin/observability/probe-now', {method:'POST'}); await renderPane(); }
+  catch(e){ alert('探测失败：' + e.message); if(btn){ btn.disabled=false; btn.textContent='立即探测'; } }
+}
+function lookupTrace(id){ tab='obs'; renderPane().then(()=>{ const el=document.getElementById('traceInput'); if(el){ el.value=id; searchTrace(); } }); }
+async function searchTrace(){
+  const box = document.getElementById('traceBox'); const raw = (document.getElementById('traceInput').value||'').trim();
+  if(!raw){ box.innerHTML = '<div class="hint">请输入 trace_id 或 task_id</div>'; return; }
+  box.innerHTML = '<div class="hint">查询中…</div>';
+  try {
+    const q = /^[0-9a-fA-F]{32}$/.test(raw) ? 'trace_id=' + encodeURIComponent(raw.toLowerCase()) : 'task_id=' + encodeURIComponent(raw);
+    const d = await api('/api/admin/traces?' + q);
+    const spans = d.spans || [];
+    if(!spans.length){ box.innerHTML = '<div class="hint">没有找到对应的 span（仅保留最近 4000 条内存 span，服务重启后会清空）。</div>'; return; }
+    box.innerHTML = `<div class="small muted" style="margin-bottom:6px">trace <span class="mono">${esc(d.trace_id||spans[0].trace_id)}</span> · ${spans.length} spans</div><div class="obs-trace">` +
+      spans.map(sp => `<div class="obs-span ${sp.status_code==='Error'||sp.status_code==='ERROR'?'err':''}"><b>${esc(sp.name)}</b> <span class="badge">${esc(sp.duration_ms)}ms</span> <span class="badge ${sp.status_code==='Error'||sp.status_code==='ERROR'?'off':'ok'}">${esc(sp.status_code)}</span><div class="obs-kv">span ${esc(sp.span_id)} · ${esc(new Date(sp.start_ms).toLocaleTimeString('zh-CN',{hour12:false}))} · ${esc(JSON.stringify(sp.attributes||{}))}</div></div>`).join('') + '</div>';
+  } catch(e) { box.innerHTML = '<div class="err">查询失败：' + esc(e.message) + '</div>'; }
 }
 
 function renderUsers(p, d){

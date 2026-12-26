@@ -108,3 +108,33 @@ func (s *Store) UpdateFileMeta(userID int64, id, tags, folder string) error {
 	}
 	return err
 }
+
+// ListOrphanFilesOlderThan 返回早于 cutoff 且未被聊天消息、知识库、试卷或记忆引用的上传文件，
+// 供定期清理磁盘占用；仍被任何业务引用的文件不会进入候选。
+func (s *Store) ListOrphanFilesOlderThan(cutoff int64, limit int) ([]FileRow, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`SELECT f.id, f.user_id, f.name, f.kind, f.size, f.rel_path, f.created_at
+FROM user_files f
+WHERE f.created_at < ?
+  AND NOT EXISTS (SELECT 1 FROM message_files mf WHERE mf.file_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks kc WHERE kc.user_id = f.user_id AND kc.source_type = 'file' AND kc.source_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM exam_papers ep WHERE ep.user_id = f.user_id AND (ep.file_id = f.id OR ep.pages LIKE '%' || f.id || '%'))
+  AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.user_id = f.user_id AND COALESCE(m.source_file_id,'') = f.id)
+  AND NOT EXISTS (SELECT 1 FROM memory_candidates mc WHERE mc.user_id = f.user_id AND COALESCE(mc.source_file_id,'') = f.id)
+ORDER BY f.created_at ASC LIMIT ?`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []FileRow{}
+	for rows.Next() {
+		var f FileRow
+		if err := rows.Scan(&f.ID, &f.UserID, &f.Name, &f.Kind, &f.Size, &f.RelPath, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}

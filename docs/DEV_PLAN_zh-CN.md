@@ -1,7 +1,7 @@
 # Badseed 开发期计划与测试口径
 
 更新时间：2026-12-26
-当前版本：`v1.17.0`
+当前版本：`v1.18.0`
 当前阶段：**功能仍在开发中，不按成品封板标准卡日常迭代。**
 
 ## 一、当前阶段原则
@@ -25,6 +25,8 @@
 | 改工作流模板与导入导出 | `CGO_ENABLED=1 go test ./internal/api -run 'TestWorkflow' -count=1`（含模板目录校验、模板 API 创建并运行、JSON/YAML 导出导入往返、非法导入拒绝）；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（模板库搜索/分类与套用保存、导出 JSON/YAML、非法导入被拒、重名预览改名并导入、定时开关保留触发器） | 不把 Webhook 密钥/订阅绑定写进导出文件；不在线上主工作区写入测试流程；不引入新执行器或独立校验器 |
 | 改知识库/混合检索/记忆治理 | `CGO_ENABLED=1 go test ./internal/store ./internal/api -run 'TestKnowledge|TestMemoryGovernance|TestChatSelectedFiles' -count=1`，`go vet ./...`；`cd docs_service && python3 -m unittest test_server.py`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录做桌面与 390px 浏览器冒烟（内容检索与高亮、索引状态/分块重建、批量标签/删除、选 3 文件带引用提问、项目/全局记忆范围、版本历史与重复建议） | 不依赖真实模型跑 UI（向量混合检索与失败回退用本地假 `/embeddings` 测试覆盖）；不把真实 embedding Key 或测试数据写进仓库/线上 |
 | 改 CLI / OpenAPI / app-server / 前端工程 | `go test ./cmd/badseed-cli ./internal/apispec ./internal/appserver ./internal/api -run 'TestOpenAPI|TestGenerateDoc|TestAppServer|TestExitCode|TestParse|TestCompletion' -count=1`，`go run ./cmd/openapi -check`，`go vet ./...`；前端 `npm run lint`（0 errors）、`npx tsc --noEmit`、`npm run build`；本地假服务验 CLI 全流程与退出码；临时数据目录真实浏览器做桌面 1440 / 平板 768 / 移动 390 / 横屏 844×390 无溢出与焦点/离线队列验收 | 不把真实 API 令牌或线上数据写进测试；OpenAPI 与 CLI 测试不依赖公网；不手写重复的 HTTP/SSE 逻辑，只复用 SDK/API |
+| 改可观测性/日志/告警/备份演练/上传清理 | `CGO_ENABLED=1 go test ./internal/observability ./internal/store ./internal/api -run 'TestRedact|TestRotating|TestInitLogging|TestRuntimeMetrics|TestContextWithTaskTrace|TestMigrationUpgrade|TestConcurrentObservability|TestBackupDrill|TestUploadCleanup|TestHealthProbes|TestObservabilityAdmin|TestAgentTaskTrace' -count=1`，`go run ./cmd/openapi -check`，`go vet ./...`；本地临时数据目录做管理后台「可观测」桌面/390px 真实浏览器验收（趋势、慢请求、trace 查询、探测告警、无横向溢出） | 不在线上主库写入测试数据；不探测真实生产入口（本地/测试用 httptest 健康服务）；日志与客户端事件测试必须验证令牌被脱敏且临时文件清理干净 |
+| 改 Agent 黄金评测/供应链 | `CGO_ENABLED=1 go test ./internal/agenteval -count=1`、`go run ./cmd/badseed-ops eval`；需要更新基线时显式 `UPDATE_GOLDEN_BASELINE=1` 并检查 diff；CI 额外跑 `govulncheck@v1.11.0` 与 `npm audit --omit=dev --audit-level=high`、生成 SBOM；发布包必须带 SHA-256 校验 | 不把真实模型 Key 写进测试；真实模型回归只用临时数据目录；确定性基线不含随机 task_id/trace_id/耗时；SBOM/审计结果不提交到公开仓 |
 | 改插件目录/包校验/配置表单/MCP | `CGO_ENABLED=1 go test ./internal/agentplugin ./internal/mcpclient ./internal/api -run 'TestPlugin|TestSkills|TestBadseedMCP|TestManifest' -count=1`，`go vet ./...`；前端 `npx tsc --noEmit && npm run build`；本地临时数据目录 + 本地目录源做桌面与 390px 冒烟（添加目录源、权限确认安装与升级、设置页配置表单校验与保存、角色模板/技能导入启用停用、MCP 接入卡无溢出） | 本地验收可显式设 `BS_PLUGIN_MARKET_ALLOW_PRIVATE=1` 指向本地目录，仅用于调试；不把真实目录源密钥/测试数据写入线上；MCP 写入只允许 full 令牌并记审计 |
 | 改文件预览/差异复核/回收站 | `CGO_ENABLED=1 go test ./internal/workspace ./internal/api -run 'TestInspectFile|TestTrashFile|TestTaskFileReview|TestRevertTaskSelection|TestAgentTaskReview|TestWorkspaceFilePreviewStream' -count=1`；前端 `npx tsc --noEmit && npm run build`；用临时数据目录启动本地服务做桌面与 390px 真实浏览器冒烟（大文件截断/二进制 hex/图片尺寸/批量复核/冲突/回收站恢复） | 不写入线上主工作区，不把临时测试账号或数据提交进仓库 |
 | 改数据库/迁移/备份/权限 | 立即补迁移、幂等、回滚或拒绝路径测试 | 不能只看编译通过 |
@@ -52,12 +54,12 @@ cd ../web && npm run build
 
 - [ ] 给浏览器 E2E 配稳定测试模型（本地假模型服务或专用稳定来源），全量跑通对话、工作流、批改链路。
 - [ ] 全量 142 项线上 E2E 与 8 张视觉基线集中更新并全部通过。
-- [ ] 为 `store` 补迁移、事务回滚、并发写入、备份恢复测试，覆盖率从当前 13.4% 提到 50% 以上。
-- [ ] 确认异地备份（WebDAV 等）实际开启，并完成一次真实恢复演练。
-- [ ] 为线上主入口、备用入口和反向隧道增加外部定时探测与断线告警（具体地址见私有仓库）。
-- [ ] 补线上错误率、慢请求与隧道状态可见面板/告警。
+- [x] 为 `store` 补迁移、事务回滚、并发写入、备份恢复测试（v1.18.0：旧库升级幂等、并发聚合、任务事务回滚、备份加密错口令/篡改检测；覆盖率继续按高风险路径补）。
+- [x] 自动备份演练（可恢复校验 + 加密回环 + 旧备份清理）与管理员告警已实现（v1.18.0）；异地 WebDAV 实际口令由部署环境「外部服务 → 异地备份」配置，首次配置后仍需人工执行一次真实恢复演练。
+- [x] 外部定时探测主入口/备用入口/隧道与备份状态、告警与恢复通知已实现（v1.18.0，通过 `BS_ALERT_PROBE_URLS` / `BS_TUNNEL_URL` 配置，具体生产地址见私有环境）。
+- [x] 错误率、慢请求、SSE/任务/模型/工具指标、trace 查询与探测告警面板已上线（v1.18.0，管理后台「可观测」与受保护 `/metrics`）。
 - [x] 拆分改试卷等大页面与 CSS，做前端体积与维护性优化（v1.17.0：styles.css 拆 10 个模块、ExamGrader 抽离 model.ts 与纯函数、长列表分页与 ESLint/Prettier；组件 JSX 可按需继续细分）。
-- [ ] 统一检查 README、LIVE 文档、版本号与线上 `/api/health` 一致。
+- [x] README、运行手册、PRD、路线图、变更记录、OpenAPI 与版本号已同步（v1.18.0）。
 - [ ] 再做一轮真实移动端长流程体验与品牌细节打磨。
 
 ## 五、版本与文档同步

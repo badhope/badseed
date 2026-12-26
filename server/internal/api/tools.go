@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"badseed.local/internal/config"
+	"badseed.local/internal/observability"
 	"badseed.local/internal/safehttp"
 	"badseed.local/internal/search"
 	"badseed.local/internal/store"
 
 	"github.com/tmaxmax/go-sse"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type toolSpec struct {
@@ -303,6 +305,24 @@ outer:
 
 // completeNative 用 OpenAI 兼容的 tools 参数做一次非流式调用（原生 function calling）。
 func (a *API) completeNative(ctx context.Context, m config.Model, own *store.UserModel, msgs []map[string]any, tools []string) (string, []nativeToolCall, upstreamUsage, error) {
+	obs := a.obsRuntime()
+	provider := "platform"
+	if own != nil {
+		provider = "own"
+	}
+	attrs := []attribute.KeyValue{attribute.String("badseed.model", m.ID), attribute.String("badseed.provider", provider)}
+	if tid := observability.TaskIDFromContext(ctx); tid != "" {
+		attrs = append(attrs, attribute.String("badseed.task_id", tid))
+	}
+	ctx, span := obs.StartSpan(ctx, "model.chat.native", attrs...)
+	started := time.Now()
+	content, calls, usage, err := a.completeNativeInner(ctx, m, own, msgs, tools)
+	observability.FinishSpan(span, err)
+	obs.RecordModel(provider, m.ID, err == nil, time.Since(started), 0)
+	return content, calls, usage, err
+}
+
+func (a *API) completeNativeInner(ctx context.Context, m config.Model, own *store.UserModel, msgs []map[string]any, tools []string) (string, []nativeToolCall, upstreamUsage, error) {
 	upstreamModel := m.Upstream
 	if upstreamModel == "" {
 		upstreamModel = m.ID

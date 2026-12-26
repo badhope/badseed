@@ -174,6 +174,9 @@ func Open(dataDir string) (*Store, error) {
 	if err := s.migrateIndexes(); err != nil {
 		return nil, err
 	}
+	if err := s.ensureObservabilitySchema(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 

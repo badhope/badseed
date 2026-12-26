@@ -16,12 +16,14 @@ import (
 	"unicode/utf8"
 
 	"badseed.local/internal/config"
+	"badseed.local/internal/observability"
 	"badseed.local/internal/router"
 	"badseed.local/internal/search"
 	"badseed.local/internal/store"
 	"badseed.local/internal/tokenizer"
 
 	"github.com/tmaxmax/go-sse"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const identityPrompt = "你是 Badseed，一个安静、可靠的中文个人助手。回答自然、直接，不啰嗦，不用模板腔。" +
@@ -276,6 +278,8 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(200)
+	endSSE := a.obsRuntime().StartSSE("chat")
+	defer endSSE()
 
 	var writeMu sync.Mutex
 	send := func(v any) {
@@ -970,7 +974,35 @@ func (a *API) tryStreamWith(ctx context.Context, p store.Provider, key string, m
 	return false, upstreamUsage{}, lastErr
 }
 
-func (a *API) tryStreamAt(ctx context.Context, base string, p store.Provider, key string, m config.Model, msgs []map[string]any, onDelta func(string), onReasoning func(string), firstToken time.Duration) (wrote bool, usage upstreamUsage, err error) {
+func (a *API) tryStreamAt(ctx context.Context, base string, p store.Provider, key string, m config.Model, msgs []map[string]any, onDelta func(string), onReasoning func(string), firstToken time.Duration) (bool, upstreamUsage, error) {
+	obs := a.obsRuntime()
+	attrs := []attribute.KeyValue{attribute.String("badseed.model", m.ID), attribute.String("badseed.provider", p.ID)}
+	if tid := observability.TaskIDFromContext(ctx); tid != "" {
+		attrs = append(attrs, attribute.String("badseed.task_id", tid))
+	}
+	ctx, span := obs.StartSpan(ctx, "model.chat.stream", attrs...)
+	started := time.Now()
+	var firstDelta time.Time
+	wrappedDelta := onDelta
+	if onDelta != nil {
+		wrappedDelta = func(d string) {
+			if firstDelta.IsZero() {
+				firstDelta = time.Now()
+			}
+			onDelta(d)
+		}
+	}
+	wrote, usage, err := a.tryStreamAtInner(ctx, base, p, key, m, msgs, wrappedDelta, onReasoning, firstToken)
+	observability.FinishSpan(span, err)
+	var ttft time.Duration
+	if !firstDelta.IsZero() {
+		ttft = firstDelta.Sub(started)
+	}
+	obs.RecordModel(p.ID, m.ID, err == nil, time.Since(started), ttft)
+	return wrote, usage, err
+}
+
+func (a *API) tryStreamAtInner(ctx context.Context, base string, p store.Provider, key string, m config.Model, msgs []map[string]any, onDelta func(string), onReasoning func(string), firstToken time.Duration) (wrote bool, usage upstreamUsage, err error) {
 	if base == "" {
 		return false, upstreamUsage{}, errors.New("empty base url")
 	}
@@ -1168,6 +1200,20 @@ func (a *API) completeOnce(ctx context.Context, p store.Provider, key string, m 
 }
 
 func (a *API) completeOnceAt(ctx context.Context, base string, p store.Provider, key string, m config.Model, msgs []map[string]any) (string, string, upstreamUsage, error) {
+	obs := a.obsRuntime()
+	attrs := []attribute.KeyValue{attribute.String("badseed.model", m.ID), attribute.String("badseed.provider", p.ID)}
+	if tid := observability.TaskIDFromContext(ctx); tid != "" {
+		attrs = append(attrs, attribute.String("badseed.task_id", tid))
+	}
+	ctx, span := obs.StartSpan(ctx, "model.chat.complete", attrs...)
+	started := time.Now()
+	text, reasoning, usage, err := a.completeOnceAtInner(ctx, base, p, key, m, msgs)
+	observability.FinishSpan(span, err)
+	obs.RecordModel(p.ID, m.ID, err == nil, time.Since(started), 0)
+	return text, reasoning, usage, err
+}
+
+func (a *API) completeOnceAtInner(ctx context.Context, base string, p store.Provider, key string, m config.Model, msgs []map[string]any) (string, string, upstreamUsage, error) {
 	if base == "" {
 		return "", "", upstreamUsage{}, errors.New("empty base url")
 	}

@@ -24,6 +24,8 @@ func (a *API) handleAgentTaskStream(w http.ResponseWriter, r *http.Request, u st
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(200)
+	endSSE := a.obsRuntime().StartSSE("task")
+	defer endSSE()
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()
 

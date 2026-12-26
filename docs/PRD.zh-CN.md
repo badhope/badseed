@@ -1,6 +1,6 @@
 # Badseed 产品需求与架构说明
 
-版本：v1.17.0（2026-12-26）
+版本：v1.18.0（2026-12-26）
 定位：轻量、开箱即用的个人 AI 助手与智能体工作台；对标 GPT / 豆包 / Codex / OpenCode 的核心体验，但只保留个人用户真正需要的能力，不堆叠重工程模块。
 
 ## 1. 产品原则
@@ -31,7 +31,8 @@
 | 扩展生态与 MCP | **Agent Plugins 1.0 专项市场与远程目录**：`.badseed/plugin-market.json` 目录源与安装来源、`GET /api/plugin-market`、`POST/DELETE /api/plugin-market/sources`、`POST /api/plugin-market/install`；目录条目含名称/描述/作者/版本/兼容版本/分类/标签/截图/主页/下载地址/checksum/可选 Ed25519 签名/权限声明；校验 ZIP 路径、大小、重复条目、manifest、SKILL.md、mcp.json 与 checksum/签名；`permissions`（mcp/network/files/scripts）与包内检测取并集，安装或升级权限变化需二次确认；删除目录源不卸载已安装插件；默认 `safehttp` 防 SSRF，`BS_PLUGIN_MARKET_ALLOW_PRIVATE=1` 显式允许本地/内网自建目录。**配置表单**：`plugin.json` 的 `config_schema`（JSON Schema object）在设置页自动渲染并保存到插件数据目录，`mcp.json` 支持 `${config.key}` 占位符。**Skills / 角色库**：内置 16 个技能、4 个角色模板，标准 `SKILL.md` 导入、启用/禁用、项目级覆盖。**Badseed MCP Server**：`/api/mcp` 使用官方 MCP Go SDK Streamable HTTP，无状态、令牌作用域（read/tasks/full）与写入审计，暴露 `workspace_list / workspace_read / workspace_write / task_list / task_get / skill_list`（v1.16.0） |
 | 自动化与连接器 | 定时提醒与重复规则、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、输入/输出 JSON Schema、独立步骤上下文与 `{{steps.id.output}}` 引用，v1.11.0；起步模板与运行进度体验 v1.11.1；Webhook 入站验签/幂等、RSS/网页监控与任务完成触发、每流程时区与中国法定工作日历，v1.12.0；步骤独立执行日志与模型/耗时/Token/费用观测、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与 `badseed.workflow/v1` 可移植文档、搜索/分类模板库、JSON/YAML 导入导出、导入预览与重名建议、导出不含凭据，v1.14.0）、站内通知、飞书 / 钉钉 / 企业微信 Webhook、`.ics` 导出、MCP |
 | 客户端与交付 | 响应式 Web + 可安装 PWA（桌面 / 移动外壳）、主题切换、快捷键（Ctrl/⌘+K、/）、移动端抽屉与安全区、文件资料库、笔记与 PDF、只读分享、助手与技能中心、API 令牌（full / tasks / read 作用域）+ Go SDK + `badseed-cli` 无头客户端（`run/watch/task/resume/cancel/approve`、`workspace/git/workflow/memory/models`、`completion`、`app-server`，统一 `--json` 错误对象与退出码 0–7）、**OpenAPI 3.1 契约**（`GET /api/openapi.json` 与 `docs/openapi.json` 同源，SSE `X-Badseed-SSE-Schema: badseed.sse.v1`、回调 HMAC 签名、鉴权与错误码写入契约）、**stdio JSON-RPC app-server**（`badseed.app-server.v1`，复用 Go SDK 与 SSE）、前端长列表分页与离线待发回队重试（v1.17.0） |
-| 治理与运维 | 邮箱登录与访客、每日免费额度、余额 / 充值 / 兑换码 / 支付、管理后台 11 模块、备份恢复、评测、2FA、审计、用户数据导出、工作区沙箱策略与资源状态自检、健康检查与版本 |
+| 治理与运维 | 邮箱登录与访客、每日免费额度、余额 / 充值 / 兑换码 / 支付、管理后台 12 模块（含「可观测」：指标趋势、慢请求/5xx、trace 查询、探测告警、客户端错误、备份演练与上传清理）、备份恢复、2FA、审计、用户数据导出、工作区沙箱策略与资源状态自检、健康检查与版本 |
+| 可观测与评测（v1.18.0） | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员保护，HTTP/SSE/任务/模型/工具/探测指标）、`X-Trace-Id` 与任务 `trace_id` 贯穿、span 环形查询、SQLite 分钟趋势；JSON 结构化日志自动脱敏与滚动文件、慢请求/5xx/客户端错误滚动持久化；外部健康入口与备份定时探测、告警历史与复用通知渠道；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；上传配额与孤儿清理；Agent 黄金评测 9 场景基线（CI 假模型 + `badseed-ops eval -real` 真实模型回归）、`govulncheck`/`npm audit`/Dependabot/SBOM/固定摘要镜像/发布包 SHA-256 |
 
 ## 4. 对照 OpenCode 的边界
 
@@ -49,6 +50,7 @@
 
 - 任务：`POST /api/agent/tasks`（可带 `callback_url`）、`GET /api/agent/tasks` / `GET /api/agent/tasks/{id}`（含 `subtasks` 父子任务树）、`GET /api/agent/tasks/{id}/events/stream`（SSE 实时快照，终态自动结束）、取消、审批（`{"decision":"allow|deny"}`）、子智能体取消（`POST /api/agent/tasks/{id}/subtasks/{sid}/cancel`）、回滚、版本列表与恢复；任务队列、租约心跳与每次工具调用断点落 SQLite，服务重启自动续跑未完成任务，改动类未决调用不自动重跑。
 - 工作区：`GET /api/workspace/files`、`GET /api/workspace/file?path=`、`PUT /api/workspace/file`（原始字节或 JSON）、`DELETE /api/workspace/file?path=`、`POST /api/workspace/upload`（multipart，10MB）；禁止 `.badseed` 与路径逃逸。Git 协作：`GET /api/workspace/git/remotes`、`GET /api/workspace/git/compare?base=&head=&remote=`、`POST /api/workspace/git/fetch`、`POST /api/workspace/git/pull`、`POST /api/workspace/git/push`（必须 `confirm=true`）、`POST /api/workspace/git/pr-draft`（仅生成草稿与凭据指引）、`POST /api/workspace/git/pr`（必须 `confirm=true`；无凭据返回指引）；均支持 `project_id` / `bs_ws_project` 项目上下文。
+- 可观测性（v1.18.0）：`GET /metrics`（Prometheus 文本格式，管理员令牌/Cookie 鉴权，建议仅内网抓取）；`GET /api/admin/observability?hours=24`（摘要、趋势、慢请求、5xx、最近 trace、探测、告警、备份演练、上传清理）；`GET /api/admin/traces?trace_id=|<task_id>`；`POST /api/admin/observability/probe-now`；`POST /api/admin/backups/drill`；`POST /api/admin/uploads/cleanup`（默认 `dry_run=true`）；所有 API 响应带 `X-Trace-Id`，任务 JSON 带 `trace_id`。
 - 客户端与契约（v1.17.0）：`GET /api/openapi.json` 与 `docs/openapi.json` 提供 OpenAPI 3.1 契约（由 `internal/api/api.go` 路由扫描生成，测试校验一致）；任务 SSE 响应头 `X-Badseed-SSE-Schema: badseed.sse.v1`，`event: task` 推送完整任务快照；`GET /api/agent/tasks/{id}` 对失败/取消任务返回 `resume_prompt` 供 CLI `resume` 与 app-server `task.resume` 复用；`POST /api/files/generate` 与智能体 `generate_doc` 共用文档生成实现；`badseed-cli app-server` 通过 stdio 行分隔 JSON-RPC 2.0 提供 `initialize / session.list|create / task.create|get|cancel|approve|resume|subscribe|unsubscribe / shutdown` 与 `task.update|finished|error` 通知。
 - 插件生态与 MCP（v1.16.0）：`GET /api/plugin-market`（目录源、目录插件与已安装状态）、`POST /api/plugin-market/sources`、`DELETE /api/plugin-market/sources/{id}`、`POST /api/plugin-market/install`（`{source_id,name,confirm_permissions}`；权限变化未确认返回 409 与权限明细）；`GET /api/plugin-configs`、`GET/PUT /api/plugin-configs/{name}`（JSON Schema 校验与保存）；`POST /api/skills/import`、`PUT /api/skills/{name}/state`、`GET /api/skills` 返回启用状态/来源/角色模板；`GET/POST/DELETE /api/mcp`（Streamable HTTP MCP Server，Bearer API 令牌鉴权，工具级作用域校验）。
 - 知识库与记忆治理（v1.15.0）：`GET /api/knowledge/index`（索引状态与共享 embedding 状态，不含密钥）、`PUT /api/knowledge/index`（分块 200–2000 字并重建）、`POST /api/knowledge/index/rebuild`、`GET /api/knowledge/search?q=&types=file,note,memory&mode=auto|keyword|hybrid&limit=&project_id=`（跨资料/笔记/记忆分组与融合结果，带来源/偏移/片段/分数）、`POST /api/knowledge/embed`（用已开启的 BYOK embedding 生成待处理向量，失败自动回退关键词）；`POST /api/files/bulk`（批量目录/标签/删除）；记忆 `GET /api/memory?project_id=`、`POST /api/memory/items`（支持 project_id/confidence/来源字段）、`POST /api/memory/items/{id}/archive|restore`、`DELETE /api/memory/trash/{id}`、`GET /api/memory/items/{id}/versions` 与 `POST .../versions/{version_id}/restore`，删除默认移入回收站。
@@ -61,6 +63,7 @@
 - 后端：`go test ./...`、`go vet ./...` 必须通过；关键链路具备单元或集成测试（模型健康、上下文压缩、工具流、工作区、技能、智能体执行与审批、快照回滚、LSP / 格式化、Python 插件、逐编辑版本、API 令牌、Go SDK）。
 - 知识库与记忆治理：资料/笔记/记忆 FTS5 关键词检索、可选 BYOK embedding 混合检索与失败回退；索引增量更新与删除清理、分块配置与重建；记忆版本/归档/回收站/来源/置信度/重复建议与项目隔离。
 - 插件生态与 MCP：目录源防 SSRF、checksum/签名校验与篡改拒绝、权限变更 409 确认、目录源删除不卸载、离线可用；配置 Schema 校验与占位符展开；技能启停/项目覆盖/导入与角色模板；MCP 工具列表、只读/写入作用域与审计日志。
+- 可观测性与运维（v1.18.0）：`/metrics` 鉴权与关键指标族存在；HTTP 响应 `X-Trace-Id` 可查 span 树；任务/工具/模型 span 同 trace 且 `trace_id` 落库；日志脱敏与滚动文件、慢请求/5xx/客户端错误持久化；外部探测与备份检查告警/冷却/恢复通知；备份演练加密回环、旧备份保留 14 份、失败告警；上传清理仅命中未引用旧文件且默认 dry-run；旧库升级幂等、并发聚合与事务回滚测试通过；黄金评测 9 场景全部通过且 CI 与基线比较；`govulncheck`、`npm audit` 无高危，SBOM 与发布包 SHA-256 可追溯。
 - 客户端与契约：OpenAPI 路由扫描与运行期契约一致测试通过；CLI 退出码/JSON 错误分类/全命令假服务验收通过；app-server 核心方法与任务流订阅测试通过；`generate_doc` 工作区产物测试通过。
 - 前端：`npm run lint`（0 errors）、`npx tsc --noEmit`、`npm run build` 通过；桌面（1440×900）、平板（768×1024）、移动端（390×844）与横屏（844×390）逐页检查无横向溢出、无控制台错误；自定义弹层焦点圈闭与 Escape 关闭、离线队列失败回队重试验收通过。
 - 发布：按语义化版本递增 `MAJOR.MINOR.PATCH` 版本号，`bash deploy/deploy.sh` 上线后检查 `/api/health` 版本并做线上真实点击验证。
