@@ -1,14 +1,72 @@
 #!/usr/bin/env python3
 """OpenAI 兼容的本地假上游，供仓库内 E2E 回归使用。
 
-只实现对话补全（流式/非流式）与模型列表，不访问外网、不需要密钥。
+只实现对话补全（流式/非流式）、图片生成、模型列表，以及可选的 Realtime 假 WebSocket 上游，
+不访问外网、不需要密钥。
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
+import base64
 import json
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# 1x1 合法 PNG，供图片生成链路验证入库、inline 读取与浏览器渲染。
+PNG_1X1_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+async def realtime_handler(ws):
+    """按 Realtime 事件协议做最小假上游：发一次用户转写 + 助手回答与一小段静音音频。"""
+    try:
+        await ws.send(json.dumps({"type": "session.created", "session": {"id": "sess-e2e-realtime"}}))
+    except Exception:
+        return
+    replied = False
+    async for raw in ws:
+        if isinstance(raw, (bytes, bytearray)):
+            continue
+        try:
+            ev = json.loads(raw)
+        except Exception:
+            continue
+        typ = ev.get("type")
+        if typ == "session.update":
+            await ws.send(json.dumps({"type": "session.updated", "session": {"id": "sess-e2e-realtime"}}))
+        elif typ == "input_audio_buffer.append" and not replied:
+            replied = True
+            await ws.send(json.dumps({
+                "type": "conversation.item.input_audio_transcription.completed",
+                "transcript": "E2E 实时语音提问",
+            }, ensure_ascii=False))
+            await ws.send(json.dumps({"type": "response.created", "response": {"id": "resp-e2e-1"}}))
+            await ws.send(json.dumps({
+                "type": "response.audio_transcript.delta", "response_id": "resp-e2e-1", "item_id": "item-e2e-1", "delta": "E2E 实时语音回答",
+            }, ensure_ascii=False))
+            await ws.send(json.dumps({
+                "type": "response.audio_transcript.done", "response_id": "resp-e2e-1", "item_id": "item-e2e-1", "transcript": "E2E 实时语音回答",
+            }, ensure_ascii=False))
+            # 24kHz PCM16 短静音，验证音频增量播放路径
+            await ws.send(json.dumps({"type": "response.audio.delta", "response_id": "resp-e2e-1", "item_id": "item-e2e-1", "delta": base64.b64encode(b"\x00\x00" * 2400).decode()}))
+            await ws.send(json.dumps({"type": "response.done", "response": {"id": "resp-e2e-1", "status": "completed"}}))
+
+
+def start_realtime_thread(host: str, port: int) -> None:
+    import websockets
+
+    def run() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        async def main() -> None:
+            async with websockets.serve(realtime_handler, host, port, ping_interval=None):
+                await asyncio.Future()
+        loop.run_until_complete(main())
+
+    threading.Thread(target=run, name="mock-realtime", daemon=True).start()
 
 
 def reply_text(messages: list[dict]) -> str:
@@ -52,14 +110,25 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": {"message": "not found"}})
 
     def do_POST(self):
-        if not self.path.rstrip("/").endswith("/chat/completions"):
-            self._json(404, {"error": {"message": "only /chat/completions is mocked"}})
-            return
         length = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except Exception:
             self._json(400, {"error": {"message": "invalid json"}})
+            return
+        if self.path.rstrip("/").endswith("/images/generations"):
+            prompt = str(body.get("prompt") or "").strip()
+            try:
+                n = max(1, min(4, int(body.get("n") or 1)))
+            except Exception:
+                n = 1
+            self._json(200, {
+                "created": int(time.time()),
+                "data": [{"b64_json": PNG_1X1_B64, "revised_prompt": prompt} for _ in range(n)],
+            })
+            return
+        if not self.path.rstrip("/").endswith("/chat/completions"):
+            self._json(404, {"error": {"message": "only /chat/completions and /images/generations are mocked"}})
             return
         model = str(body.get("model") or "mock-fast")
         content = reply_text(body.get("messages") or [])
@@ -103,7 +172,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=4423)
+    ap.add_argument("--realtime-port", type=int, default=0, help="可选：同时启动 Realtime 假 WebSocket 上游端口")
     args = ap.parse_args()
+    if args.realtime_port:
+        start_realtime_thread(args.host, args.realtime_port)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"mock upstream listening on http://{args.host}:{args.port}", flush=True)
     try:

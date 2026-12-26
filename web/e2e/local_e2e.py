@@ -40,6 +40,23 @@ def free_port() -> int:
     return p
 
 
+def wait_tcp(port: int, timeout: float) -> None:
+    end = time.time() + timeout
+    last = None
+    while time.time() < end:
+        s = socket.socket()
+        s.settimeout(0.5)
+        try:
+            s.connect(("127.0.0.1", port))
+            s.close()
+            return
+        except Exception as e:  # noqa: BLE001
+            last = e
+            s.close()
+        time.sleep(0.25)
+    raise RuntimeError(f"等待本地端口 {port} 超时：{last}")
+
+
 def wait_http(url: str, timeout: float, proc: subprocess.Popen | None = None) -> None:
     end = time.time() + timeout
     last = None
@@ -109,6 +126,14 @@ def seed_agent_task(opener: urllib.request.OpenerDirector, base: str) -> None:
     raise RuntimeError("等待 E2E 智能体任务完成超时")
 
 
+def put_capability(opener: urllib.request.OpenerDirector, base: str, kind: str, payload: dict) -> None:
+    req = urllib.request.Request(base + "/api/capabilities/" + kind, data=json.dumps(payload).encode(),
+                                 method="PUT", headers={"Content-Type": "application/json", "Origin": base})
+    st, data = http_json(opener, req, timeout=15)
+    if st != 200:
+        raise RuntimeError(f"配置 E2E 能力 {kind} 失败：{st} {data}")
+
+
 def seed_chat_session(opener: urllib.request.OpenerDirector, base: str) -> None:
     req = urllib.request.Request(base + "/api/sessions", method="POST", data=b"{}",
                                  headers={"Content-Type": "application/json", "Origin": base})
@@ -136,7 +161,7 @@ def main() -> int:
 
     data_dir = Path(tempfile.mkdtemp(prefix="badseed-e2e-"))
     log_path = data_dir / "server.log"
-    port, mock_port = free_port(), free_port()
+    port, mock_port, realtime_port = free_port(), free_port(), free_port()
     base = f"http://127.0.0.1:{port}"
     secret = secrets.token_hex(24)
     env = os.environ.copy()
@@ -152,14 +177,17 @@ def main() -> int:
         "BS_UPSTREAM_BASE": f"http://127.0.0.1:{mock_port}/v1",
         "BS_UPSTREAM_KEY": "e2e-mock-key",
         "BS_SANDBOX_STRICT": "0",
+        "BS_ALLOW_LOCAL_RUNTIME": "1",
+        "BS_DEV_ALLOW_PRIVATE_MODELS": "1",
     })
     mock = srv = None
     logf = open(log_path, "wb")
     try:
-        print(f"[local-e2e] 启动假模型上游 :{mock_port}", flush=True)
-        mock = subprocess.Popen([sys.executable, str(HERE / "mock_upstream.py"), "--port", str(mock_port)],
+        print(f"[local-e2e] 启动假模型上游 :{mock_port}（Realtime :{realtime_port}）", flush=True)
+        mock = subprocess.Popen([sys.executable, str(HERE / "mock_upstream.py"), "--port", str(mock_port), "--realtime-port", str(realtime_port)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
         wait_http(f"http://127.0.0.1:{mock_port}/health", 15, mock)
+        wait_tcp(realtime_port, 15)
 
         print(f"[local-e2e] 启动临时 Badseed {base}", flush=True)
         srv = subprocess.Popen(["go", "run", "./cmd/badseed"], cwd=SERVER, env=env,
@@ -194,6 +222,12 @@ def main() -> int:
         write_workspace_file(opener, base, "outputs/e2e-report.md", "# E2E 工作区产物\n\n由本地 E2E 种子生成，用于验证产物动作。\n")
         seed_agent_task(opener, base)
         seed_chat_session(opener, base)
+        put_capability(opener, base, "image", {
+            "mode": "own", "base": f"http://127.0.0.1:{mock_port}/v1", "key": "e2e-image-key", "model": "mock-image-1",
+        })
+        put_capability(opener, base, "realtime", {
+            "mode": "own", "base": f"http://127.0.0.1:{realtime_port}/v1", "key": "e2e-realtime-key", "model": "mock-realtime", "voice": "alloy",
+        })
 
         if args.visual or args.visual_update:
             visual_env = os.environ.copy()
@@ -229,13 +263,28 @@ def main() -> int:
         print(proc.stdout[-6000:] if len(proc.stdout) > 6000 else proc.stdout, end="")
         if proc.stderr.strip():
             print(proc.stderr[-2000:], file=sys.stderr)
-        if proc.returncode != 0:
+        smoke_ok = proc.returncode == 0
+        if not smoke_ok:
             print(f"[local-e2e] smoke 失败（exit={proc.returncode}），服务日志尾部：", file=sys.stderr)
             try:
                 print(log_path.read_text(errors="replace")[-2500:], file=sys.stderr)
             except Exception:
                 pass
-        return proc.returncode
+
+        print("[local-e2e] 运行 web/e2e/multimodal_e2e.py（图片生成 + 实时语音）…", flush=True)
+        mm = subprocess.run([sys.executable, str(HERE / "multimodal_e2e.py")], cwd=WEB, env=smoke_env,
+                            text=True, capture_output=True, timeout=300)
+        print(mm.stdout[-6000:] if len(mm.stdout) > 6000 else mm.stdout, end="")
+        if mm.stderr.strip():
+            print(mm.stderr[-2000:], file=sys.stderr)
+        if mm.returncode != 0:
+            print(f"[local-e2e] multimodal 失败（exit={mm.returncode}），服务日志尾部：", file=sys.stderr)
+            try:
+                print(log_path.read_text(errors="replace")[-2500:], file=sys.stderr)
+            except Exception:
+                pass
+            return mm.returncode
+        return 0 if smoke_ok else proc.returncode
     finally:
         for p in (srv, mock):
             if p is not None and p.poll() is None:

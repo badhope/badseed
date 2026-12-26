@@ -35,6 +35,7 @@ var (
 
 // ConnSpec 是建立 SSH 连接需要的非敏感元信息。
 type ConnSpec struct {
+	Protocol      string // ssh（默认）| local
 	Host          string
 	Port          int
 	Username      string
@@ -43,6 +44,7 @@ type ConnSpec struct {
 	HostKeyType   string
 	Runtime       string // host | docker | wsl；空等价 host
 	RuntimeTarget string // Docker 容器名或 WSL 发行版名
+	LocalEndpoint string // 本机 Docker Engine API：unix:///... 或 tcp://127.0.0.1:2375
 }
 
 // NormalizeRemoteRoot 规范化远程根目录：必须是绝对 POSIX 路径，不允许控制字符。
@@ -141,17 +143,23 @@ type DialOptions struct {
 
 // Client 是一条已认证的 SSH/SFTP 连接，调用方负责 Close。
 type Client struct {
-	ssh           *ssh.Client
-	sftp          *sftp.Client
-	runtime       string // host | docker | wsl
-	runtimeTarget string
-	closeMu       sync.Mutex
-	closed        bool
+	ssh            *ssh.Client
+	sftp           *sftp.Client
+	runtime        string // host | docker | wsl
+	runtimeTarget  string
+	local          bool
+	dockerEndpoint string
+	dockerAPIV     string
+	closeMu        sync.Mutex
+	closed         bool
 }
 
 func (c *Client) SSH() *ssh.Client { return c.ssh }
 
 func Dial(ctx context.Context, spec ConnSpec, secret, passphrase string, opt DialOptions) (*Client, error) {
+	if strings.EqualFold(strings.TrimSpace(spec.Protocol), "local") {
+		return dialLocal(ctx, spec, opt)
+	}
 	if err := ValidateHostPort(spec.Host, spec.Port); err != nil {
 		return nil, err
 	}
@@ -251,6 +259,9 @@ func (c *Client) Close() error {
 		return nil
 	}
 	c.closed = true
+	if c.local {
+		return nil
+	}
 	if c.sftp != nil {
 		_ = c.sftp.Close()
 	}
@@ -265,6 +276,9 @@ func (c *Client) SFTP() (*sftp.Client, error) {
 	defer c.closeMu.Unlock()
 	if c.closed {
 		return nil, errors.New("连接已关闭")
+	}
+	if c.local {
+		return nil, errors.New("本机 Docker / WSL 连接使用执行模式，不支持 SFTP")
 	}
 	if c.sftp != nil {
 		return c.sftp, nil
@@ -547,6 +561,17 @@ func (c *Client) Exec(ctx context.Context, root, command string, timeout time.Du
 		timeout = 30 * time.Second
 	}
 	start := time.Now()
+	if c.local {
+		script := "cd -- " + shellQuote(nr) + " && " + command
+		res, lerr := c.runRuntimeScript(ctx, script, nil, MaxExecOutput, timeout)
+		if lerr != nil {
+			if errors.Is(lerr, context.DeadlineExceeded) {
+				return ExecResult{TimedOut: true, ExitCode: -1, DurationMS: time.Since(start).Milliseconds()}, nil
+			}
+			return ExecResult{}, lerr
+		}
+		return ExecResult{Stdout: string(res.Stdout), Stderr: res.Stderr, ExitCode: res.ExitCode, Truncated: res.Truncated, DurationMS: time.Since(start).Milliseconds()}, nil
+	}
 	sess, err := c.ssh.NewSession()
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("创建远程命令会话失败：%w", err)
@@ -620,19 +645,26 @@ func clampRemotePTYSize(cols, rows int) (int, int) {
 
 // PTYSession 是一条远程交互式终端会话；调用方读取输出、写入按键并按需调整窗口大小。
 type PTYSession struct {
-	sess      *ssh.Session
-	stdin     io.WriteCloser
-	stdout    io.Reader
-	client    *Client
-	closeOnce sync.Once
+	stdin      io.WriteCloser
+	stdout     io.Reader
+	resizeFn   func(cols, rows int) error
+	waitFn     func() error
+	exitCodeFn func(err error) int
+	closeFn    func() error
+	closeOnce  sync.Once
+	closeErr   error
 }
 
-func (c *Client) ptyCommand(root, command string) string {
+func ptyInnerCommand(command string) string {
 	inner := strings.TrimSpace(command)
 	if inner == "" {
 		inner = "if [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi"
 	}
-	return c.wrapRuntimeShell(root, inner, true)
+	return inner
+}
+
+func (c *Client) ptyCommand(root, command string) string {
+	return c.wrapRuntimeShell(root, ptyInnerCommand(command), true)
 }
 
 // StartPTY 在远程根目录启动一个带 PTY 的交互式 shell（或指定命令）。
@@ -642,6 +674,15 @@ func (c *Client) StartPTY(root, command string, cols, rows int) (*PTYSession, er
 		return nil, err
 	}
 	cols, rows = clampRemotePTYSize(cols, rows)
+	if c.local {
+		if c.runtime == "docker" {
+			return c.startDockerPTY(nr, command, cols, rows)
+		}
+		if c.runtime == "wsl" {
+			return c.startLocalWSLPTY(nr, command, cols, rows)
+		}
+		return nil, errors.New("本机协议只支持 Docker 容器或 WSL 运行环境")
+	}
 	sess, err := c.ssh.NewSession()
 	if err != nil {
 		return nil, fmt.Errorf("创建远程终端会话失败：%w", err)
@@ -669,21 +710,30 @@ func (c *Client) StartPTY(root, command string, cols, rows int) (*PTYSession, er
 		_ = sess.Close()
 		return nil, fmt.Errorf("启动远程终端失败：%w", err)
 	}
-	return &PTYSession{sess: sess, stdin: stdin, stdout: stdout, client: c}, nil
+	return &PTYSession{
+		stdin: stdin, stdout: stdout,
+		resizeFn: func(cols, rows int) error { return sess.WindowChange(rows, cols) },
+		waitFn:   func() error { return sess.Wait() },
+		exitCodeFn: func(err error) int {
+			return sshPTYExitCode(err)
+		},
+		closeFn: func() error {
+			var cerr error
+			if stdin != nil {
+				_ = stdin.Close()
+			}
+			if sess != nil {
+				cerr = sess.Close()
+			}
+			if c != nil {
+				_ = c.Close()
+			}
+			return cerr
+		},
+	}, nil
 }
 
-func (p *PTYSession) Read(b []byte) (int, error)  { return p.stdout.Read(b) }
-func (p *PTYSession) Write(b []byte) (int, error) { return p.stdin.Write(b) }
-
-func (p *PTYSession) Resize(cols, rows int) error {
-	cols, rows = clampRemotePTYSize(cols, rows)
-	return p.sess.WindowChange(rows, cols)
-}
-
-func (p *PTYSession) Wait() error { return p.sess.Wait() }
-
-// ExitCode 从 Wait 返回的错误中提取远程命令退出码。
-func (p *PTYSession) ExitCode(err error) int {
+func sshPTYExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
@@ -698,19 +748,38 @@ func (p *PTYSession) ExitCode(err error) int {
 	return -1
 }
 
-// Close 关闭终端会话与它独占的 SSH 连接。
+func (p *PTYSession) Read(b []byte) (int, error)  { return p.stdout.Read(b) }
+func (p *PTYSession) Write(b []byte) (int, error) { return p.stdin.Write(b) }
+
+func (p *PTYSession) Resize(cols, rows int) error {
+	cols, rows = clampRemotePTYSize(cols, rows)
+	if p.resizeFn != nil {
+		return p.resizeFn(cols, rows)
+	}
+	return nil
+}
+
+func (p *PTYSession) Wait() error {
+	if p.waitFn != nil {
+		return p.waitFn()
+	}
+	return nil
+}
+
+// ExitCode 从 Wait 返回的错误中提取远程命令退出码。
+func (p *PTYSession) ExitCode(err error) int {
+	if p.exitCodeFn != nil {
+		return p.exitCodeFn(err)
+	}
+	return sshPTYExitCode(err)
+}
+
+// Close 关闭终端会话及其独占连接。
 func (p *PTYSession) Close() error {
-	var err error
 	p.closeOnce.Do(func() {
-		if p.stdin != nil {
-			_ = p.stdin.Close()
-		}
-		if p.sess != nil {
-			err = p.sess.Close()
-		}
-		if p.client != nil {
-			_ = p.client.Close()
+		if p.closeFn != nil {
+			p.closeErr = p.closeFn()
 		}
 	})
-	return err
+	return p.closeErr
 }

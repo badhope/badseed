@@ -58,6 +58,9 @@ func (c *Client) runRuntimeScript(ctx context.Context, script string, stdin io.R
 	if stdoutLimit <= 0 {
 		stdoutLimit = 1 << 20
 	}
+	if c.local {
+		return c.runLocalRuntimeScript(ctx, script, stdin, stdoutLimit, timeout)
+	}
 	sess, err := c.ssh.NewSession()
 	if err != nil {
 		return runtimeRunResult{}, fmt.Errorf("创建远程执行会话失败：%w", err)

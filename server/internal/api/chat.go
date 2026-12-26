@@ -77,6 +77,16 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if strings.TrimSpace(in.ForceIntent) == "" {
+		if prompt, ok := stripImageCommand(in.Message); ok {
+			in.ForceIntent = "image"
+			in.Message = prompt
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(in.ForceIntent), "image") {
+		a.handleChatImage(w, r, u, in)
+		return
+	}
 	if len(in.Images) > 4 {
 		in.Images = in.Images[:4]
 	}

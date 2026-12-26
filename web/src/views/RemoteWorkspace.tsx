@@ -18,6 +18,7 @@ type Connection = {
   host_key_type: string
   runtime?: "host" | "docker" | "wsl"
   runtime_target?: string
+  local_endpoint?: string
   default_root: string
   last_test_at?: number
   last_ok: boolean
@@ -69,6 +70,7 @@ type ExecResult = {
 
 type ConnForm = {
   name: string
+  protocol: "ssh" | "local"
   host: string
   port: string
   username: string
@@ -79,12 +81,22 @@ type ConnForm = {
   host_key_type: string
   runtime: "host" | "docker" | "wsl"
   runtime_target: string
+  local_endpoint: string
   default_root: string
 }
 
 const EMPTY_FORM: ConnForm = {
-  name: "", host: "", port: "22", username: "", auth_type: "password", secret: "", passphrase: "",
-  host_key_fingerprint: "", host_key_type: "", runtime: "host", runtime_target: "", default_root: "",
+  name: "", protocol: "ssh", host: "", port: "22", username: "", auth_type: "password", secret: "", passphrase: "",
+  host_key_fingerprint: "", host_key_type: "", runtime: "host", runtime_target: "", local_endpoint: "", default_root: "",
+}
+
+function connSummary(c: Connection) {
+  if (c.protocol === "local") {
+    const env = c.runtime === "wsl" ? `本机 WSL ${c.runtime_target || ""}` : `本机 Docker ${c.runtime_target || ""}`
+    return `${env}${c.runtime === "docker" && c.local_endpoint ? ` · ${c.local_endpoint}` : ""}`
+  }
+  const env = c.runtime === "docker" ? `Docker 容器 ${c.runtime_target}` : c.runtime === "wsl" ? `WSL ${c.runtime_target}` : "直接 SSH 主机"
+  return `${c.username}@${c.host}:${c.port} · ${env} · ${c.auth_type === "key" ? "SSH 私钥" : "密码"} · ${c.has_secret ? "凭据已加密保存" : "缺少凭据"}`
 }
 
 function fmtTime(ts?: number) {
@@ -145,6 +157,7 @@ function SyncSummary({ result }: { result: SyncResult }) {
 
 export function RemoteWorkspace() {
   const [connections, setConnections] = useState<Connection[]>([])
+  const [localEnabled, setLocalEnabled] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState("")
@@ -197,12 +210,13 @@ export function RemoteWorkspace() {
     setPageError("")
     try {
       const [c, p] = await Promise.all([
-        api<{ connections: Connection[] }>("/api/remote/connections"),
+        api<{ connections: Connection[]; local_enabled?: boolean }>("/api/remote/connections"),
         api<{ projects: Project[] }>("/api/projects"),
       ])
       const conns = c.connections || []
       const projs = p.projects || []
       setConnections(conns)
+      setLocalEnabled(!!c.local_enabled)
       setProjects(projs)
       setSelectedProjectId((prev) => {
         const next = projs.some((x) => x.id === prev) ? prev : (projs.find((x) => x.remote_connection_id)?.id || projs[0]?.id || "")
@@ -285,8 +299,9 @@ export function RemoteWorkspace() {
 
   const refreshConnections = async () => {
     try {
-      const c = await api<{ connections: Connection[] }>("/api/remote/connections")
+      const c = await api<{ connections: Connection[]; local_enabled?: boolean }>("/api/remote/connections")
       setConnections(c.connections || [])
+      setLocalEnabled(!!c.local_enabled)
     } catch { /* 保留旧列表 */ }
   }
   const refreshProjects = async (preferId?: string) => {
@@ -307,13 +322,15 @@ export function RemoteWorkspace() {
 
   const openEditConn = (c: Connection) => {
     setEditingId(c.id)
+    const isLocal = c.protocol === "local"
     setForm({
-      name: c.name, host: c.host, port: String(c.port), username: c.username, auth_type: c.auth_type,
+      name: c.name, protocol: isLocal ? "local" : "ssh", host: c.host, port: String(c.port || 22), username: c.username, auth_type: c.auth_type,
       secret: "", passphrase: "", host_key_fingerprint: c.host_key_fingerprint, host_key_type: c.host_key_type,
-      runtime: c.runtime || "host", runtime_target: c.runtime_target || "", default_root: c.default_root || "",
+      runtime: isLocal ? (c.runtime === "wsl" ? "wsl" : "docker") : (c.runtime || "host"),
+      runtime_target: c.runtime_target || "", local_endpoint: c.local_endpoint || "", default_root: c.default_root || "",
     })
     setFormError("")
-    setProbeHint("已载入已保存的主机指纹；如更换了主机地址/端口/用户，请重新探测指纹。凭据留空表示沿用已保存值。")
+    setProbeHint(isLocal ? "" : "已载入已保存的主机指纹；如更换了主机地址/端口/用户，请重新探测指纹。凭据留空表示沿用已保存值。")
     setFormOpen(true)
   }
 
@@ -340,21 +357,36 @@ export function RemoteWorkspace() {
   const saveConn = async (e: FormEvent) => {
     e.preventDefault()
     setFormError("")
-    if (!form.host.trim()) { setFormError("请填写主机地址"); return }
-    if (!form.username.trim()) { setFormError("请填写 SSH 用户名"); return }
-    if (!editingId && !form.secret.trim()) { setFormError(form.auth_type === "key" ? "请填写 SSH 私钥" : "请填写 SSH 密码"); return }
-    const port = Number(form.port || "22")
-    if (!Number.isInteger(port) || port < 1 || port > 65535) { setFormError("端口必须在 1-65535 之间"); return }
-    if (form.runtime !== "host" && !form.runtime_target.trim()) {
-      setFormError(form.runtime === "docker" ? "请填写 Docker 容器名" : "请填写 WSL 发行版名称")
-      return
-    }
-    const body = {
-      name: form.name.trim() || form.host.trim(), protocol: "ssh", host: form.host.trim(), port, username: form.username.trim(),
-      auth_type: form.auth_type, secret: form.secret, passphrase: form.passphrase,
-      host_key_fingerprint: form.host_key_fingerprint.trim(), host_key_type: form.host_key_type,
-      runtime: form.runtime, runtime_target: form.runtime === "host" ? "" : form.runtime_target.trim(),
-      default_root: form.default_root.trim(),
+    const isLocal = form.protocol === "local"
+    let body: Record<string, unknown>
+    if (isLocal) {
+      if (!localEnabled) { setFormError("当前账号未开启本机 Docker / WSL 传输权限，请由管理员账号或服务端开启 BS_ALLOW_LOCAL_RUNTIME=1 后使用"); return }
+      if (form.runtime === "host") { setFormError("本机连接只支持 Docker 容器或 WSL 运行环境"); return }
+      if (!form.runtime_target.trim()) {
+        setFormError(form.runtime === "docker" ? "请填写 Docker 容器名" : "请填写 WSL 发行版名称")
+        return
+      }
+      body = {
+        name: form.name.trim(), protocol: "local", runtime: form.runtime, runtime_target: form.runtime_target.trim(),
+        local_endpoint: form.runtime === "docker" ? form.local_endpoint.trim() : "", default_root: form.default_root.trim(),
+      }
+    } else {
+      if (!form.host.trim()) { setFormError("请填写主机地址"); return }
+      if (!form.username.trim()) { setFormError("请填写 SSH 用户名"); return }
+      if (!editingId && !form.secret.trim()) { setFormError(form.auth_type === "key" ? "请填写 SSH 私钥" : "请填写 SSH 密码"); return }
+      const port = Number(form.port || "22")
+      if (!Number.isInteger(port) || port < 1 || port > 65535) { setFormError("端口必须在 1-65535 之间"); return }
+      if (form.runtime !== "host" && !form.runtime_target.trim()) {
+        setFormError(form.runtime === "docker" ? "请填写 Docker 容器名" : "请填写 WSL 发行版名称")
+        return
+      }
+      body = {
+        name: form.name.trim() || form.host.trim(), protocol: "ssh", host: form.host.trim(), port, username: form.username.trim(),
+        auth_type: form.auth_type, secret: form.secret, passphrase: form.passphrase,
+        host_key_fingerprint: form.host_key_fingerprint.trim(), host_key_type: form.host_key_type,
+        runtime: form.runtime, runtime_target: form.runtime === "host" ? "" : form.runtime_target.trim(),
+        default_root: form.default_root.trim(),
+      }
     }
     setFormBusy("save")
     try {
@@ -363,7 +395,7 @@ export function RemoteWorkspace() {
         : await api<{ connection: Connection }>("/api/remote/connections", { method: "POST", body: JSON.stringify(body) })
       await refreshConnections()
       setFormOpen(false)
-      setNotice(`已${editingId ? "更新" : "保存"}远程连接「${d.connection.name}」，并验证连接成功`)
+      setNotice(`已${editingId ? "更新" : "保存"}${d.connection.protocol === "local" ? "本机" : "远程"}连接「${d.connection.name}」，并验证连接成功`)
       setEditingId("")
       setForm(EMPTY_FORM)
     } catch (e) {
@@ -673,15 +705,63 @@ export function RemoteWorkspace() {
               {formOpen && (
                 <form className="remote-form" onSubmit={(e) => void saveConn(e)}>
                   <div className="spread remote-form-head">
-                    <strong>{editingId ? "编辑 SSH 连接" : "新建 SSH 连接"}</strong>
+                    <strong>{editingId ? (form.protocol === "local" ? "编辑本机运行环境" : "编辑 SSH 连接") : (form.protocol === "local" ? "新建本机运行环境" : "新建 SSH 连接")}</strong>
                     <button type="button" className="btn small ghost" onClick={() => { setFormOpen(false); setFormError(""); setProbeHint("") }}>收起</button>
                   </div>
                   {formError && <div className="error-bar" role="alert">{formError}</div>}
                   <div className="remote-form-grid">
                     <div className="field">
-                      <label htmlFor="rc-name">名称</label>
-                      <input id="rc-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="例如 我的云服务器" maxLength={40} />
+                      <label htmlFor="rc-protocol">连接方式</label>
+                      <select id="rc-protocol" className="input" value={form.protocol} onChange={(e) => {
+                        const protocol = e.target.value as "ssh" | "local"
+                        setFormError("")
+                        setProbeHint("")
+                        if (protocol === "local") {
+                          setForm((f) => ({ ...f, protocol, runtime: f.runtime === "host" ? "docker" : f.runtime, host_key_fingerprint: "", host_key_type: "" }))
+                        } else {
+                          setForm((f) => ({ ...f, protocol, runtime: "host", runtime_target: "" }))
+                        }
+                      }}>
+                        <option value="ssh">SSH 远程主机</option>
+                        <option value="local" disabled={!localEnabled}>本机 Docker / WSL{localEnabled ? "" : "（需管理员权限）"}</option>
+                      </select>
                     </div>
+                    <div className="field">
+                      <label htmlFor="rc-name">名称</label>
+                      <input id="rc-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={form.protocol === "local" ? "例如 本机 Docker 项目" : "例如 我的云服务器"} maxLength={40} />
+                    </div>
+                    {form.protocol === "local" && (
+                      <>
+                        <div className="field">
+                          <label htmlFor="rc-runtime">本机运行环境</label>
+                          <select id="rc-runtime" className="input" value={form.runtime === "wsl" ? "wsl" : "docker"} onChange={(e) => setForm({ ...form, runtime: e.target.value as "docker" | "wsl", runtime_target: "", local_endpoint: e.target.value === "docker" ? form.local_endpoint : "" })}>
+                            <option value="docker">Docker 容器（本机 Docker Engine）</option>
+                            <option value="wsl">WSL 发行版（本机 wsl.exe）</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="rc-runtime-target">{form.runtime === "wsl" ? "WSL 发行版名称" : "Docker 容器名或 ID"}</label>
+                          <input id="rc-runtime-target" className="input" value={form.runtime_target} onChange={(e) => setForm({ ...form, runtime_target: e.target.value })} placeholder={form.runtime === "wsl" ? "例如 Ubuntu-22.04" : "例如 my-app"} spellCheck={false} />
+                        </div>
+                        {form.runtime === "docker" && (
+                          <div className="field remote-span-2">
+                            <label htmlFor="rc-local-endpoint">Docker Engine 地址（可选）</label>
+                            <input id="rc-local-endpoint" className="input" value={form.local_endpoint} onChange={(e) => setForm({ ...form, local_endpoint: e.target.value })} placeholder="留空用 unix:///var/run/docker.sock，或 tcp://127.0.0.1:2375" spellCheck={false} />
+                          </div>
+                        )}
+                        <div className="field">
+                          <label htmlFor="rc-root">{form.runtime === "docker" ? "容器内默认根目录（可选）" : "WSL 内默认根目录（可选）"}</label>
+                          <input id="rc-root" className="input" value={form.default_root} onChange={(e) => setForm({ ...form, default_root: e.target.value })} placeholder="/home/user/app" />
+                        </div>
+                        <div className="small muted remote-span-2 remote-runtime-hint">
+                          <strong>本机直连：</strong>{form.runtime === "docker" ? "直接调用本机 Docker Engine API 在容器内执行命令、读写文件、开终端与同步；地址仅允许 unix socket 或 127.0.0.1 回环 TCP。" : "直接通过本机 wsl.exe 在指定发行版内执行命令、读写文件、开终端与同步，不需要开启 SSH 服务。"}
+                          {" "}命令在 Badseed 所在机器执行，目前仅管理员可使用；保存前会真实验证容器/发行版是否存在。
+                        </div>
+                        {!localEnabled && <div className="small remote-span-2 remote-err-line">当前账号没有本机运行权限；请使用管理员账号，或由服务端设置 BS_ALLOW_LOCAL_RUNTIME=1。</div>}
+                      </>
+                    )}
+                    {form.protocol === "ssh" && (
+                      <>
                     <div className="field">
                       <label htmlFor="rc-host">主机地址</label>
                       <input id="rc-host" className="input" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value, host_key_fingerprint: editingId ? form.host_key_fingerprint : "", host_key_type: editingId ? form.host_key_type : "" })} placeholder="IP 或域名" autoComplete="off" />
@@ -750,6 +830,8 @@ export function RemoteWorkspace() {
                       {probeHint && <p className="small remote-probe-hint">{probeHint}</p>}
                       <p className="small muted remote-hint">首次必须核对指纹后才允许保存；以后每次连接都会严格比对，主机变化会直接中止。</p>
                     </div>
+                      </>
+                    )}
                   </div>
                   <div className="row">
                     <button type="submit" className="btn primary" disabled={formBusy === "save"}><Check size={14} /> {formBusy === "save" ? "验证连接中…" : "保存并测试连接"}</button>
@@ -759,7 +841,7 @@ export function RemoteWorkspace() {
               )}
 
               {connections.length === 0 ? (
-                <div className="empty">还没有远程连接。点击「新建连接」填入 SSH 信息，探测并核对主机指纹后即可保存。</div>
+                <div className="empty">还没有远程连接。点击「新建连接」填写 SSH 主机信息（或使用管理员账号添加本机 Docker / WSL 运行环境），验证通过后即可保存。</div>
               ) : (
                 <div className="remote-conn-list">
                   {connections.map((c) => (
@@ -772,9 +854,11 @@ export function RemoteWorkspace() {
                           {!!c.project_count && <span className="badge">{c.project_count} 个项目</span>}
                         </div>
                         <div className="small muted remote-conn-meta">
-                          {c.username}@{c.host}:{c.port} · {c.runtime === "docker" ? `Docker 容器 ${c.runtime_target}` : c.runtime === "wsl" ? `WSL ${c.runtime_target}` : "直接 SSH 主机"} · {c.auth_type === "key" ? "SSH 私钥" : "密码"} · {c.has_secret ? "凭据已加密保存" : "缺少凭据"}
+                          {connSummary(c)}
                         </div>
-                        <div className="small muted remote-conn-fp" title={c.host_key_fingerprint}>指纹 {c.host_key_fingerprint}</div>
+                        {c.protocol === "local"
+                          ? <div className="small muted remote-conn-fp">本机直连 · 命令在 Badseed 所在机器执行 · 无需 SSH 凭据</div>
+                          : <div className="small muted remote-conn-fp" title={c.host_key_fingerprint}>指纹 {c.host_key_fingerprint}</div>}
                         {c.last_error && <div className="small remote-err-line">{c.last_error}</div>}
                         {connTestMsg[c.id] && <div className="small remote-test-msg">{connTestMsg[c.id]}</div>}
                       </div>
@@ -813,7 +897,7 @@ export function RemoteWorkspace() {
                           <span className="remote-bound-icon"><Check size={14} /></span>
                           <div className="remote-bound-info">
                             <strong>{selectedConn ? selectedConn.name : "连接已删除"}</strong>
-                            <span className="small muted">{selectedConn ? `${selectedConn.username}@${selectedConn.host}:${selectedConn.port}` : ""}</span>
+                            <span className="small muted">{selectedConn ? (selectedConn.protocol === "local" ? connSummary(selectedConn) : `${selectedConn.username}@${selectedConn.host}:${selectedConn.port}`) : ""}</span>
                           </div>
                           <div className="row">
                             <button type="button" className="btn small" onClick={startBind}><Pencil size={13} /> 修改绑定</button>
@@ -844,7 +928,7 @@ export function RemoteWorkspace() {
                             if (c?.default_root) setBindRoot(c.default_root)
                           }}>
                             <option value="">请选择连接</option>
-                            {connections.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.host}）</option>)}
+                            {connections.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.protocol === "local" ? connSummary(c) : c.host}）</option>)}
                           </select>
                         </div>
                         <div className="field">

@@ -70,6 +70,7 @@ type Config struct {
 	BackupMaxAgeHours   int           // 备份过期阈值，默认 30 小时
 	UploadRetentionDays int           // 未被任何会话/知识库/试卷/记忆引用的上传文件清理天数，0=不自动清理，默认 30
 	FileQuotaMB         int           // 每个用户的上传空间配额（MB），默认 1024
+	AllowLocalRuntime   bool          // 允许非管理员账号创建本机 Docker/WSL 连接（本地调试/E2E 用）
 }
 
 func Load() Config {
@@ -132,6 +133,7 @@ func Load() Config {
 	if c.FileQuotaMB <= 0 {
 		c.FileQuotaMB = 1024
 	}
+	c.AllowLocalRuntime = env("BS_ALLOW_LOCAL_RUNTIME", "0") == "1"
 	rawProbes := append(envList("BS_ALERT_PROBE_URLS"), envList("BS_TUNNEL_URL")...)
 	if len(rawProbes) == 0 && c.PublicURL != "" {
 		rawProbes = append(rawProbes, c.PublicURL)

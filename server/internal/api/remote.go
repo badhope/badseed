@@ -31,15 +31,33 @@ type remoteConnInput struct {
 	HostKeyType   string `json:"host_key_type"`
 	Runtime       string `json:"runtime"`
 	RuntimeTarget string `json:"runtime_target"`
+	LocalEndpoint string `json:"local_endpoint"`
 	DefaultRoot   string `json:"default_root"`
 }
 
 func remoteSpecOf(c store.RemoteConnection) remote.ConnSpec {
 	return remote.ConnSpec{
-		Host: c.Host, Port: c.Port, Username: c.Username, AuthType: c.AuthType,
+		Protocol: c.Protocol,
+		Host:     c.Host, Port: c.Port, Username: c.Username, AuthType: c.AuthType,
 		HostKey: c.HostKey, HostKeyType: c.HostKeyType,
-		Runtime: c.Runtime, RuntimeTarget: c.RuntimeTarget,
+		Runtime: c.Runtime, RuntimeTarget: c.RuntimeTarget, LocalEndpoint: c.LocalEndpoint,
 	}
+}
+
+// localRuntimeAllowed 本机 Docker/WSL 连接会在 Badseed 所在机器执行命令，只允许管理员或显式开启服务端开关时使用。
+func (a *API) localRuntimeAllowed(u store.User) bool {
+	if a.cfg.AllowLocalRuntime {
+		return true
+	}
+	row, err := a.st.GetUserByID(u.ID)
+	return err == nil && row.Role == "admin"
+}
+
+func remoteAuditTarget(c store.RemoteConnection) string {
+	if c.Protocol == "local" {
+		return fmt.Sprintf("local %s %s", c.Runtime, c.RuntimeTarget)
+	}
+	return fmt.Sprintf("%s@%s:%d", c.Username, c.Host, c.Port)
 }
 
 func (a *API) remoteDial(ctx context.Context, c store.RemoteConnection) (*remote.Client, error) {
@@ -67,12 +85,56 @@ func writeRemoteDialError(w http.ResponseWriter, err error) {
 
 func validateRemoteInput(in *remoteConnInput, creating bool) error {
 	in.Name = strings.TrimSpace(in.Name)
-	in.Protocol = strings.TrimSpace(in.Protocol)
+	in.Protocol = strings.ToLower(strings.TrimSpace(in.Protocol))
 	if in.Protocol == "" {
 		in.Protocol = "ssh"
 	}
-	if in.Protocol != "ssh" {
-		return errors.New("当前支持 SSH 连接；Docker / WSL 工作区可连接到宿主机后通过远程命令操作（独立协议将在后续版本接入）")
+	if in.Protocol != "ssh" && in.Protocol != "local" {
+		return errors.New("连接协议只支持 SSH（远程主机）或 local（本机 Docker / WSL）")
+	}
+	if in.Protocol == "local" {
+		if in.Name == "" {
+			in.Name = strings.TrimSpace(in.RuntimeTarget)
+			if in.Name == "" {
+				in.Name = "本机运行环境"
+			}
+		}
+		if len([]rune(in.Name)) > 40 {
+			return errors.New("连接名称最多 40 字")
+		}
+		in.Runtime = strings.ToLower(strings.TrimSpace(in.Runtime))
+		in.RuntimeTarget = strings.TrimSpace(in.RuntimeTarget)
+		switch in.Runtime {
+		case "docker":
+			if !dockerTargetRe.MatchString(in.RuntimeTarget) {
+				return errors.New("Docker 容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
+			}
+			ep, err := remote.NormalizeDockerEndpoint(in.LocalEndpoint)
+			if err != nil {
+				return err
+			}
+			in.LocalEndpoint = ep
+		case "wsl":
+			if in.RuntimeTarget == "" || len([]rune(in.RuntimeTarget)) > 64 || strings.ContainsAny(in.RuntimeTarget, "\x00\r\n") {
+				return errors.New("请填写 WSL 发行版名称（例如 Ubuntu-22.04，最多 64 字）")
+			}
+			in.LocalEndpoint = ""
+		case "host":
+			return errors.New("本机连接只支持 Docker 容器或 WSL 运行环境；直接本机目录请使用工作区")
+		default:
+			return errors.New("本机运行环境只支持 Docker 容器或 WSL 发行版")
+		}
+		if in.DefaultRoot != "" {
+			root, err := remote.NormalizeRemoteRoot(in.DefaultRoot)
+			if err != nil {
+				return err
+			}
+			in.DefaultRoot = root
+		}
+		in.Host, in.Port, in.Username = "", 0, ""
+		in.AuthType, in.Secret, in.Passphrase = "password", "", ""
+		in.HostKey, in.HostKeyType = "", ""
+		return nil
 	}
 	if in.Name == "" {
 		in.Name = strings.TrimSpace(in.Host)
@@ -176,7 +238,7 @@ func (a *API) handleListRemoteConnections(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, "加载远程连接失败")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"connections": list, "protocols": []string{"ssh"}})
+	writeJSON(w, 200, map[string]any{"connections": list, "protocols": []string{"ssh", "local"}, "local_enabled": a.localRuntimeAllowed(u)})
 }
 
 func (a *API) handleCreateRemoteConnection(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -189,7 +251,11 @@ func (a *API) handleCreateRemoteConnection(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if in.HostKey == "" {
+	if in.Protocol == "local" && !a.localRuntimeAllowed(u) {
+		writeErr(w, 403, "本机 Docker / WSL 传输只允许管理员使用；可由服务端显式开启 BS_ALLOW_LOCAL_RUNTIME=1")
+		return
+	}
+	if in.Protocol != "local" && in.HostKey == "" {
 		fp, kt, err := remote.ProbeHostKey(r.Context(), in.Host, in.Port, 8*time.Second)
 		if err != nil {
 			writeErr(w, 502, "探测主机指纹失败："+err.Error())
@@ -216,7 +282,7 @@ func (a *API) handleCreateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	c := store.RemoteConnection{
 		UserID: u.ID, Name: in.Name, Protocol: in.Protocol, Host: in.Host, Port: in.Port,
 		Username: in.Username, AuthType: in.AuthType, SecretCipher: secretCipher, PassphraseCipher: passCipher,
-		HostKey: in.HostKey, HostKeyType: in.HostKeyType, Runtime: in.Runtime, RuntimeTarget: in.RuntimeTarget, DefaultRoot: in.DefaultRoot,
+		HostKey: in.HostKey, HostKeyType: in.HostKeyType, Runtime: in.Runtime, RuntimeTarget: in.RuntimeTarget, LocalEndpoint: in.LocalEndpoint, DefaultRoot: in.DefaultRoot,
 	}
 	// 保存前先真正建立一次连接，确保地址、凭据和主机指纹都可用。
 	client, derr := a.remoteDial(r.Context(), c)
@@ -232,7 +298,7 @@ func (a *API) handleCreateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	}
 	_ = a.st.SetRemoteConnectionTest(u.ID, saved.ID, true, "")
 	saved, _ = a.st.GetRemoteConnection(u.ID, saved.ID)
-	a.audit(u, "remote.create", saved.ID, fmt.Sprintf("%s@%s:%d", saved.Username, saved.Host, saved.Port))
+	a.audit(u, "remote.create", saved.ID, remoteAuditTarget(saved))
 	writeJSON(w, 200, map[string]any{"connection": saved})
 }
 
@@ -272,43 +338,55 @@ func (a *API) handleUpdateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	if strings.TrimSpace(in.RuntimeTarget) == "" && in.Runtime == old.Runtime {
 		in.RuntimeTarget = old.RuntimeTarget
 	}
+	if strings.TrimSpace(in.LocalEndpoint) == "" && strings.EqualFold(in.Protocol, "local") && old.Protocol == "local" && in.Runtime == old.Runtime {
+		in.LocalEndpoint = old.LocalEndpoint
+	}
 	if err := validateRemoteInput(&in, false); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if in.AuthType != old.AuthType && strings.TrimSpace(in.Secret) == "" {
-		writeErr(w, 400, "切换认证方式需要重新填写凭据")
+	if in.Protocol == "local" && !a.localRuntimeAllowed(u) {
+		writeErr(w, 403, "本机 Docker / WSL 传输只允许管理员使用；可由服务端显式开启 BS_ALLOW_LOCAL_RUNTIME=1")
 		return
-	}
-	if (in.Host != old.Host || in.Port != old.Port || in.Username != old.Username) && in.HostKey == "" {
-		writeErr(w, 400, "更换主机地址/端口/用户后需要重新探测并确认主机指纹")
-		return
-	}
-	if in.HostKey == "" {
-		in.HostKey, in.HostKeyType = old.HostKey, old.HostKeyType
 	}
 	secretCipher := old.SecretCipher
-	if strings.TrimSpace(in.Secret) != "" {
-		secretCipher, err = remote.EncryptSecret(a.cfg.Secret, in.Secret)
-		if err != nil {
-			writeErr(w, 500, err.Error())
+	passCipher := old.PassphraseCipher
+	if in.Protocol == "local" {
+		secretCipher, passCipher = "", ""
+		in.HostKey, in.HostKeyType = "", ""
+	} else {
+		if in.AuthType != old.AuthType && strings.TrimSpace(in.Secret) == "" {
+			writeErr(w, 400, "切换认证方式需要重新填写凭据")
 			return
 		}
-	}
-	passCipher := old.PassphraseCipher
-	if in.AuthType == "password" {
-		passCipher = ""
-	} else if strings.TrimSpace(in.Passphrase) != "" {
-		passCipher, err = remote.EncryptSecret(a.cfg.Secret, in.Passphrase)
-		if err != nil {
-			writeErr(w, 500, err.Error())
+		if (in.Host != old.Host || in.Port != old.Port || in.Username != old.Username) && in.HostKey == "" {
+			writeErr(w, 400, "更换主机地址/端口/用户后需要重新探测并确认主机指纹")
 			return
+		}
+		if in.HostKey == "" {
+			in.HostKey, in.HostKeyType = old.HostKey, old.HostKeyType
+		}
+		if strings.TrimSpace(in.Secret) != "" {
+			secretCipher, err = remote.EncryptSecret(a.cfg.Secret, in.Secret)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+		}
+		if in.AuthType == "password" {
+			passCipher = ""
+		} else if strings.TrimSpace(in.Passphrase) != "" {
+			passCipher, err = remote.EncryptSecret(a.cfg.Secret, in.Passphrase)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
 		}
 	}
 	c := old
 	c.Name, c.Protocol, c.Host, c.Port, c.Username, c.AuthType = in.Name, in.Protocol, in.Host, in.Port, in.Username, in.AuthType
 	c.SecretCipher, c.PassphraseCipher, c.HostKey, c.HostKeyType = secretCipher, passCipher, in.HostKey, in.HostKeyType
-	c.Runtime, c.RuntimeTarget, c.DefaultRoot = in.Runtime, in.RuntimeTarget, in.DefaultRoot
+	c.Runtime, c.RuntimeTarget, c.LocalEndpoint, c.DefaultRoot = in.Runtime, in.RuntimeTarget, in.LocalEndpoint, in.DefaultRoot
 	client, derr := a.remoteDial(r.Context(), c)
 	if derr != nil {
 		writeRemoteDialError(w, derr)
@@ -322,7 +400,7 @@ func (a *API) handleUpdateRemoteConnection(w http.ResponseWriter, r *http.Reques
 	}
 	_ = a.st.SetRemoteConnectionTest(u.ID, updated.ID, true, "")
 	updated, _ = a.st.GetRemoteConnection(u.ID, updated.ID)
-	a.audit(u, "remote.update", updated.ID, fmt.Sprintf("%s@%s:%d", updated.Username, updated.Host, updated.Port))
+	a.audit(u, "remote.update", updated.ID, remoteAuditTarget(updated))
 	writeJSON(w, 200, map[string]any{"connection": updated})
 }
 
@@ -341,7 +419,7 @@ func (a *API) handleDeleteRemoteConnection(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 404, "远程连接不存在")
 		return
 	}
-	a.audit(u, "remote.delete", id, fmt.Sprintf("%s@%s:%d", c.Username, c.Host, c.Port))
+	a.audit(u, "remote.delete", id, remoteAuditTarget(c))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -354,6 +432,10 @@ func (a *API) handleTestRemoteConnection(w http.ResponseWriter, r *http.Request,
 	c, err := a.st.GetRemoteConnection(u.ID, id)
 	if err != nil {
 		writeErr(w, 404, "远程连接不存在")
+		return
+	}
+	if c.Protocol == "local" && !a.localRuntimeAllowed(u) {
+		writeErr(w, 403, "本机 Docker / WSL 传输只允许管理员使用")
 		return
 	}
 	start := time.Now()
@@ -399,8 +481,13 @@ func (a *API) handleSetProjectRemote(w http.ResponseWriter, r *http.Request, u s
 			writeErr(w, 400, "旧共享工作区项目不能绑定远程目录；请先新建一个独立项目再绑定")
 			return
 		}
-		if _, err := a.st.GetRemoteConnection(u.ID, connID); err != nil {
+		conn, cerr := a.st.GetRemoteConnection(u.ID, connID)
+		if cerr != nil {
 			writeErr(w, 400, "远程连接不存在")
+			return
+		}
+		if conn.Protocol == "local" && !a.localRuntimeAllowed(u) {
+			writeErr(w, 403, "本机 Docker / WSL 传输只允许管理员使用")
 			return
 		}
 		root, err = remote.NormalizeRemoteRoot(in.RemoteRoot)
@@ -432,6 +519,10 @@ func (a *API) loadRemoteProject(w http.ResponseWriter, r *http.Request, u store.
 	if err != nil {
 		writeErr(w, 400, "项目绑定的远程连接不存在")
 		return p, store.RemoteConnection{}, nil, false
+	}
+	if conn.Protocol == "local" && !a.localRuntimeAllowed(u) {
+		writeErr(w, 403, "本机 Docker / WSL 传输只允许管理员使用")
+		return p, conn, nil, false
 	}
 	client, derr := a.remoteDial(r.Context(), conn)
 	if derr != nil {

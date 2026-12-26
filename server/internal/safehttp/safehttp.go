@@ -68,40 +68,44 @@ func NewModelClient(timeout time.Duration) *http.Client {
 	return newClient(timeout, header)
 }
 
-func newClient(timeout, header time.Duration) *http.Client {
+// DialPublic 解析并校验目标地址后拨号，拒绝内网/保留地址与非 80/443 端口；
+// 可供 WebSocket 等非 http.Client 链路复用同一套 SSRF 防护。
+func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if port != "80" && port != "443" {
+		return nil, fmt.Errorf("仅允许访问 80/443 端口")
+	}
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("域名解析失败")
+	}
+	for _, ip := range ips {
+		if blocked(ip) {
+			return nil, errors.New("不允许访问内网或保留地址")
+		}
+	}
+	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+}
+
+func newClient(timeout, header time.Duration) *http.Client {
 	tr := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			if port != "80" && port != "443" {
-				return nil, fmt.Errorf("仅允许访问 80/443 端口")
-			}
-			var ips []net.IP
-			if ip := net.ParseIP(host); ip != nil {
-				ips = []net.IP{ip}
-			} else {
-				addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-				if err != nil {
-					return nil, err
-				}
-				for _, a := range addrs {
-					ips = append(ips, a.IP)
-				}
-			}
-			if len(ips) == 0 {
-				return nil, errors.New("域名解析失败")
-			}
-			for _, ip := range ips {
-				if blocked(ip) {
-					return nil, errors.New("不允许访问内网或保留地址")
-				}
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
-		},
+		Proxy:                 nil,
+		DialContext:           DialPublic,
 		TLSHandshakeTimeout:   8 * time.Second,
 		ResponseHeaderTimeout: header,
 		ExpectContinueTimeout: time.Second,

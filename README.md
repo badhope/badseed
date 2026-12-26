@@ -29,15 +29,15 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.21.1`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.22.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
 大多数“AI 助手”停留在聊天框：回答完就结束，文件、任务、资料和提醒散落在不同页面。Badseed 把「一次对话」继续推进成「可执行的工作」：
 
 - **对话不是终点**：回答可以存进笔记、带进工作区继续执行、分享成只读页、导出，或作为上下文继续追问。
-- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；**远程工作区**通过 SSH 接入服务器目录（AES-256-GCM 加密凭据、主机指纹固定校验、SFTP 浏览/编辑/拉取推送、冲突保护、远程命令、交互式 PTY 终端与端口预览），支持直接 SSH 主机、经 SSH 宿主接入的 Docker 容器与 WSL 发行版；拉取后复用本地索引、检索与统一会话；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
-- **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
+- **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；**远程工作区**通过 SSH 接入服务器目录（AES-256-GCM 加密凭据、主机指纹固定校验、SFTP 浏览/编辑/拉取推送、冲突保护、远程命令、交互式 PTY 终端与端口预览），支持直接 SSH 主机、经 SSH 宿主接入的 Docker 容器与 WSL 发行版，并可用本机 Docker Engine API 直连（unix socket / 127.0.0.1 回环）或本机 WSL 传输（仅管理员或显式开关，复用同一套连接/绑定/文件/同步/PTY/智能体 `remote` 工具）；拉取后复用本地索引、检索与统一会话；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
+- **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成、图片生成（`/images/generations`）与实时语音对话（Realtime WebSocket）都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
 - **手机和电脑都当主力**：响应式布局、抽屉导航、44px 触控目标、PWA 离线阅读最近对话、断网补发队列。
 - **开源自托管**：Go + SQLite 单二进制，前端静态构建，一个数据目录就能跑；适合放到自己的服务器或 NAS。
@@ -46,7 +46,7 @@
 
 | 模块 | 你能做什么 |
 | --- | --- |
-| 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料 / 笔记 / 记忆统一检索与可点击引用、助手、语音输入 / 语音对话、消息分支 / 回退 / 分享 / 导出、对话内润色 |
+| 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料 / 笔记 / 记忆统一检索与可点击引用、助手、语音输入 / 语音对话（低延迟 Realtime WebSocket，自动回退轮次通话）、`/image` 图片生成、消息分支 / 回退 / 分享 / 导出、对话内润色 |
 | 🧰 工作区 · 智能体 | 每用户隔离目录，**多项目工作区**（每个项目独立目录、`AGENTS.md`、策略、hooks、插件、技能、LSP 配置、索引、快照与产物；工作区项目切换器，旧项目兼容主工作区）；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / generate_doc / task / repomap / codeindex / MCP`；**基于 tree-sitter 的增量代码索引**（Go / TypeScript / TSX / JavaScript / Python，按文件 hash 只解析变化文件，符号 / 调用与类型引用 / import 入独立 SQLite，忽略规则与 2 万文件上限，重启不丢）；`codeindex search` 支持自然语言/关键词代码搜索（默认本地 SQLite FTS5 + 中文二元分词，结果带文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，关闭或失败自动退回关键词，代码块只发给用户自己的模型地址）；`repomap` 已升级为索引驱动，输出模块摘要、入口文件、测试映射、热点调用/依赖与文件符号地图；**LSP 能力补齐**（v1.7.0：诊断缓存、workspace/document symbols、跨文件 rename、codeAction 预览/应用、批量 references，6 类语言服务器配置向导与安装指引；`format` 优先 LSP edits，无 LSP 时符号/大纲回退 codeindex）；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；**Git 与协作闭环**（v1.9.0：复用现有 Git 沙箱与仓库面板，新增 fetch / 快进 pull / 普通 push，push 必须人工确认且自动模式、策略放行和“全部允许”都不能绕过；分支对比显示领先/落后、提交、文件统计与差异；确定性生成可编辑的 PR/MR 草稿；GitHub 支持 `gh auth login` / `GH_TOKEN`，GitLab 支持 `glab auth login` / `GITLAB_TOKEN`，Gitee / GitCode 支持环境变量令牌 API；不在服务端保存明文密码，无凭据时给出中文配置指引）；**按工作区配置沙箱网络（允许 / 白名单代理 / 断网）与 CPU、内存、PID、命令超时、磁盘配额**，cgroup v2 限制并返回中文限制原因；**工具输出统一标记为不可信数据并隔离提示注入**，疑似注入后高风险操作强制人工确认；**单任务可设 Token / 金额 / 轮数 / 时长预算**，超预算自动停止并说明原因；模型返回非法工具调用或空响应自动纠正重试，仍失败给出中文报错；**文件与差异体验**（v1.10.0：大文本超过 256KB 截断预览并可下载原文件，二进制文件展示前 256 字节十六进制摘要，图片显示类型与像素尺寸，HTML/PDF 流式预览；任务改动按文件折叠、逐文件与逐差块接受/拒绝、全选批量处理与冲突提示；删除文件进入最近删除回收站，可恢复并提示同名冲突）；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、**记忆治理**（归档 / 恢复 / 回收站、版本历史与回退、来源对话/文件链接、置信度、重复合并建议、项目级与全局隔离，v1.15.0）、**知识库混合检索**（资料 / 笔记 / 记忆统一 SQLite FTS5 关键词 + 可选 BYOK embedding 向量 + 同义词召回，引用带偏移 / 片段并可定位高亮；上传 / 重新解析 / 删除 / 笔记与记忆变更自动增量更新，索引状态、分块配置、重建与向量生成，v1.15.0）、资料库 RAG、长上下文自动压缩 |
 | 🧩 助手 · 技能 · 插件 | 官方与自建助手、**4 个内置角色模板**；工作区 Skills（16 个内置技能、标准 `SKILL.md` 导入、启用/禁用、项目级覆盖，v1.16.0）、Python 事件插件（`.badseed/plugins/*.py`）、事件钩子、LSP 配置可视化与安装向导；**Agent Plugins 1.0 专项市场与远程目录**（目录源管理、checksum + 可选 Ed25519 签名校验、`mcp/network/files/scripts` 权限清单与实际检测、安装/升级权限变化确认、JSON Schema 配置表单与 `${config.key}` 占位符、导出/导入，v1.16.0）；**Badseed 作为 MCP Server**（`/api/mcp`，官方 MCP Go SDK、Streamable HTTP、令牌作用域与写入审计，v1.16.0） |
@@ -54,7 +54,7 @@
 | ⏰ 自动化 | 定时提醒 / 重复规则 / `.ics` 导出、AI 定时简报、网页变化监控、RSS 订阅、**工作流 DAG**（依赖图、并行分支、条件跳过、失败重试、单步超时、启动输入与输出 JSON Schema、独立步骤上下文、`{{steps.id.output}}` 引用、人工确认、定时 / Webhook 入站 / RSS 与网页监控 / 任务完成触发、每流程时区与中国法定工作日历、步骤独立执行日志与耗时/模型/Token/费用统计、失败分支重跑并沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板与可移植文档（badseed.workflow/v1 JSON/YAML 导入导出、搜索与分类模板库、导入预览/重名建议、导出不含凭据，v1.14.0））、站内通知（未读筛选、按天分组、单条/全部标为已读、角标同步，v1.19.0）、Web Push、Webhook |
 | 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉（←/→、j/k、S、Esc 快捷键）、批量班级批改、XLSX 导出、家长分享；**题库模板 JSON 导出/导入共享**（`badseed.exam-bank/v1`，导入校验与重名后缀，导出不含账号信息）与**班级/学科跨考试成绩趋势**（平均得分率、及格率、优秀率、首末变化，按学科/班级筛选，点击柱子切换考试，v1.19.0） |
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
-| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
+| ⚙️ 设置与能力 | 账号、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、主题、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0） |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、兑换码、支付订单、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
@@ -182,6 +182,8 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 | `BS_ALERT_EMAIL` | 空 | 告警接收管理员邮箱；空则取首个未禁用管理员。告警通过站内通知/Webhook/Web Push/邮件发送 |
 | `BS_ALERT_COOLDOWN_SEC` | `1800` | 同一目标持续失败时重复告警的冷却时间（秒） |
 | `BS_BACKUP_MAX_AGE_HOURS` | `30` | 最新备份超过该小时数视为备份异常并告警 |
+| `BS_ALLOW_LOCAL_RUNTIME` | `0` | 设为 `1` 时允许非管理员创建本机 Docker / WSL 连接（默认仅管理员；本机连接只允许 Docker 或 WSL） |
+| `BS_DEV_ALLOW_PRIVATE_MODELS` | `0` | 仅当 `BS_DEV=1` 时生效的本地调试/E2E 开关：允许把回环地址配置为模型/能力地址；生产必须关闭 |
 | `BS_FILE_QUOTA_MB` | `1024` | 每个用户的上传空间配额（MB） |
 | `BS_UPLOAD_RETENTION_DAYS` | `30` | 未被聊天消息/知识库/试卷/记忆引用的上传文件自动清理天数；0 关闭自动清理 |
 

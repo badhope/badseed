@@ -79,6 +79,11 @@ func New(cfg config.Config, st *store.Store) *API {
 	obs := observability.NewRuntime(cfg.DataDir, observability.WithSlowRequestThreshold(time.Duration(cfg.SlowRequestMS)*time.Millisecond))
 	a := &API{cfg: cfg, st: st, cls: router.New(cfg.ClassifierURL, cfg.UpstreamKey), mux: http.NewServeMux(), metrics: newMetrics(), mh: newModelHealth(), examSem: make(chan struct{}, 4), agentBus: newAgentEventBus(), obs: obs, obsStop: make(chan struct{}), probeResults: map[string]probeResult{}, alertLast: map[string]time.Time{}}
 	a.clientLog.SetDataDir(cfg.DataDir)
+	if cfg.Dev && os.Getenv("BS_DEV_ALLOW_PRIVATE_MODELS") == "1" {
+		// 仅限本地调试/E2E：允许把本机假上游（图片、实时语音等）配置为能力地址；生产 BS_DEV=0 时永远关闭。
+		a.allowPrivateModelURL = true
+		log.Printf("[dev] 已允许回环地址作为模型/能力地址（BS_DEV_ALLOW_PRIVATE_MODELS=1，仅本地调试使用）")
+	}
 	store.SetAgentChangeHook(a.notifyAgentChange)
 	a.ownHTTP = safehttp.NewModelClient(0)
 	// 仅显式开启时允许本地/内网目录源，便于本地验收或自建内网插件目录；生产默认走 safehttp 防 SSRF。
@@ -327,6 +332,9 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/admin/client-events", a.admin(a.handleAdminClientEvents))
 	a.mux.HandleFunc("POST /api/voice/stt", a.auth(a.handleVoiceSTT))
 	a.mux.HandleFunc("POST /api/voice/tts", a.auth(a.handleVoiceTTS))
+	a.mux.HandleFunc("GET /api/voice/realtime", a.auth(a.handleVoiceRealtime))
+	a.mux.HandleFunc("POST /api/images/generate", a.auth(a.handleGenerateImage))
+	a.mux.HandleFunc("POST /api/sessions/{id}/voice-messages", a.auth(a.handleSessionVoiceMessages))
 	a.mux.HandleFunc("GET /api/export", a.loginOnly(a.handleExport))
 	a.mux.HandleFunc("DELETE /api/account", a.loginOnly(a.handleDeleteAccount))
 	a.mux.HandleFunc("GET /api/models", a.auth(a.handleModels))

@@ -18,15 +18,21 @@ func (a *API) handleVoiceInfo(w http.ResponseWriter, r *http.Request, u store.Us
 	pt := a.platformTTS()
 	sttCfg, _ := a.sttForUser(u)
 	ttsCfg, _ := a.ttsForUser(u)
+	rtCfg, _ := a.realtimeForUser(u)
+	pr := a.platformRealtime()
 	sttOK := sttCfg.Base != "" && sttCfg.Key != ""
 	ttsOK := ttsCfg.Base != "" && ttsCfg.Key != ""
 	writeJSON(w, 200, map[string]any{
-		"stt":          sttOK,
-		"tts":          ttsOK,
-		"stt_platform": ps.Base != "" && ps.Key != "",
-		"tts_platform": pt.Base != "" && pt.Key != "",
-		"stt_own":      a.userCapOwn(u, "stt"),
-		"tts_own":      a.userCapOwn(u, "tts"),
+		"stt":               sttOK,
+		"tts":               ttsOK,
+		"realtime":          rtCfg.Base != "" && rtCfg.Key != "",
+		"realtime_voice":    rtCfg.Voice,
+		"stt_platform":      ps.Base != "" && ps.Key != "",
+		"tts_platform":      pt.Base != "" && pt.Key != "",
+		"realtime_platform": pr.Base != "" && pr.Key != "",
+		"stt_own":           a.userCapOwn(u, "stt"),
+		"tts_own":           a.userCapOwn(u, "tts"),
+		"realtime_own":      a.userCapOwn(u, "realtime"),
 	})
 }
 

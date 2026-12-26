@@ -209,7 +209,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M8-4 ✅ | 个人工作台细节（v1.19.0 已完成） | 通知中心支持全部/未读筛选、按天分组、单条已读、全部已读并与全局未读角标同步；快捷指令、工作流模板库、插件专项市场、用户数据导出（`GET /api/export`）、PWA 离线队列已核对复用，不重复建设 |
 | M8-验收 ✅ | 真实浏览器验收与回归（v1.19.1） | 修复 `/tools?tab=compare` 深链错误落到专项工具页；对比历史保留耗时/费用并显示问题，重新评审后再分享会另存新记录；设置页平台模型可用时不再误报“没有配置模型来源”，移动端三档路由徽标不再被拉满；E2E 冒烟加入深链、路由卡、对比入口、趋势展开、通知筛选与移动端对比/通知页覆盖 |
 
-### M9 远程工作区（P2，v1.20.0 启动、v1.21.0 完成全部主链路）
+### M9 远程工作区（P2，v1.20.0 启动、v1.21.0 完成全部主链路、v1.22.0 补齐本机直连）
 
 | ID | 任务 | 状态与说明 |
 |---|---|---|
@@ -218,7 +218,9 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M9-3 ✅ | 远程命令、远程任务与统一会话（v1.20.0 已完成） | 远程命令在远程根目录执行，默认 30s/最长 60s、输出 1MB 上限、超时会话关闭；智能体新增 `remote` 工具（`status/list/read/write/exec/pull/push`），按项目工作目录定位绑定，每次调用自动重新建立 SSH 连接并校验指纹（断线后天然重连）；写远程/执行命令/拉取推送等有副作用动作在任何模式都必须人工确认且受注入高风险规则保护；拉取后的远程文件进入项目独立工作区，现有代码索引、检索、LSP、终端、任务断点续跑与智能体会话直接复用，无需第二套会话/索引。 |
 | M9-4 ✅ | Docker / WSL 运行环境与交互式远程 PTY（v1.21.0 已完成） | 远程连接新增 `runtime`（`host` / `docker` / `wsl`）与 `runtime_target`（Docker 容器名 / WSL 发行版名）：Docker 通过 SSH 连到宿主机后用 `docker exec -i/-it <容器> sh -lc` 包装，WSL 通过 SSH 连到 Windows OpenSSH 宿主后用 `wsl.exe -d <发行版> -- sh -lc` 包装；命令、文件目录/读取/写入、同步与 PTY 都在目标容器/发行版内执行，沿用相同的远程根目录约束、符号链接拒绝、大小与数量上限和冲突保护；Docker/WSL 执行模式不依赖 SFTP 与 mtime 快路径，逐文件读取核对内容哈希。端口预览继续通过 SSH `direct-tcpip` 访问宿主机/Windows 回环上已发布或转发到 127.0.0.1 的端口。新增真实 SSH PTY 交互终端：`POST/GET /api/projects/{id}/remote/terminals`、`/stream` SSE（256KB 回放环、`since` 断线续传、`reset` 清屏重放）、`/write`、`/resize`、`/stop`，支持 vim/top 等全屏程序、窗口自适应、每项目最多 6 个运行中会话、会话输出日志（`.badseed/remote-pty/<id>.log`，8MB 上限）与启动/结束/停止审计；前端复用现有 `PtyTerminal`（增加自定义 API 基路径）实现远程终端面板，桌面与 390px 移动端验收通过。 |
 
-> 说明：M9 已全部落地，Docker / WSL 通过 SSH 宿主机接入（覆盖远程连接场景），未内置 Docker Engine API 本地直连；后续如确需本机 Docker 直连再单列。
+| M9-直连 ✅ | 本机 Docker Engine API 与本机 WSL 传输（v1.22.0 已完成） | `remote_connections` 新增 `protocol=local` 与 `local_endpoint`（旧库迁移幂等）：本机 Docker 直接用标准库 HTTP 调 Docker Engine API（unix socket 或 127.0.0.1 回环 TCP，`/version` 探测 API 版本、校验容器存在且运行中、exec start 原始连接升级与 8 字节 multiplex 帧解析、TTY raw 流、resize 与 inspect 轮询退出码），本机 WSL 直接调用 `wsl.exe -d <发行版>`（`-- true` 验证、`sh -lc` 复用现有 execfs 脚本、`creack/pty` PTY）；复用现有项目绑定、远程文件/同步/命令/PTY、智能体 `remote` 工具与前端远程工作区面板（连接表单增加本机 Docker / WSL 选项），不新建第二套接口；本机执行仅管理员或 `BS_ALLOW_LOCAL_RUNTIME=1` 可用，Docker 端点拒绝非回环 TCP 与非法 unix 路径；假 Docker Engine API 与假 `wsl.exe` 的远程包/API 测试、本机 API 项目绑定端到端测试通过。 |
+
+> 说明：M9 已全部落地；Docker / WSL 既支持经 SSH 宿主机接入远程场景，也支持 v1.22.0 的本机 Docker Engine API / 本机 WSL 直连（默认仅管理员）。
 
 ## 4. 批次与发布节奏建议
 
@@ -247,6 +249,6 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 6. 当前后续建议
 
-1. **M8-2 多模态按需启动**：图片生成与实时语音对话暂缓，等出现真实工作台需求再评估，不为了补齐清单而增加常驻复杂度。
+1. **M8-2 多模态已完成（v1.22.0）**：BYOK/平台图片生成接入对话 `/image` 与文件库；Realtime WebSocket 低延迟语音对话与文字回写完成，保留轮次通话兜底；后续按真实模型服务商兼容性做小步维护。
 2. **前端维护与性能**：超大视图组件与超长列表按真实性能数据继续细分/虚拟化；v1.21.1 已把 ESLint 警告清零（0 errors / 0 warnings）、补齐弹窗/可点击卡片/会话行的可访问性语义与 hooks 依赖清理，8 张视觉基线改为本地种子环境可复现更新（`local_e2e.py --visual --skip-smoke`，8/8 差异 0.000%），本地完整 E2E 175 项（含移动端连续旅程）全部通过。
-3. **M9 可选后续**：Docker Engine API 本地直连 / 本机 WSL 传输（当前均经 SSH 宿主机接入，已支持远程命令、文件同步与交互 PTY）；视觉基线与 E2E 已在 v1.21.1 集中更新。
+3. **全站视觉焕新（进行中）**：先按界面逐张出高保真设计图确认方向（封面级主视觉、克制密度、Badseed 品牌辨识），确认后再改线上前端并重拍视觉基线。

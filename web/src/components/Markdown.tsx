@@ -47,6 +47,9 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
               <table>{children}</table>
             </div>
           ),
+          img: ({ src, alt }) => (
+            typeof src === "string" ? <img className="md-image" src={src} alt={alt || ""} loading="lazy" /> : null
+          ),
         }}
       >
         {text}

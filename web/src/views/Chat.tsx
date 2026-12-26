@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { BookOpen, FileText, MoreHorizontal, Phone, Wrench } from "lucide-react"
+import { BookOpen, FileText, MoreHorizontal, Phone, Sparkles, Wrench } from "lucide-react"
 import { copyText, downloadText } from "../utils"
 import {
   api,
@@ -20,6 +20,7 @@ import { IconClose, IconColumns, IconCopy, IconDownload, IconGlobe, IconMic, Ico
 import { BrandMark } from "../components/Brand"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
+import { RealtimeVoiceSession, type RealtimeTurn } from "../realtimeVoice"
 import { deleteCachedConversation, getCachedConversation, getCachedSessions, isOfflineFailure, readOutbox, saveCachedConversation, saveCachedSessions, writeOutbox, type OutboxItem } from "../offlineCache"
 
 type Msg = {
@@ -44,6 +45,7 @@ type Msg = {
   streaming?: boolean
   stopped?: boolean
   error?: string
+  imagePending?: boolean
   vote?: 1 | -1
   versions?: number
   versionIndex?: number
@@ -54,7 +56,7 @@ type Msg = {
 
 const uid = () => Math.random().toString(36).slice(2)
 
-const BUILTIN_CMD = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译)(?:\s+([\s\S]*))?$/i
+const BUILTIN_CMD = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译|image|img|画图|绘图|生成图片)(?:\s+([\s\S]*))?$/i
 
 // splitBuiltinCommand 把行首快捷指令拆成「干净文本 + 强制意图」，输入框不再把 /web 原样发给模型。
 function splitBuiltinCommand(raw: string): null | { text: string; web?: boolean; kb?: boolean; force?: string; usage: string } {
@@ -68,6 +70,7 @@ function splitBuiltinCommand(raw: string): null | { text: string; web?: boolean;
   if (["think", "深想", "深度"].includes(k)) return { text: rest, force: "think", usage: "在 /think 后面写上要深入分析的问题" }
   if (["write", "写作"].includes(k)) return { text: rest, force: "write", usage: "在 /write 后面写上要写的内容" }
   if (["translate", "翻译"].includes(k)) return { text: rest, force: "translate", usage: "在 /translate 后面写上要翻译的内容" }
+  if (["image", "img", "画图", "绘图", "生成图片"].includes(k)) return { text: rest, force: "image", usage: "在 /image 后面描述想画的画面，例如：/image 雨夜霓虹灯下的城市街道，电影感" }
   return null
 }
 
@@ -329,7 +332,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [shareOptsOpen, setShareOptsOpen] = useState(false)
   const [shareTtl, setShareTtl] = useState(0)
   const [sharePwd, setSharePwd] = useState("")
-  const [voiceInfo, setVoiceInfo] = useState<{ stt: boolean; tts: boolean }>({ stt: false, tts: false })
+  const [voiceInfo, setVoiceInfo] = useState<{ stt: boolean; tts: boolean; realtime?: boolean; realtime_voice?: string }>({ stt: false, tts: false })
   const voiceInfoRef = useRef(voiceInfo)
   const srvRecRef = useRef<MediaRecorder | null>(null)
   const srvStreamRef = useRef<MediaStream | null>(null)
@@ -352,7 +355,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   }, [models, model])
 
   useEffect(() => { voiceInfoRef.current = voiceInfo }, [voiceInfo])
-  useEffect(() => { api<{ stt: boolean; tts: boolean }>("/api/voice/info").then((d) => setVoiceInfo(d)).catch(() => { /* 忽略 */ }) }, [])
+  useEffect(() => { api<{ stt: boolean; tts: boolean; realtime?: boolean; realtime_voice?: string }>("/api/voice/info").then((d) => setVoiceInfo(d)).catch(() => { /* 忽略 */ }) }, [])
   const [shareMsg, setShareMsg] = useState("")
   const [speakingId, setSpeakingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -368,6 +371,12 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [dragOver, setDragOver] = useState(false)
   const recRef = useRef<any>(null)
   const [voiceMode, setVoiceMode] = useState(false)
+  const [realtimeMode, setRealtimeMode] = useState(false)
+  const [rtTurns, setRtTurns] = useState<RealtimeTurn[]>([])
+  const rtTurnsRef = useRef<RealtimeTurn[]>([])
+  const rtSessionRef = useRef<RealtimeVoiceSession | null>(null)
+  const sessionIdRef = useRef<string | null>(null)
+  useEffect(() => { sessionIdRef.current = sessionId }, [sessionId])
   const [voiceState, setVoiceState] = useState<"idle" | "listening" | "thinking" | "speaking">("idle")
   useLeaveGuard(sending, "回答还在生成中，刷新或关闭会中断这次回答。确定离开吗？")
   const voiceModeRef = useRef(false)
@@ -514,6 +523,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       streamRef.current = null
       voiceModeRef.current = false
       srvBusyRef.current = false
+      try { rtSessionRef.current?.stop() } catch { /* 忽略 */ }
+      rtSessionRef.current = null
       try { callRecRef.current?.abort?.() } catch { /* 忽略 */ }
       if ("speechSynthesis" in window) window.speechSynthesis.cancel()
     }
@@ -1052,14 +1063,78 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       setListening(false)
     }
   }
+  async function persistRealtimeTurns(turns: RealtimeTurn[]) {
+    const clean = turns.map((t) => ({ role: t.role, content: (t.content || "").trim() })).filter((t) => t.content)
+    if (!clean.length) return
+    try {
+      let sid = sessionIdRef.current
+      if (!sid) {
+        const d = await api<{ session: Session }>("/api/sessions", { method: "POST", body: "{}" })
+        sid = d.session.id
+        sessionIdRef.current = sid
+        setSessionId(sid)
+        syncUrlSession(sid)
+      }
+      await api(`/api/sessions/${sid}/voice-messages`, { method: "POST", body: JSON.stringify({ messages: clean }) })
+      notifySessionsChanged()
+      void loadSessions()
+      void openSession(sid)
+    } catch { /* 保存通话记录失败不打断当前对话 */ }
+  }
+
+  async function startRealtimeCall() {
+    setRealtimeMode(true)
+    setRtTurns([])
+    rtTurnsRef.current = []
+    voiceModeRef.current = true
+    setVoiceMode(true)
+    setVoiceState("listening")
+    setErr("")
+    const sess: RealtimeVoiceSession = new RealtimeVoiceSession({
+      voice: voiceInfoRef.current.realtime_voice,
+      onState: (st) => { if (voiceModeRef.current && rtSessionRef.current === sess) setVoiceState(st) },
+      onTurns: (turns) => { if (rtSessionRef.current !== sess) return; rtTurnsRef.current = turns; setRtTurns(turns) },
+      onError: (msg) => { if (rtSessionRef.current === sess) setErr(msg) },
+      onClose: () => {
+        if (rtSessionRef.current !== sess) return
+        const turns = rtTurnsRef.current.map((t) => ({ ...t }))
+        rtSessionRef.current = null
+        voiceModeRef.current = false
+        setVoiceMode(false); setRealtimeMode(false); setVoiceState("idle")
+        setRtTurns([]); rtTurnsRef.current = []
+        if (turns.length) void persistRealtimeTurns(turns)
+      },
+    })
+    rtSessionRef.current = sess
+    try {
+      await sess.start()
+    } catch (e: any) {
+      if (rtSessionRef.current === sess) {
+        rtSessionRef.current = null
+        try { sess.stop() } catch { /* 忽略 */ }
+        voiceModeRef.current = false
+        setVoiceMode(false); setRealtimeMode(false); setVoiceState("idle")
+        setRtTurns([]); rtTurnsRef.current = []
+        setErr(e?.message || "实时语音启动失败，请检查麦克风权限或实时语音配置")
+      }
+    }
+  }
+
   function stopVoiceCall(msg?: string) {
+    const rt = rtSessionRef.current
+    const turns = rt ? rtTurnsRef.current.map((t) => ({ ...t })) : []
+    rtSessionRef.current = null
+    if (rt) { try { rt.stop() } catch { /* 忽略 */ } }
     voiceModeRef.current = false
     setVoiceMode(false)
+    setRealtimeMode(false)
     setVoiceState("idle")
+    setRtTurns([]); rtTurnsRef.current = []
     try { callRecRef.current?.abort?.() } catch { /* 忽略 */ }
     callRecRef.current = null
     stopSrvMedia()
     stopSrvAudio()
+    if (rt && turns.length) void persistRealtimeTurns(turns)
     if (msg) setErr(msg)
   }
 
@@ -1253,8 +1328,13 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       stopVoiceCall()
       return
     }
+    const useRealtime = !!voiceInfoRef.current.realtime
     const useSrv = voiceInfoRef.current.stt && voiceInfoRef.current.tts
-    if (!useSrv) {
+    if (useRealtime && (!navigator.mediaDevices?.getUserMedia || typeof WebSocket === "undefined")) {
+      setErr("当前浏览器不支持实时语音对话（需要麦克风与 WebSocket）")
+      return
+    }
+    if (!useRealtime && !useSrv) {
       const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
       if (!SR) {
         setErr("当前浏览器不支持语音对话（请用 Chrome / Edge；手机自带键盘的语音输入仍可用于单次听写）")
@@ -1265,6 +1345,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     if (listening) { recRef.current?.stop?.(); setListening(false) }
     setErr("")
     lastAnswerRef.current = ""
+    if (useRealtime) { void startRealtimeCall(); return }
     voiceModeRef.current = true
     setVoiceMode(true)
     if (useSrv) startSrvCallListen()
@@ -1348,6 +1429,11 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     const text = parsedCmd ? parsedCmd.text : rawText
     const useDocs = preset ? preset.docs : docs
     const useImages = preset ? preset.images : images
+    const isImageCmd = parsedCmd?.force === "image"
+    if (isImageCmd && (useDocs.length > 0 || useImages.length > 0)) {
+      setErr("画图指令暂不支持同时附带图片或文档，请先移除附件后再发送。")
+      return
+    }
     if ((!text && useImages.length === 0 && useDocs.length === 0) || sending || sendingRef.current) return
     if (offlineReading || (typeof navigator !== "undefined" && navigator.onLine === false)) {
       const workTask = (workMode || parsedCmd?.force === "code") && !!text
@@ -1369,12 +1455,12 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       setErr("当前网络已断开，带附件或工作区执行的内容请联网后再发送；文字草稿已保留在输入框。")
       return
     }
-    if (models.length === 0) {
+    if (!isImageCmd && models.length === 0) {
       setErr("还没有可用模型：请先到「设置 → 模型与能力」添加自己的模型（接口地址和 Key），添好后就能开始对话。")
       return
     }
     // 统一入口：输入框里开启“执行”或使用 /code 时，直接在当前会话/新线程里交给工作区智能体执行。
-    if (!opts?.outboxId && (workMode || parsedCmd?.force === "code") && text) {
+    if (!isImageCmd && !opts?.outboxId && (workMode || parsedCmd?.force === "code") && text) {
       if (useImages.length > 0 || useDocs.length > 0) {
         setErr("工作区执行暂不支持同时附带图片或文档，请先移除附件后再发送。")
         return
@@ -1410,7 +1496,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       ],
     }
     const asstId = uid()
-    const asstMsg: Msg = { id: asstId, role: "assistant", content: "", streaming: true, reasoning: "", modelName: model === "auto" ? undefined : modelName(model) }
+    const asstMsg: Msg = { id: asstId, role: "assistant", content: "", streaming: true, reasoning: "", imagePending: isImageCmd, modelName: isImageCmd ? "图片生成" : (model === "auto" ? undefined : modelName(model)) }
     const stream = createSmoothStream((content, reasoning) => patch(asstId, () => ({ content, reasoning })))
     streamRef.current = stream
 
@@ -1499,7 +1585,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           lastAnswerRef.current = ev.content || ""
           const finalize = () => {
             patch(asstId, (m) => ({
-              dbId: ev.message_id, streaming: false, stopped: false, error: undefined,
+              dbId: ev.message_id, streaming: false, stopped: false, error: undefined, imagePending: false,
               content: ev.content || m.content || "", reasoning: m.reasoning || "",
               thoughtMs: ev.thought_ms,
             }))
@@ -1523,7 +1609,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           finished = true
           lastAnswerRef.current = ""
           finishStreamNow(false)
-          patch(asstId, (m) => ({ streaming: false, stopped: false, error: ev.message, content: m.content || "" }))
+          patch(asstId, (m) => ({ streaming: false, stopped: false, error: ev.message, imagePending: false, content: m.content || "" }))
         }
       }
       if (!finished && !ctrl.signal.aborted) {
@@ -1576,7 +1662,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   function onInputChange(v: string) {
     setInput(v)
     if (polishPrev !== null && v !== input) { setPolishPrev(null); setPolishNote("") }
-    const isBuiltin = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译)\s/i.test(v)
+    const isBuiltin = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译|image|img|画图|绘图|生成图片)\s/i.test(v)
     setMenu(v.startsWith("/") && !isBuiltin ? "slash" : null)
     setTimeout(autosize, 0)
   }
@@ -1596,6 +1682,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     items.push({ key: "cmd:/think", label: "/think 深度思考", meta: "分析推理", run: () => insertSlash("/think ") })
     items.push({ key: "cmd:/write", label: "/write 写作创作", meta: "文案写作", run: () => insertSlash("/write ") })
     items.push({ key: "cmd:/translate", label: "/translate 翻译", meta: "多语言", run: () => insertSlash("/translate ") })
+    items.push({ key: "cmd:/image", label: "/image 生成图片", meta: "AI 绘图", run: () => insertSlash("/image ") })
     items.push({ key: "new", label: "开始新对话", run: () => { newChat() } })
     items.push({ key: "m:auto", label: "模型：自动选择", run: () => { chooseModel("auto"); setInput(""); setMenu(null) } })
     for (const m of models) {
@@ -2033,9 +2120,9 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                         })()}
                       </div>
                     ) : m.streaming ? (
-                      <div className="thinking-indicator" role="status" aria-label="正在思考">
+                      <div className="thinking-indicator" role="status" aria-label={m.imagePending ? "正在生成图片" : "正在思考"}>
                         <span className="thinking-orb" aria-hidden="true" />
-                        <span>正在思考</span>
+                        <span>{m.imagePending ? "正在生成图片" : "正在思考"}</span>
                         <span className="thinking-dots" aria-hidden="true"><i /><i /><i /></span>
                       </div>
                     ) : null}
@@ -2366,14 +2453,27 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           </div>
         )}
         {voiceMode && (
-          <div className="voice-bar">
+          <div className={`voice-bar ${realtimeMode ? "realtime" : ""}`}>
             <span className={`voice-dot ${voiceState}`} />
-            <span className="voice-txt">
-              {voiceState === "listening" ? "正在听你说话…（说完停顿一下会自动发送）"
-                : voiceState === "thinking" ? "正在思考并生成回答…"
-                : voiceState === "speaking" ? "正在朗读回答，读完会自动继续听…"
-                : "语音对话"}
-            </span>
+            <div className="voice-main">
+              <span className="voice-txt">
+                {realtimeMode
+                  ? (voiceState === "speaking" ? "实时语音 · 正在回答…（可直接打断）"
+                    : voiceState === "thinking" ? "实时语音 · 正在理解…"
+                    : "实时语音 · 正在听你说话…")
+                  : (voiceState === "listening" ? "正在听你说话…（说完停顿一下会自动发送）"
+                    : voiceState === "thinking" ? "正在思考并生成回答…"
+                    : voiceState === "speaking" ? "正在朗读回答，读完会自动继续听…"
+                    : "语音对话")}
+              </span>
+              {realtimeMode && rtTurns.length > 0 && (
+                <div className="voice-transcript" aria-live="polite">
+                  {rtTurns.slice(-2).map((t, i) => (
+                    <div key={i} className={`voice-line ${t.role}`}><b>{t.role === "user" ? "你" : "Badseed"}</b><span>{t.content}</span></div>
+                  ))}
+                </div>
+              )}
+            </div>
             <button className="btn small ghost" onClick={() => stopVoiceCall()}>结束语音</button>
           </div>
         )}
@@ -2433,8 +2533,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           <button type="button" className={`chip assistant-pick ${assistant ? "on" : ""}`} onClick={() => setMenu(menu === "assistant" ? null : "assistant")} title={assistant ? `当前助手：${assistant.name}，点击切换` : "选择助手人设"} aria-label={assistant ? `当前助手：${assistant.name}，点击切换` : "选择助手人设"} aria-expanded={menu === "assistant"}>
             {assistant ? <><span className="asst-chip-emoji">{assistant.emoji}</span><span className="chip-lbl asst-chip-name"> {assistant.name}</span></> : <IconRobot size={15} />}
           </button>
-          <button className={`chip chip-more-item ${voiceMode ? "on" : ""}`} onClick={startVoiceCall} title="语音对话：说完自动发送、回答自动朗读，可一轮轮连续聊" aria-label="语音对话">
-            {voiceMode ? <><span className="voice-live-dot" aria-hidden="true" /><span className="chip-lbl">语音中</span></> : <><Phone size={15} aria-hidden="true" /><span className="chip-lbl">通话</span></>}
+          <button className={`chip chip-more-item ${voiceMode ? "on" : ""}`} onClick={startVoiceCall} title={voiceInfo.realtime ? "实时语音：低延迟连续对话，可直接打断" : "语音对话：说完自动发送、回答自动朗读，可一轮轮连续聊"} aria-label={voiceInfo.realtime ? "实时语音" : "语音对话"}>
+            {voiceMode ? <><span className="voice-live-dot" aria-hidden="true" /><span className="chip-lbl">{realtimeMode ? "实时中" : "语音中"}</span></> : <><Phone size={15} aria-hidden="true" /><span className="chip-lbl">{voiceInfo.realtime ? "实时" : "通话"}</span></>}
           </button>
           <button className={`chip chip-more-item ${listening ? "on" : ""}`} onClick={toggleVoice} title="单次语音听写（把说的话填进输入框，不自动发送）" aria-label="语音听写"><IconMic />{listening ? <span className="chip-lbl">听写中</span> : null}</button>
           <button className={`chip chip-more-item ${web ? "on" : ""}`} onClick={() => { webTouched.current = true; setWeb((v) => !v) }} title="联网搜索" aria-label="联网搜索"><IconGlobe /><span className="chip-lbl">联网</span></button>
@@ -2473,7 +2573,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                 {onOpenCompare && (
                   <button type="button" className="menu-item" onClick={() => { setMenu(null); onOpenCompare() }}><IconColumns size={15} aria-hidden="true" /> 多模型对比</button>
                 )}
-                <button type="button" className={`menu-item ${voiceMode ? "on" : ""}`} onClick={() => { setMenu(null); startVoiceCall() }}><Phone size={15} aria-hidden="true" /> 语音对话{voiceMode ? " · 进行中" : ""}</button>
+                <button type="button" className="menu-item" onClick={() => { setMenu(null); insertSlash("/image ") }}><Sparkles size={15} aria-hidden="true" /> AI 绘图<span className="menu-hint">输入 /image 描述画面</span></button>
+                <button type="button" className={`menu-item ${voiceMode ? "on" : ""}`} onClick={() => { setMenu(null); startVoiceCall() }}><Phone size={15} aria-hidden="true" /> {voiceInfo.realtime ? "实时语音" : "语音对话"}{voiceMode ? " · 进行中" : ""}</button>
                 <button type="button" className={`menu-item ${listening ? "on" : ""}`} onClick={() => { setMenu(null); toggleVoice() }}><IconMic size={15} aria-hidden="true" /> 语音听写{listening ? " · 听写中" : ""}</button>
               </div>
             </div>

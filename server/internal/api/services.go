@@ -60,6 +60,23 @@ var serviceDefs = []svcDef{
 		},
 	},
 	{
+		Name: "image", Title: "图片生成（Images）", Desc: "OpenAI 兼容的 /images/generations 接口；用于对话里的 /image 绘图。用户也可以在设置里填自己的 Key。",
+		Fields: []svcFieldDef{
+			{Key: "base", Label: "接口地址", Placeholder: "https://api.example.com/v1"},
+			{Key: "key", Label: "API Key", Secret: true, Placeholder: "留空则保持原值"},
+			{Key: "model", Label: "模型", Placeholder: "gpt-image-1"},
+		},
+	},
+	{
+		Name: "realtime", Title: "实时语音对话（Realtime）", Desc: "OpenAI 兼容的 Realtime WebSocket 接口（/v1/realtime），用于低延迟实时语音通话。未配置时仍可使用现有语音识别 + 合成通话。",
+		Fields: []svcFieldDef{
+			{Key: "base", Label: "接口地址", Placeholder: "https://api.example.com/v1"},
+			{Key: "key", Label: "API Key", Secret: true, Placeholder: "留空则保持原值"},
+			{Key: "model", Label: "模型", Placeholder: "gpt-4o-realtime-preview"},
+			{Key: "voice", Label: "音色", Placeholder: "alloy"},
+		},
+	},
+	{
 		Name: "search", Title: "联网搜索", Desc: "默认免费必应可直接使用；填博查或 SearXNG 后自动切换为更稳定的来源。",
 		Fields: []svcFieldDef{
 			{Key: "provider", Label: "来源", Placeholder: "bing / searx / bocha", Options: []string{"", "bing", "searx", "bocha"}, Help: "留空自动选择：有 SearXNG 用 SearXNG，有博查 Key 用博查，否则免费必应"},
@@ -248,6 +265,12 @@ func (a *API) serviceReady(name string) bool {
 	case "tts":
 		c := a.platformTTS()
 		return c.Base != "" && c.Key != ""
+	case "image":
+		c := a.platformImage()
+		return c.Base != "" && c.Key != ""
+	case "realtime":
+		c := a.platformRealtime()
+		return c.Base != "" && c.Key != ""
 	case "search":
 		return true // 未配置时免费必应兜底
 	case "offsite":
@@ -275,6 +298,12 @@ func (a *API) serviceAdminView(d svcDef) map[string]any {
 	case "tts":
 		c := a.platformTTS()
 		values["base"], values["model"], values["voice"] = c.Base, c.Model, c.Voice
+	case "image":
+		c := a.platformImage()
+		values["base"], values["model"] = c.Base, c.Model
+	case "realtime":
+		c := a.platformRealtime()
+		values["base"], values["model"], values["voice"] = c.Base, c.Model, c.Voice
 	case "search":
 		o := a.platformSearch()
 		values["provider"], values["searx_url"], values["api_base"] = o.Provider, o.SearxURL, o.APIBase
@@ -295,6 +324,12 @@ func (a *API) serviceAdminView(d svcDef) map[string]any {
 		secrets["key"] = map[string]any{"set": k != "", "hint": maskHint(k)}
 	case "tts":
 		k := a.platformTTS().Key
+		secrets["key"] = map[string]any{"set": k != "", "hint": maskHint(k)}
+	case "image":
+		k := a.platformImage().Key
+		secrets["key"] = map[string]any{"set": k != "", "hint": maskHint(k)}
+	case "realtime":
+		k := a.platformRealtime().Key
 		secrets["key"] = map[string]any{"set": k != "", "hint": maskHint(k)}
 	case "search":
 		k := a.platformSearch().APIKey
@@ -362,6 +397,18 @@ func (a *API) serviceSummary(name string) string {
 		return c.Base + " · " + c.Model
 	case "tts":
 		c := a.platformTTS()
+		if c.Base == "" || c.Key == "" {
+			return "未配置"
+		}
+		return c.Base + " · " + c.Model + " / " + c.Voice
+	case "image":
+		c := a.platformImage()
+		if c.Base == "" || c.Key == "" {
+			return "未配置"
+		}
+		return c.Base + " · " + c.Model
+	case "realtime":
+		c := a.platformRealtime()
 		if c.Base == "" || c.Key == "" {
 			return "未配置"
 		}
@@ -564,6 +611,8 @@ func (a *API) handleGetCapabilities(w http.ResponseWriter, r *http.Request, u st
 	searchCap, hasSearch := a.userCapValues(u, "search")
 	sttCap, hasSTT := a.userCapValues(u, "stt")
 	ttsCap, hasTTS := a.userCapValues(u, "tts")
+	imageCap, hasImage := a.userCapValues(u, "image")
+	realtimeCap, hasRealtime := a.userCapValues(u, "realtime")
 	maskCap := func(v map[string]string, has bool, secrets []string) map[string]any {
 		vals := map[string]string{}
 		sec := map[string]any{}
@@ -585,24 +634,30 @@ func (a *API) handleGetCapabilities(w http.ResponseWriter, r *http.Request, u st
 	}
 	pstt := a.platformSTT()
 	ptts := a.platformTTS()
+	pimg := a.platformImage()
+	prt := a.platformRealtime()
 	ps := a.platformSearch()
 	writeJSON(w, 200, map[string]any{
 		"platform": map[string]any{
-			"search": map[string]any{"ready": true, "provider": search.ActiveProvider(ps), "summary": a.serviceSummary("search")},
-			"stt":    map[string]any{"ready": pstt.Base != "" && pstt.Key != "", "summary": a.serviceSummary("stt")},
-			"tts":    map[string]any{"ready": ptts.Base != "" && ptts.Key != "", "summary": a.serviceSummary("tts")},
+			"search":   map[string]any{"ready": true, "provider": search.ActiveProvider(ps), "summary": a.serviceSummary("search")},
+			"stt":      map[string]any{"ready": pstt.Base != "" && pstt.Key != "", "summary": a.serviceSummary("stt")},
+			"tts":      map[string]any{"ready": ptts.Base != "" && ptts.Key != "", "summary": a.serviceSummary("tts")},
+			"image":    map[string]any{"ready": pimg.Base != "" && pimg.Key != "", "summary": a.serviceSummary("image")},
+			"realtime": map[string]any{"ready": prt.Base != "" && prt.Key != "", "summary": a.serviceSummary("realtime")},
 		},
 		"mine": map[string]any{
-			"search": maskCap(searchCap, hasSearch, []string{"api_key"}),
-			"stt":    maskCap(sttCap, hasSTT, []string{"key"}),
-			"tts":    maskCap(ttsCap, hasTTS, []string{"key"}),
+			"search":   maskCap(searchCap, hasSearch, []string{"api_key"}),
+			"stt":      maskCap(sttCap, hasSTT, []string{"key"}),
+			"tts":      maskCap(ttsCap, hasTTS, []string{"key"}),
+			"image":    maskCap(imageCap, hasImage, []string{"key"}),
+			"realtime": maskCap(realtimeCap, hasRealtime, []string{"key"}),
 		},
 	})
 }
 
 func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u store.User) {
 	kind := r.PathValue("kind")
-	if kind != "search" && kind != "stt" && kind != "tts" {
+	if kind != "search" && kind != "stt" && kind != "tts" && kind != "image" && kind != "realtime" {
 		writeErr(w, 404, "未知的能力类型")
 		return
 	}
@@ -631,9 +686,11 @@ func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u sto
 						writeErr(w, 400, "接口地址需要是 http:// 或 https:// 开头的完整地址")
 						return
 					}
-					if err := safehttp.ValidPublicURL(raw); err != nil {
-						writeErr(w, 400, "接口地址不允许填写内网或本机地址")
-						return
+					if !a.allowPrivateModelURL {
+						if err := safehttp.ValidPublicURL(raw); err != nil {
+							writeErr(w, 400, "接口地址不允许填写内网或本机地址")
+							return
+						}
 					}
 				}
 				vals[k] = raw
@@ -642,7 +699,7 @@ func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u sto
 		if raw := strings.TrimSpace(in["api_key"]); raw != "" {
 			vals["api_key"] = raw
 		}
-	case "stt", "tts":
+	case "stt", "tts", "image", "realtime":
 		for _, k := range []string{"base", "model", "voice"} {
 			if raw, exists := in[k]; exists {
 				raw = strings.TrimSpace(raw)
@@ -652,9 +709,11 @@ func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u sto
 						writeErr(w, 400, "接口地址需要是 http:// 或 https:// 开头的完整地址")
 						return
 					}
-					if err := safehttp.ValidPublicURL(raw); err != nil {
-						writeErr(w, 400, "接口地址不允许填写内网或本机地址")
-						return
+					if !a.allowPrivateModelURL {
+						if err := safehttp.ValidPublicURL(raw); err != nil {
+							writeErr(w, 400, "接口地址不允许填写内网或本机地址")
+							return
+						}
 					}
 				}
 				vals[k] = raw
@@ -687,10 +746,21 @@ func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u sto
 				writeErr(w, 400, "SearXNG 需要填实例地址")
 				return
 			}
-		case "stt", "tts":
+		case "stt", "tts", "image", "realtime":
 			if vals["base"] == "" || vals["key"] == "" {
 				writeErr(w, 400, "需要使用自己的服务时，接口地址和 API Key 都要填")
 				return
+			}
+			if kind == "image" && strings.TrimSpace(vals["model"]) == "" {
+				vals["model"] = "gpt-image-1"
+			}
+			if kind == "realtime" {
+				if strings.TrimSpace(vals["model"]) == "" {
+					vals["model"] = "gpt-4o-realtime-preview"
+				}
+				if strings.TrimSpace(vals["voice"]) == "" {
+					vals["voice"] = "alloy"
+				}
 			}
 		}
 	}
@@ -703,7 +773,7 @@ func (a *API) handleSaveCapability(w http.ResponseWriter, r *http.Request, u sto
 
 func (a *API) handleDeleteCapability(w http.ResponseWriter, r *http.Request, u store.User) {
 	kind := r.PathValue("kind")
-	if kind != "search" && kind != "stt" && kind != "tts" {
+	if kind != "search" && kind != "stt" && kind != "tts" && kind != "image" && kind != "realtime" {
 		writeErr(w, 404, "未知的能力类型")
 		return
 	}

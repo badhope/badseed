@@ -11,6 +11,7 @@ require (
 	github.com/elazarl/goproxy v1.7.2
 	github.com/expr-lang/expr v1.18.2
 	github.com/google/jsonschema-go v0.4.3
+	github.com/gorilla/websocket v1.5.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pkg/sftp v1.13.7
 	github.com/pquerna/otp v1.5.0

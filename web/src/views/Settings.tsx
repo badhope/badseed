@@ -22,8 +22,14 @@ type ApiToken = { id: number; name: string; prefix: string; scope: string; creat
 const TOKEN_SCOPE_LABEL: Record<string, string> = { full: "完整权限", tasks: "仅任务", read: "只读" }
 type CapMine = { configured: boolean; mode: string; values: Record<string, string>; secrets: Record<string, CapSecret> }
 type Capabilities = {
-  platform: { search: { ready: boolean; provider: string; summary: string }; stt: { ready: boolean; summary: string }; tts: { ready: boolean; summary: string } }
-  mine: { search: CapMine; stt: CapMine; tts: CapMine }
+  platform: {
+    search: { ready: boolean; provider: string; summary: string }
+    stt: { ready: boolean; summary: string }
+    tts: { ready: boolean; summary: string }
+    image: { ready: boolean; summary: string }
+    realtime: { ready: boolean; summary: string }
+  }
+  mine: { search: CapMine; stt: CapMine; tts: CapMine; image: CapMine; realtime: CapMine }
 }
 const CH_LABEL: Record<string, string> = { alipay: "支付宝", wxpay: "微信支付", qqpay: "QQ 钱包" }
 function looksVisionModel(id: string): boolean {
@@ -109,7 +115,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [pushBusy, setPushBusy] = useState(false)
   const [pushMsg, setPushMsg] = useState("")
   const [pushErr, setPushErr] = useState("")
-  const [capTab, setCapTab] = useState<"model" | "voice" | "search">("model")
+  const [capTab, setCapTab] = useState<"model" | "voice" | "image" | "search">("model")
   const [settingsTab, setSettingsTab] = useState<"account" | "models" | "prefs" | "support">(() => settingsTabFromUrl())
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -137,6 +143,13 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [ttsKey, setTtsKey] = useState("")
   const [ttsModel, setTtsModel] = useState("")
   const [ttsVoice, setTtsVoice] = useState("")
+  const [rtBase, setRtBase] = useState("")
+  const [rtKey, setRtKey] = useState("")
+  const [rtModel, setRtModel] = useState("")
+  const [rtVoice, setRtVoice] = useState("")
+  const [imageBase, setImageBase] = useState("")
+  const [imageKey, setImageKey] = useState("")
+  const [imageModel, setImageModel] = useState("")
   const [sProvider, setSProvider] = useState("bing")
   const [sSearx, setSSearx] = useState("")
   const [sBase, setSBase] = useState("")
@@ -566,6 +579,11 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       setTtsBase(d.mine.tts.values.base || "")
       setTtsModel(d.mine.tts.values.model || "")
       setTtsVoice(d.mine.tts.values.voice || "")
+      setRtBase(d.mine.realtime.values.base || "")
+      setRtModel(d.mine.realtime.values.model || "")
+      setRtVoice(d.mine.realtime.values.voice || "")
+      setImageBase(d.mine.image.values.base || "")
+      setImageModel(d.mine.image.values.model || "")
       setSProvider(d.mine.search.values.provider || "bing")
       setSSearx(d.mine.search.values.searx_url || "")
       setSBase(d.mine.search.values.api_base || "")
@@ -575,7 +593,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       return null
     }
   }
-  async function saveCapability(kind: "search" | "stt" | "tts", body: Record<string, string>) {
+  async function saveCapability(kind: "search" | "stt" | "tts" | "image" | "realtime", body: Record<string, string>) {
     setCapErr(""); setCapMsg("")
     try {
       await api(`/api/capabilities/${kind}`, { method: "PUT", body: JSON.stringify({ ...body, mode: "own" }) })
@@ -595,7 +613,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       setSTesting(false)
     }
   }
-  async function switchCap(kind: "search" | "stt" | "tts", mode: "platform" | "own") {
+  async function switchCap(kind: "search" | "stt" | "tts" | "image" | "realtime", mode: "platform" | "own") {
     setCapErr(""); setCapMsg("")
     try {
       await api(`/api/capabilities/${kind}`, { method: "PUT", body: JSON.stringify({ mode }) })
@@ -977,6 +995,12 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               <button type="button" className={`cap-self-item as-btn ${capProbes.tts?.state === "ok" || (!capProbes.tts && caps && (caps.platform.tts.ready || caps.mine.tts.configured)) ? "ok" : caps ? "off" : ""}`} onClick={() => void probeCapability("tts")} disabled={!capReady || capProbes.tts?.state === "testing"} title="点击真实合成一句短语音">
                 <i />语音合成：{!capReady || capProbes.tts?.state === "testing" ? "加载中…" : caps ? (caps.platform.tts.ready || caps.mine.tts.configured ? "就绪 · 点击测试" : "未配置 · 点击去配置") : "点击测试"}
               </button>
+              <button type="button" className={`cap-self-item as-btn ${caps && (caps.platform.realtime.ready || caps.mine.realtime.configured) ? "ok" : caps ? "off" : ""}`} onClick={() => { setCapTab("voice"); setCapErr(""); setCapMsg(""); window.setTimeout(() => document.getElementById("capabilities-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40) }} disabled={!capReady} title="实时语音配置入口">
+                <i />实时语音：{!capReady || !caps ? "加载中…" : (caps.platform.realtime.ready || caps.mine.realtime.configured ? "就绪 · 去配置" : "未配置 · 点击去配置")}
+              </button>
+              <button type="button" className={`cap-self-item as-btn ${caps && (caps.platform.image.ready || caps.mine.image.configured) ? "ok" : caps ? "off" : ""}`} onClick={() => { setCapTab("image"); setCapErr(""); setCapMsg(""); window.setTimeout(() => document.getElementById("capabilities-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40) }} disabled={!capReady} title="图片生成配置入口">
+                <i />图片生成：{!capReady || !caps ? "加载中…" : (caps.platform.image.ready || caps.mine.image.configured ? "就绪 · 去配置" : "未配置 · 点击去配置")}
+              </button>
             </div>
             {capProbeDetail && <div className={`small cap-self-detail ${Object.values(capProbes).some((p) => p.state === "err" && p.text === capProbeDetail) ? "err" : ""}`} role="status">{capProbeDetail}</div>}
             {checkMsg && <div className="small muted cap-self-msg" role="status">{checkMsg}</div>}
@@ -989,6 +1013,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
             <div className="row" style={{ marginBottom: 12 }}>
               <button className={`chip ${capTab === "model" ? "on" : ""}`} onClick={() => { setCapTab("model"); setCapErr(""); setCapMsg("") }}>模型</button>
               <button className={`chip ${capTab === "voice" ? "on" : ""}`} onClick={() => { setCapTab("voice"); setCapErr(""); setCapMsg("") }}>语音</button>
+              <button className={`chip ${capTab === "image" ? "on" : ""}`} onClick={() => { setCapTab("image"); setCapErr(""); setCapMsg("") }}>图像</button>
               <button className={`chip ${capTab === "search" ? "on" : ""}`} onClick={() => { setCapTab("search"); setCapErr(""); setCapMsg("") }}>搜索</button>
             </div>
             {capErr && <div className="small" style={{ color: "var(--danger)", marginBottom: 6 }}>{capErr}</div>}
@@ -1233,7 +1258,53 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                     {caps.mine.tts.mode === "own" && <button className="btn small" onClick={() => void switchCap("tts", "platform")}>跟随平台</button>}
                   </div>
                 </div>
+                <div className="cap-block" style={{ marginTop: 14 }}>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <b className="small">实时语音对话（Realtime WebSocket）</b>
+                    <span className={`badge ${caps.mine.realtime.mode === "own" ? "accent" : ""}`}>
+                      {caps.mine.realtime.mode === "own" ? "使用我的配置" : caps.platform.realtime.ready ? "跟随平台" : "平台未开通"}
+                    </span>
+                  </div>
+                  <div className="small muted" style={{ margin: "4px 0 8px" }}>
+                    平台：{caps.platform.realtime.ready ? caps.platform.realtime.summary : "暂未开通；不配置也可使用上方语音识别 + 合成的轮次通话"}
+                  </div>
+                  <div className="row" style={{ marginBottom: 8 }}>
+                    <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="接口地址，如 https://api.openai.com/v1" value={rtBase} onChange={(e) => setRtBase(e.target.value)} />
+                    <input className="input" style={{ width: 190 }} placeholder="模型 gpt-4o-realtime-preview" value={rtModel} onChange={(e) => setRtModel(e.target.value)} />
+                    <input className="input" style={{ width: 110 }} placeholder="音色 alloy" value={rtVoice} onChange={(e) => setRtVoice(e.target.value)} />
+                  </div>
+                  <div className="row">
+                    <input className="input" style={{ flex: 1, minWidth: 200 }} type="password" placeholder={caps.mine.realtime.secrets.key?.set ? `API Key（已保存 ${caps.mine.realtime.secrets.key.hint}，留空不改）` : "API Key"} value={rtKey} onChange={(e) => setRtKey(e.target.value)} />
+                    <button className="btn primary small" onClick={() => { void saveCapability("realtime", { base: rtBase, key: rtKey, model: rtModel, voice: rtVoice }); setRtKey("") }}>保存并使用</button>
+                    {caps.mine.realtime.mode === "own" && <button className="btn small" onClick={() => void switchCap("realtime", "platform")}>跟随平台</button>}
+                  </div>
+                  <p className="small muted" style={{ marginBottom: 0 }}>配置后对话里的「通话」会优先使用低延迟实时语音，可直接开口打断；未配置时继续用语音识别 + 合成的轮次通话。</p>
+                </div>
               </>
+            )}
+
+            {capTab === "image" && caps && (
+              <div className="cap-block">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <b className="small">图片生成（AI 绘图）</b>
+                  <span className={`badge ${caps.mine.image.mode === "own" ? "accent" : ""}`}>
+                    {caps.mine.image.mode === "own" ? "使用我的配置" : caps.platform.image.ready ? "跟随平台" : "平台未开通"}
+                  </span>
+                </div>
+                <div className="small muted" style={{ margin: "4px 0 8px" }}>
+                  平台：{caps.platform.image.ready ? caps.platform.image.summary : "暂未开通，可填下面自己的 Key（OpenAI 兼容 /images/generations）"}
+                </div>
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="接口地址，如 https://api.openai.com/v1" value={imageBase} onChange={(e) => setImageBase(e.target.value)} />
+                  <input className="input" style={{ width: 160 }} placeholder="模型 gpt-image-1" value={imageModel} onChange={(e) => setImageModel(e.target.value)} />
+                </div>
+                <div className="row">
+                  <input className="input" style={{ flex: 1, minWidth: 200 }} type="password" placeholder={caps.mine.image.secrets.key?.set ? `API Key（已保存 ${caps.mine.image.secrets.key.hint}，留空不改）` : "API Key"} value={imageKey} onChange={(e) => setImageKey(e.target.value)} />
+                  <button className="btn primary small" onClick={() => { void saveCapability("image", { base: imageBase, key: imageKey, model: imageModel }); setImageKey("") }}>保存并使用</button>
+                  {caps.mine.image.mode === "own" && <button className="btn small" onClick={() => void switchCap("image", "platform")}>跟随平台</button>}
+                </div>
+                <p className="small muted" style={{ marginBottom: 0 }}>保存后回到对话输入 <code>/image 一只在窗边晒太阳的橘猫</code> 即可生成；图片会自动存入资料库，敏感内容以你的服务商规则为准。</p>
+              </div>
             )}
 
             {capTab === "search" && caps && (
