@@ -73,12 +73,15 @@ type pluginSkill struct {
 }
 
 type customPluginPackage struct {
-	Manifest agentplugin.Manifest
-	Ext      agentplugin.BadseedExtension
-	Skills   []pluginSkill
-	MCPCount int
-	MCPRaw   string
-	Dir      string
+	Manifest  agentplugin.Manifest
+	Ext       agentplugin.BadseedExtension
+	Skills    []pluginSkill
+	MCPCount  int
+	MCPRaw    string
+	Dir       string
+	Declared  *agentplugin.Permissions
+	Detected  agentplugin.Permissions
+	Effective agentplugin.Permissions
 }
 
 func loadCustomPlugin(root, name string) (customPluginPackage, error) {
@@ -129,6 +132,9 @@ func loadCustomPlugin(root, name string) (customPluginPackage, error) {
 			pkg.MCPCount = len(fc.MCPServers)
 		}
 	}
+	pkg.Declared = m.Permissions
+	pkg.Detected = pluginDirPermissions(dir, m, pkg.MCPRaw)
+	pkg.Effective = effectiveFromDeclared(m.Permissions, pkg.Detected)
 	return pkg, nil
 }
 
@@ -186,9 +192,11 @@ func customPluginManifest(pkg customPluginPackage) SpecialtyManifest {
 		caps = append(caps, "MCP 工具")
 	}
 	perms := []string{"读取当前任务的输入与工作区文件", "按技能说明调用工作区智能体工具"}
-	if pkg.MCPCount > 0 {
+	labels := permissionLabels(pkg.Effective)
+	if pkg.MCPCount > 0 && !strings.Contains(strings.Join(labels, ","), "MCP") {
 		perms = append(perms, "调用插件声明的 MCP 服务")
 	}
+	perms = append(perms, labels...)
 	inputLabel := strings.TrimSpace(ext.InputLabel)
 	if inputLabel == "" {
 		inputLabel = "任务输入"
@@ -202,7 +210,7 @@ func customPluginManifest(pkg customPluginPackage) SpecialtyManifest {
 		Accent: accent, Icon: icon, Steps: steps, Engine: engine,
 		BaseCapabilities: caps, Permissions: perms, Artifacts: []string{"任务结果", "工作区产物"},
 		Custom: true, Source: "custom", Version: m.Version, Skill: primary.Name, MCPCount: pkg.MCPCount,
-		Keywords: m.Keywords, InputLabel: clipRunes(inputLabel, 30), InputPlaceholder: clipRunes(strings.TrimSpace(ext.InputPlaceholder), 200), InputHint: clipRunes(inputHint, 300),
+		PermissionKeys: labels, Keywords: m.Keywords, InputLabel: clipRunes(inputLabel, 30), InputPlaceholder: clipRunes(strings.TrimSpace(ext.InputPlaceholder), 200), InputHint: clipRunes(inputHint, 300),
 		Prompt: primary.Body,
 	}
 }
@@ -216,20 +224,22 @@ const specialtyPromptTemplate = `请按照下面的技能说明，认真完成�
 `
 
 type customPluginInput struct {
-	Name             string   `json:"name"`
-	Title            string   `json:"title"`
-	Tagline          string   `json:"tagline"`
-	Description      string   `json:"description"`
-	Version          string   `json:"version"`
-	Icon             string   `json:"icon"`
-	Accent           string   `json:"accent"`
-	Steps            []string `json:"steps"`
-	Keywords         []string `json:"keywords"`
-	Prompt           string   `json:"prompt"`
-	InputLabel       string   `json:"input_label"`
-	InputPlaceholder string   `json:"input_placeholder"`
-	InputHint        string   `json:"input_hint"`
-	MCPJSON          string   `json:"mcp_json"`
+	Name             string                   `json:"name"`
+	Title            string                   `json:"title"`
+	Tagline          string                   `json:"tagline"`
+	Description      string                   `json:"description"`
+	Version          string                   `json:"version"`
+	Icon             string                   `json:"icon"`
+	Accent           string                   `json:"accent"`
+	Steps            []string                 `json:"steps"`
+	Keywords         []string                 `json:"keywords"`
+	Prompt           string                   `json:"prompt"`
+	InputLabel       string                   `json:"input_label"`
+	InputPlaceholder string                   `json:"input_placeholder"`
+	InputHint        string                   `json:"input_hint"`
+	MCPJSON          string                   `json:"mcp_json"`
+	Permissions      *agentplugin.Permissions `json:"permissions,omitempty"`
+	ConfigSchema     json.RawMessage          `json:"config_schema,omitempty"`
 }
 
 func cleanPluginName(raw string) string {
@@ -445,9 +455,22 @@ func (a *API) saveCustomPlugin(w http.ResponseWriter, r *http.Request, u store.U
 		"steps": steps, "input_label": in.InputLabel, "input_placeholder": in.InputPlaceholder, "input_hint": in.InputHint,
 	}
 	extRaw, _ := json.Marshal(ext)
+	configSchema := bytes.TrimSpace(in.ConfigSchema)
+	if len(configSchema) > 0 && string(configSchema) != "null" {
+		if err := agentplugin.ValidateConfigSchema(configSchema); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	} else if oldLoaded {
+		configSchema = oldPkg.Manifest.ConfigSchema
+	}
+	perms := in.Permissions
+	if perms == nil && oldLoaded {
+		perms = oldPkg.Manifest.Permissions
+	}
 	manifest := agentplugin.Manifest{
 		Schema: agentplugin.SchemaV1, Name: name, Version: in.Version, Description: in.Description,
-		Keywords: in.Keywords, Extensions: map[string]json.RawMessage{},
+		Keywords: in.Keywords, Permissions: perms, ConfigSchema: configSchema, Extensions: map[string]json.RawMessage{},
 	}
 	if oldLoaded {
 		om := oldPkg.Manifest
@@ -534,6 +557,9 @@ func customPluginDetail(pkg customPluginPackage) map[string]any {
 		"input_label": man.InputLabel, "input_placeholder": clipRunes(strings.TrimSpace(ext.InputPlaceholder), 200), "input_hint": man.InputHint,
 		"prompt": man.Prompt, "skill": man.Skill, "mcp_json": pkg.MCPRaw, "mcp_count": pkg.MCPCount,
 		"skills": pkg.Skills, "manifest": man, "schema": m.Schema,
+		"permissions": pkg.Effective, "permission_keys": permissionLabels(pkg.Effective),
+		"declared_permissions": pkg.Declared, "detected_permissions": pkg.Detected,
+		"config_schema": m.ConfigSchema,
 	}
 	return detail
 }
@@ -593,6 +619,7 @@ func (a *API) handleDeleteCustomPlugin(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(root, ".badseed", "plugin-data", name))
+	removePluginInstallMetadata(root, name)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -608,174 +635,24 @@ func (a *API) handleImportCustomPlugin(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 2<<20+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxPluginZipBytes+1))
 	if err != nil || len(data) == 0 {
 		writeErr(w, 400, "读取插件包失败")
 		return
 	}
-	if len(data) > 2<<20 {
-		writeErr(w, 400, "插件包不能超过 2MB")
-		return
-	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		writeErr(w, 400, "不是合法的 ZIP 文件")
-		return
-	}
-	if len(zr.File) == 0 || len(zr.File) > 120 {
-		writeErr(w, 400, "插件包为空或文件数量超过 120")
-		return
-	}
-	files := map[string][]byte{}
-	total := 0
-	for _, zf := range zr.File {
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-		if zf.Mode()&os.ModeSymlink != 0 || zf.Mode()&os.ModeDevice != 0 {
-			writeErr(w, 400, "插件包里不能包含符号链接或设备文件")
-			return
-		}
-		name := strings.ReplaceAll(zf.Name, "\\", "/")
-		name = strings.TrimPrefix(name, "./")
-		clean := filepath.ToSlash(filepath.Clean(name))
-		if clean == "." || clean == "" || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") || clean == ".badseed" || strings.HasPrefix(clean, ".badseed/") {
-			writeErr(w, 400, "插件包包含不安全的路径："+zf.Name)
-			return
-		}
-		if _, dup := files[clean]; dup {
-			writeErr(w, 400, "插件包包含重复文件："+clean)
-			return
-		}
-		if zf.UncompressedSize64 > 1<<20 || len(files) > 120 {
-			writeErr(w, 400, "插件包单个文件过大或文件过多")
-			return
-		}
-		rc, err := zf.Open()
-		if err != nil {
-			writeErr(w, 400, "读取插件包条目失败")
-			return
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(rc, 1<<20+1))
-		_ = rc.Close()
-		if rerr != nil || len(raw) > 1<<20 {
-			writeErr(w, 400, "插件包条目读取失败或过大")
-			return
-		}
-		total += len(raw)
-		if total > 2<<20 {
-			writeErr(w, 400, "解压后的插件包不能超过 2MB")
-			return
-		}
-		files[clean] = raw
-	}
-	// 有些打包工具会把插件放在顶层文件夹里；自动剥掉唯一的公共目录。
-	manifestRaw, ok := files["plugin.json"]
-	if !ok {
-		prefix := ""
-		for p := range files {
-			if i := strings.Index(p, "/"); i > 0 && (prefix == "" || prefix == p[:i]) {
-				prefix = p[:i]
-			} else {
-				prefix = ""
-				break
-			}
-		}
-		if prefix != "" {
-			trimmed := map[string][]byte{}
-			for p, raw := range files {
-				if strings.HasPrefix(p, prefix+"/") {
-					trimmed[strings.TrimPrefix(p, prefix+"/")] = raw
-				}
-			}
-			if _, ok := trimmed["plugin.json"]; ok {
-				files = trimmed
-				manifestRaw = files["plugin.json"]
-				ok = true
-			}
-		}
-	}
-	if !ok {
-		writeErr(w, 400, "插件包缺少根目录 plugin.json（Agent Plugins 1.0 规范）")
-		return
-	}
-	manifest, err := agentplugin.ParseManifest(manifestRaw)
+	pkg, err := parsePluginZip(data)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
-	}
-	if reservedSpecialtyIDs[manifest.Name] {
-		writeErr(w, 400, "插件标识与内置专项重名，请修改 plugin.json 的 name")
-		return
-	}
-	skillCount := 0
-	for p, raw := range files {
-		if strings.HasPrefix(p, "skills/") && strings.HasSuffix(p, "/SKILL.md") && strings.Count(p, "/") == 2 {
-			sk, serr := agentplugin.ParseSkill(raw)
-			if serr != nil {
-				writeErr(w, 400, p+"："+serr.Error())
-				return
-			}
-			if filepath.Base(filepath.Dir(p)) != sk.Name {
-				writeErr(w, 400, p+" 的 name 必须与所在目录名一致")
-				return
-			}
-			skillCount++
-		}
-	}
-	if skillCount == 0 {
-		writeErr(w, 400, "插件包至少需要一个 skills/<name>/SKILL.md（Agent Skills 规范）")
-		return
-	}
-	if raw, ok := files["mcp.json"]; ok {
-		var fc struct {
-			MCPServers map[string]json.RawMessage `json:"mcpServers"`
-		}
-		if json.Unmarshal(raw, &fc) != nil || fc.MCPServers == nil {
-			writeErr(w, 400, "mcp.json 需要包含 mcpServers 对象（Agent Plugins mcp.schema.json）")
-			return
-		}
-		for sname, sraw := range fc.MCPServers {
-			var sc mcpclient.ServerConfig
-			if json.Unmarshal(sraw, &sc) != nil {
-				writeErr(w, 400, fmt.Sprintf("mcp.json 的「%s」配置无法解析", sname))
-				return
-			}
-			if err := mcpclient.ValidateServerConfig(sc); err != nil {
-				writeErr(w, 400, fmt.Sprintf("mcp.json 的「%s」%s", sname, err.Error()))
-				return
-			}
-		}
 	}
 	root := workspace.Root(a.cfg.DataDir, u.ID)
 	_ = workspace.EnsureRoot(root)
-	dir, err := pluginDirPath(root, manifest.Name)
+	loaded, err := a.installParsedPlugin(root, pkg)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	// 覆盖安装已有插件不受 50 个上限影响。
-	if _, stErr := os.Stat(filepath.Join(dir, "plugin.json")); stErr != nil {
-		if existing, _ := a.listCustomPlugins(root); len(existing) >= 50 {
-			writeErr(w, 400, "最多安装 50 个自定义专项")
-			return
-		}
-	}
-	_ = os.RemoveAll(dir)
-	for p, raw := range files {
-		if _, err := workspace.WriteInternal(root, ".badseed/plugins/"+manifest.Name+"/"+p, string(raw)); err != nil {
-			_ = os.RemoveAll(dir)
-			writeErr(w, 400, "写入插件包失败："+err.Error())
-			return
-		}
-	}
-	pkg, err := loadCustomPlugin(root, manifest.Name)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		writeErr(w, 400, "插件包校验失败："+err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "plugin": customPluginDetail(pkg)})
+	writeJSON(w, 200, map[string]any{"ok": true, "plugin": customPluginDetail(loaded), "checksum": pkg.Checksum})
 }
 
 func (a *API) handleExportCustomPlugin(w http.ResponseWriter, r *http.Request, u store.User) {

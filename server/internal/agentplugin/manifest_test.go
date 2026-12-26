@@ -23,3 +23,28 @@ func TestManifestAndSkillRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestPermissionsAndConfigSchema(t *testing.T) {
+	raw := []byte(`{"$schema":"` + SchemaV1 + `","name":"cfg-demo","permissions":{"mcp":true,"files":true},"config_schema":{"type":"object","properties":{"api_key":{"type":"string"}},"required":["api_key"]}}`)
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("合法权限与配置 Schema 应通过：%v", err)
+	}
+	if m.Permissions == nil || !m.Permissions.MCP || m.Permissions.Network || len(m.ConfigSchema) == 0 {
+		t.Fatalf("权限或配置 Schema 解析异常：%+v", m)
+	}
+	if err := ValidateConfigValues(m.ConfigSchema, map[string]any{}); err == nil {
+		t.Fatalf("缺少必填字段应被 Schema 拒绝")
+	}
+	if err := ValidateConfigValues(m.ConfigSchema, map[string]any{"api_key": "sk-test"}); err != nil {
+		t.Fatalf("合法配置应通过：%v", err)
+	}
+	for _, bad := range []string{
+		`{"$schema":"` + SchemaV1 + `","name":"bad-one","config_schema":{"type":"array"}}`,
+		`{"$schema":"` + SchemaV1 + `","name":"bad-two","config_schema":"not-object"}`,
+	} {
+		if _, err := ParseManifest([]byte(bad)); err == nil {
+			t.Errorf("非法 config_schema 应被拒绝：%s", bad)
+		}
+	}
+}

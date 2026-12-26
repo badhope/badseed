@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowRight, BookOpen, ClipboardCheck, Download, GraduationCap, Pencil, Plus, Sparkles, Activity, Trash2, Upload } from "lucide-react"
-import { api, apiBlob } from "../api"
+import { ArrowRight, BookOpen, ClipboardCheck, Download, GraduationCap, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Activity, Trash2, Upload } from "lucide-react"
+import { api, apiBlob, ApiError } from "../api"
 import { downloadBlob } from "../utils"
 import { uiConfirm } from "../components/DialogHost"
 
@@ -27,13 +27,31 @@ type Specialty = {
   input_placeholder?: string
   input_hint?: string
   prompt?: string
+  permission_keys?: string[]
 }
 
+type MarketSource = { id: string; name: string; url: string; public_key_set?: boolean; plugin_count: number; error?: string; added_at?: number }
+type CatalogPlugin = {
+  name: string; title?: string; description?: string; author?: string; version: string; compatible_version?: string
+  category?: string; tags?: string[]; homepage?: string; download_url: string; checksum: string; signature?: string
+  source_id: string; source_name?: string; resolved_download_url?: string; installed: boolean; installed_version?: string
+  update_available: boolean; compatible: boolean; compatibility_message?: string
+  permission_keys?: string[]; installed_permission_keys?: string[]; permissions?: Record<string, boolean>
+  installed_permissions?: Record<string, boolean>
+}
+type PluginMarketResp = { sources: MarketSource[]; plugins: CatalogPlugin[]; installed?: { name: string; title: string; version: string }[]; errors?: string[]; server_version?: string }
+
 type Template = { name: string; title: string; tagline: string; prompt: string }
-type EditorState = { name: string; title: string; tagline: string; stepsText: string; prompt: string; mcpJson: string; editing: boolean; icon: string }
+type EditorState = { name: string; title: string; tagline: string; stepsText: string; prompt: string; mcpJson: string; editing: boolean; icon: string; permissions: Record<string, boolean>; configSchema: string }
 type MarketResp = { specialties: Specialty[]; templates?: Template[]; custom_count?: number; warnings?: string[] }
 
-const EMPTY_EDITOR: EditorState = { name: "", title: "", tagline: "", stepsText: "收集输入\n执行任务\n整理结果", prompt: "", mcpJson: "", editing: false, icon: "sparkles" }
+const EMPTY_EDITOR: EditorState = { name: "", title: "", tagline: "", stepsText: "收集输入\n执行任务\n整理结果", prompt: "", mcpJson: "", editing: false, icon: "sparkles", permissions: { files: true }, configSchema: "" }
+const PERMISSION_OPTIONS: [string, string, string][] = [
+  ["files", "工作区文件", "读取任务输入与工作区文件"],
+  ["mcp", "MCP 工具", "调用 mcp.json 声明的 MCP 服务"],
+  ["network", "网络访问", "访问公网 HTTP/HTTPS 服务"],
+  ["scripts", "本地脚本", "运行随包附带的脚本命令"],
+]
 
 const PROMPT_TEMPLATE = `请完成用户交办的专项任务。先理解目标与约束，再逐步执行；需要查资料就搜索并核验来源，需要写文件就写进工作区，最后用简洁中文汇报结果与文件路径。
 
@@ -82,6 +100,16 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
   const [editErr, setEditErr] = useState("")
+  const [market, setMarket] = useState<PluginMarketResp | null>(null)
+  const [marketErr, setMarketErr] = useState("")
+  const [marketLoading, setMarketLoading] = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const [sourceName, setSourceName] = useState("")
+  const [sourceUrl, setSourceUrl] = useState("")
+  const [sourceKey, setSourceKey] = useState("")
+  const [sourceSaving, setSourceSaving] = useState(false)
+  const [sourceErr, setSourceErr] = useState("")
+  const [installingKey, setInstallingKey] = useState("")
   const fileRef = useRef<HTMLInputElement | null>(null)
   const editorRef = useRef<HTMLDivElement | null>(null)
 
@@ -106,6 +134,24 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
     return () => ctrl.abort()
   }, [retryTick])
 
+  async function loadMarket() {
+    setMarketErr("")
+    setMarketLoading(true)
+    try {
+      const d = await api<PluginMarketResp>("/api/plugin-market", { noRetry: true })
+      setMarket({ sources: d.sources || [], plugins: d.plugins || [], installed: d.installed || [], errors: d.errors || [], server_version: d.server_version })
+    } catch (e: any) {
+      setMarketErr(e?.message || "加载插件目录失败")
+    } finally {
+      setMarketLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadMarket()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryTick])
+
   async function refresh() {
     try {
       const d = await api<MarketResp>("/api/specialty-market")
@@ -113,6 +159,75 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
       setTemplates(d.templates || [])
       setWarnings(d.warnings || [])
     } catch { /* 保留当前列表 */ }
+    void loadMarket()
+  }
+
+  async function addSource() {
+    setSourceErr("")
+    if (!sourceUrl.trim()) { setSourceErr("请填写目录 JSON 地址"); return }
+    setSourceSaving(true)
+    try {
+      await api("/api/plugin-market/sources", { method: "POST", body: JSON.stringify({ name: sourceName.trim(), url: sourceUrl.trim(), public_key: sourceKey.trim() }) })
+      setSourceName(""); setSourceUrl(""); setSourceKey(""); setSourceOpen(false)
+      setMsg("已添加插件目录源")
+      await loadMarket()
+    } catch (e: any) {
+      setSourceErr(e?.message || "添加目录源失败")
+    } finally { setSourceSaving(false) }
+  }
+
+  async function removeSource(src: MarketSource) {
+    if (!(await uiConfirm({ title: `移除目录源「${src.name}」？`, description: "只是不再从这个目录浏览和安装；已经安装的插件会继续保留并在本地运行，断网也不受影响。", confirmText: "移除目录", danger: true }))) return
+    setMarketErr("")
+    try {
+      await api(`/api/plugin-market/sources/${encodeURIComponent(src.id)}`, { method: "DELETE" })
+      setMsg(`已移除目录源「${src.name}」，已安装的插件保持不变`)
+      await loadMarket()
+    } catch (e: any) { setMarketErr(e?.message || "移除目录源失败") }
+  }
+
+  async function installFromMarket(p: CatalogPlugin) {
+    const key = `${p.source_id}:${p.name}`
+    if (installingKey) return
+    setInstallingKey(key); setMsg(""); setErr("")
+    try {
+      const res = await api<{ updated?: boolean; version?: string }>("/api/plugin-market/install", { method: "POST", body: JSON.stringify({ source_id: p.source_id, name: p.name }) })
+      setMsg(`${res?.updated ? "已升级" : "已安装"}插件「${p.title || p.name}」${res?.version ? ` v${res.version}` : ""}`)
+      await refresh()
+      return
+    } catch (e: any) {
+      if (!(e instanceof ApiError) || e.status !== 409 || !e.payload?.confirm_permissions_required) {
+        setErr(e?.message || "安装插件失败")
+        return
+      }
+      const change = e.payload.permission_change || {}
+      const added: string[] = change.added_labels || []
+      const removed: string[] = change.removed_labels || []
+      const next: string[] = change.next || p.permission_keys || []
+      const isUpdate = !!p.installed
+      const desc = `${isUpdate ? "升级" : "安装"}插件「${p.title || p.name}」${p.version ? ` v${p.version}` : ""}。${added.length ? `新增权限：${added.join("、")}` : "权限无新增"}${removed.length ? `；移除权限：${removed.join("、")}` : ""}；安装后权限：${next.length ? next.join("、") : "基础工作区访问"}。插件声明的 MCP / 脚本继续受工作区沙箱与执行策略约束。`
+      const ok = await uiConfirm({ title: isUpdate ? `确认升级「${p.title || p.name}」？` : `确认安装「${p.title || p.name}」？`, description: desc, confirmText: isUpdate ? "确认升级" : "确认安装" })
+      if (!ok) return
+      try {
+        const res = await api<{ updated?: boolean; version?: string }>("/api/plugin-market/install", { method: "POST", body: JSON.stringify({ source_id: p.source_id, name: p.name, confirm_permissions: true }) })
+        setMsg(`${res?.updated ? "已升级" : "已安装"}插件「${p.title || p.name}」${res?.version ? ` v${res.version}` : ""}`)
+        await refresh()
+      } catch (e2: any) {
+        setErr(e2?.message || "安装插件失败")
+      }
+    } finally {
+      setInstallingKey("")
+    }
+  }
+
+  async function uninstallFromMarket(name: string, title: string) {
+    if (!(await uiConfirm({ title: `卸载插件「${title}」？`, description: "会从当前工作区移除这个 Agent Plugins 包及其数据目录；已生成的对话与任务记录仍保留。", confirmText: "卸载", danger: true }))) return
+    setErr(""); setMsg("")
+    try {
+      await api(`/api/specialty-market/plugins/${encodeURIComponent(name)}`, { method: "DELETE" })
+      setMsg(`已卸载插件「${title}」`)
+      await refresh()
+    } catch (e: any) { setErr(e?.message || "卸载插件失败") }
   }
 
   const visible = list
@@ -134,9 +249,14 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
       const d = await api<{ plugin: any }>(`/api/specialty-market/plugins/${encodeURIComponent(name)}`)
       const p = d.plugin || {}
       const steps = Array.isArray(p.steps) ? p.steps : []
+      let schemaText = ""
+      if (p.config_schema) {
+        try { schemaText = typeof p.config_schema === "string" ? p.config_schema : JSON.stringify(p.config_schema, null, 2) } catch { schemaText = "" }
+      }
       openEditor({
         name: p.name || name, title: p.title || "", tagline: p.tagline || "", stepsText: steps.join("\n"),
         prompt: p.prompt || "", mcpJson: p.mcp_json || "", editing: true, icon: p.icon || "sparkles",
+        permissions: { ...(p.declared_permissions || p.permissions || {}) }, configSchema: schemaText,
       })
     } catch (e: any) {
       setErr(e?.message || "读取专项详情失败")
@@ -161,12 +281,21 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
     if (stepLines.some((s) => s.length > 60)) { setEditErr("每个流程步骤最多 60 字"); return }
     setSaving(true)
     try {
-      const body = {
+      const configSchema = editor.configSchema.trim()
+      if (configSchema) {
+        try {
+          const parsed = JSON.parse(configSchema)
+          if (!parsed || typeof parsed !== "object" || parsed.type !== "object") { setEditErr("配置表单 Schema 必须是 type 为 object 的 JSON Schema"); return }
+        } catch { setEditErr("配置表单 Schema 不是合法 JSON"); return }
+      }
+      const body: Record<string, any> = {
         name: editor.name.trim(), title: editor.title.trim(), tagline: editor.tagline.trim(), description: editor.tagline.trim() || editor.title.trim(),
         icon: editor.icon, accent: editor.icon === "book" ? "#59628c" : editor.icon === "pulse" ? "#32605b" : "#9a4d32",
         steps: stepLines,
         prompt: editor.prompt.trim(), mcp_json: editor.mcpJson.trim(),
+        permissions: editor.permissions || {},
       }
+      if (configSchema) body.config_schema = configSchema
       if (editor.editing) {
         await api(`/api/specialty-market/plugins/${encodeURIComponent(editor.name)}`, { method: "PUT", body: JSON.stringify(body) })
         setMsg("已更新专项")
@@ -295,6 +424,26 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
               <p className="small muted">按 Agent Plugins 1.0 的 <code>mcp.json</code> 规范填写；其中的 MCP 服务会并入工作区智能体工具。支持 <code>type: "stdio"</code>、<code>"streamable-http"</code> 与 <code>"sse"</code>（远程地址仅允许公网 http/https，可配 <code>headers</code>）；可用 <code>${"{PLUGIN_ROOT}"}</code> 与 <code>${"{PLUGIN_DATA}"}</code> 占位符。</p>
               <textarea className="input market-mcp" rows={6} spellCheck={false} value={editor.mcpJson} placeholder={'{\n  "mcpServers": {\n    "my-server": { "type": "stdio", "command": "python3", "args": ["server.py"] }\n  }\n}'} onChange={(e) => setEditor({ ...editor, mcpJson: e.target.value })} />
             </details>
+            <details className="market-advanced">
+              <summary>高级：权限声明与配置表单（可选）</summary>
+              <div className="market-perm-grid" role="group" aria-label="插件权限声明">
+                {PERMISSION_OPTIONS.map(([key, label, hint]) => {
+                  const checked = !!editor.permissions?.[key]
+                  return (
+                    <label key={key} className={`market-perm-option ${checked ? "on" : ""}`}>
+                      <input type="checkbox" checked={checked} onChange={(e) => setEditor({ ...editor, permissions: { ...editor.permissions, [key]: e.target.checked } })} />
+                      <span><b>{label}</b><em>{hint}</em></span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="small muted" style={{ margin: "6px 0" }}>实际权限还会按包内 <code>mcp.json</code> 与脚本文件检测，安装或升级新增权限时会再次提示确认。</p>
+              <label className="market-field">
+                <span>配置表单 Schema（JSON Schema，可选）</span>
+                <textarea className="input market-mcp" rows={5} spellCheck={false} value={editor.configSchema} placeholder={'{\n  "type": "object",\n  "properties": {\n    "api_key": { "type": "string", "title": "API Key", "format": "password" }\n  },\n  "required": ["api_key"]\n}'} onChange={(e) => setEditor({ ...editor, configSchema: e.target.value })} />
+              </label>
+              <p className="small muted" style={{ margin: "6px 0 0" }}>声明后，安装插件会在设置页自动生成可保存表单；保存的字段可在 <code>mcp.json</code> 中用 <code>${"{config.字段名}"}</code> 占位符引用。</p>
+            </details>
             <div className="market-editor-actions">
               <button type="button" className="btn primary" disabled={saving} onClick={() => void saveEditor()}>{saving ? "保存中…" : "保存专项"}</button>
               <button type="button" className="btn" onClick={() => setEditor(null)}>取消</button>
@@ -306,6 +455,122 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
           <div className="spec-loading"><span className="spinner" aria-hidden="true" /> 正在打开专项…</div>
         ) : (
           <>
+            <section aria-label="插件目录" className="plugin-market-section">
+              <div className="spec-section-title plugin-market-head">
+                <span>插件目录</span>
+                <div className="plugin-market-tools">
+                  <small>{market?.sources?.length ? `${market.sources.length} 个目录源 · 安装前校验 checksum 与签名` : "从远程目录浏览、安装与更新 Agent Plugins 1.0 包"}</small>
+                  <button type="button" className="btn ghost small" onClick={() => void loadMarket()} disabled={marketLoading} title="刷新目录"><RefreshCw size={14} className={marketLoading ? "spin" : ""} /> {marketLoading ? "刷新中…" : "刷新"}</button>
+                  <button type="button" className="btn small" onClick={() => { setSourceOpen((v) => !v); setSourceErr("") }}><Plus size={14} /> {sourceOpen ? "收起" : "添加目录源"}</button>
+                </div>
+              </div>
+
+              {sourceOpen && (
+                <div className="card plugin-source-form" aria-label="添加插件目录源">
+                  <div className="plugin-source-form-grid">
+                    <label className="market-field">
+                      <span>目录名称（可选）</span>
+                      <input className="input" value={sourceName} maxLength={40} placeholder="例如：社区插件目录" onChange={(e) => setSourceName(e.target.value)} />
+                    </label>
+                    <label className="market-field plugin-source-url-field">
+                      <span>目录 JSON 地址 <b>*</b></span>
+                      <input className="input" value={sourceUrl} placeholder="https://example.com/plugins.json" onChange={(e) => setSourceUrl(e.target.value)} />
+                    </label>
+                    <label className="market-field plugin-source-key-field">
+                      <span>目录公钥（可选，Ed25519 base64）</span>
+                      <input className="input" value={sourceKey} placeholder="填写后所有条目必须通过签名校验" onChange={(e) => setSourceKey(e.target.value)} />
+                    </label>
+                  </div>
+                  <p className="small muted" style={{ margin: "6px 0 0" }}>目录是公开的 JSON 文档，包含插件名称、描述、作者、版本、兼容版本、分类、截图、下载地址与 <code>sha256</code> 校验和；配置公钥后还会强制校验 Ed25519 签名。只允许公网 http/https 地址。移除目录源不会卸载已安装插件，断网也不影响已安装插件运行。</p>
+                  {sourceErr && <div className="small" style={{ color: "var(--danger)", marginTop: 8 }} role="alert">{sourceErr}</div>}
+                  <div className="row" style={{ marginTop: 10 }}>
+                    <button type="button" className="btn primary small" disabled={sourceSaving} onClick={() => void addSource()}>{sourceSaving ? "添加中…" : "添加目录源"}</button>
+                    <button type="button" className="btn ghost small" onClick={() => { setSourceOpen(false); setSourceErr("") }}>取消</button>
+                  </div>
+                </div>
+              )}
+
+              {marketErr && <div className="spec-error spec-error-row" role="alert"><span>{marketErr}</span><button type="button" className="btn small" onClick={() => void loadMarket()}>重试</button></div>}
+              {market?.errors && market.errors.length > 0 && <div className="spec-notice warn">部分目录暂时无法读取（已安装插件不受影响）：{market.errors.join("；")}</div>}
+
+              {(market?.sources?.length || 0) > 0 && (
+                <div className="plugin-source-list" aria-label="已添加的目录源">
+                  {market!.sources.map((src) => (
+                    <div className="plugin-source-item" key={src.id}>
+                      <div className="plugin-source-main">
+                        <span className="plugin-source-name">{src.name}</span>
+                        <span className="small muted plugin-source-url">{src.url}</span>
+                        {src.public_key_set && <span className="badge accent"><ShieldCheck size={11} /> 已配置签名公钥</span>}
+                        {src.error ? <span className="badge danger">读取失败</span> : <span className="badge">{src.plugin_count} 个插件</span>}
+                      </div>
+                      <button type="button" className="x" onClick={() => void removeSource(src)} title="移除目录源" aria-label={`移除目录源 ${src.name}`}><Trash2 size={15} /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {marketLoading && !market && <div className="spec-loading"><span className="spinner" aria-hidden="true" /> 正在读取插件目录…</div>}
+
+              {(market?.sources?.length || 0) === 0 && !marketLoading && (
+                <div className="market-empty plugin-market-empty">
+                  <div>
+                    <b>还没有添加插件目录</b>
+                    <p className="small muted">添加一个远程目录 JSON，就能直接浏览、安装和更新遵循 Agent Plugins 1.0 的插件包；本地已安装的插件和专项不依赖目录，离线照常运行。</p>
+                  </div>
+                  <button type="button" className="btn primary small" onClick={() => { setSourceOpen(true); setSourceErr("") }}><Plus size={15} /> 添加目录源</button>
+                </div>
+              )}
+
+              {(market?.plugins?.length || 0) > 0 && (
+                <div className="spec-grid plugin-catalog-grid">
+                  {market!.plugins.map((p) => {
+                    const key = `${p.source_id}:${p.name}`
+                    const busy = installingKey === key
+                    const perms = p.permission_keys || []
+                    return (
+                      <article className="spec-card plugin-catalog-card" key={key}>
+                        <div className="plugin-catalog-top">
+                          <div className="plugin-catalog-title">
+                            <h3>{p.title || p.name}</h3>
+                            <div className="small muted"><span className="mono">{p.name}</span> · v{p.version}{p.author ? ` · ${p.author}` : ""}</div>
+                          </div>
+                          <div className="plugin-catalog-badges">
+                            {p.installed && <span className="badge accent">已安装 {p.installed_version ? `v${p.installed_version}` : ""}</span>}
+                            {p.update_available && <span className="badge warn">可更新</span>}
+                          </div>
+                        </div>
+                        <p>{p.description || "（目录没有填写描述）"}</p>
+                        <div className="small muted plugin-catalog-meta">
+                          <span>来源：{p.source_name || "目录"}</span>
+                          {p.category && <span>分类：{p.category}</span>}
+                          {p.compatible_version && <span>兼容：{p.compatible_version}</span>}
+                        </div>
+                        <div className="plugin-perm-row" aria-label="插件权限">
+                          <span className="small muted">声明权限：</span>
+                          {perms.length > 0 ? perms.map((label) => <span className="plugin-perm-chip" key={label}>{label}</span>) : <span className="small muted">未声明，安装时按包内容检测并确认</span>}
+                        </div>
+                        {!p.compatible && <div className="plugin-incompatible small">当前版本不兼容：{p.compatibility_message || "需要升级 Badseed"}</div>}
+                        <div className="plugin-card-actions">
+                          {p.installed && !p.update_available && (
+                            <button type="button" className="btn primary small" onClick={() => onOpenCustom(p.name)}>打开插件 <ArrowRight size={14} /></button>
+                          )}
+                          {p.compatible && !p.installed && (
+                            <button type="button" className="btn primary small" disabled={!!installingKey} onClick={() => void installFromMarket(p)}>{busy ? "安装中…" : `安装 v${p.version}`}</button>
+                          )}
+                          {p.compatible && p.installed && p.update_available && (
+                            <button type="button" className="btn primary small" disabled={!!installingKey} onClick={() => void installFromMarket(p)}>{busy ? "升级中…" : `更新到 v${p.version}`}</button>
+                          )}
+                          {p.installed && (
+                            <button type="button" className="btn small" disabled={!!installingKey} onClick={() => void uninstallFromMarket(p.name, p.title || p.name)}><Trash2 size={14} /> 卸载</button>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+
             <section aria-label="我的专项">
               <div className="spec-section-title"><span>我的专项</span><small>{custom.length} 个 · 由你自定义或导入</small></div>
               {custom.length === 0 ? (
@@ -350,6 +615,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
                           {s.mcp_count ? <span>mcp.json（{s.mcp_count} 个服务）</span> : null}
                         </div>
                         <div className="small muted">版本 {s.version || "1.0.0"} · 可导出分享给支持 Agent Plugins 的客户端</div>
+                        {s.permission_keys && s.permission_keys.length > 0 && <div className="small muted">权限：{s.permission_keys.join("、")}</div>}
                       </div>
                     </article>
                   ))}

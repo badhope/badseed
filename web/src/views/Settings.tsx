@@ -4,6 +4,7 @@ import { api, type AutoModelInfo, type Me, type Model } from "../api"
 import { IconTrash } from "../components/Icons"
 import { toast } from "sonner"
 import { CodeSearchSettings } from "../components/CodeSearchSettings"
+import { McpAccessCard, PluginConfigsPanel } from "../components/PluginExtensions"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { openFeedback } from "../components/FeedbackDialog"
 import { disablePush, enablePush, getPushStatus, pushSupported, type PushStatus } from "../push"
@@ -1302,6 +1303,10 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               {installMsg && <span className="small muted" role="status">{installMsg}</span>}
             </div>
           </div>
+
+          {!isGuest && <PluginConfigsPanel />}
+
+          {!isGuest && <McpAccessCard />}
 
           {!isGuest && (
             <div className="card">

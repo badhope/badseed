@@ -57,6 +57,10 @@ func requestTokenScope(r *http.Request) string {
 //   - tasks：智能体任务与版本/审批/取消等写操作 + 工作区只读 + 查看 me/models
 //   - read：仅 GET/HEAD 只读接口
 func tokenScopeAllows(scope, method, path string) bool {
+	// MCP 入口使用 JSON-RPC over POST（以及可选的 GET/DELETE），具体工具权限在 mcp_server.go 内按令牌作用域二次校验。
+	if path == "/api/mcp" && (scope == "" || scope == "full" || scope == "read" || scope == "tasks") {
+		return true
+	}
 	switch scope {
 	case "", "full":
 		return true

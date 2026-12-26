@@ -243,10 +243,25 @@ func LoadPluginConfigs(root string) (map[string]ServerConfig, []string) {
 		_ = os.MkdirAll(dataDir, 0o755)
 		dataAbs, _ := filepath.Abs(dataDir)
 		rootAbs, _ := filepath.Abs(pluginRoot)
+		cfgValues := loadSavedPluginConfig(dataDir)
+		missingCfg := map[string]bool{}
 		expand := func(v string) string {
 			v = strings.ReplaceAll(v, "${PLUGIN_ROOT}", rootAbs)
 			v = strings.ReplaceAll(v, "${PLUGIN_DATA}", dataAbs)
-			return v
+			if len(cfgValues) == 0 {
+				return v
+			}
+			return pluginConfigPlaceholderRE.ReplaceAllStringFunc(v, func(m string) string {
+				sub := pluginConfigPlaceholderRE.FindStringSubmatch(m)
+				if len(sub) != 2 {
+					return m
+				}
+				if val, ok := cfgValues[sub[1]]; ok {
+					return val
+				}
+				missingCfg[sub[1]] = true
+				return m
+			})
 		}
 		for server, sc := range fc.MCPServers {
 			sc.Type = NormalizeType(sc.Type)
@@ -309,8 +324,37 @@ func LoadPluginConfigs(root string) (map[string]ServerConfig, []string) {
 				out[key] = sc
 			}
 		}
+		for k := range missingCfg {
+			errs = append(errs, "插件 "+pluginName+" 的配置缺少 "+k+"（请到设置 → 插件配置填写）")
+		}
 	}
 	return out, errs
+}
+
+var pluginConfigPlaceholderRE = regexp.MustCompile(`\$\{config\.([A-Za-z0-9_.-]+)\}`)
+
+// loadSavedPluginConfig 读取设置页保存的插件配置；只把简单标量展开进 mcp.json 占位符。
+func loadSavedPluginConfig(dataDir string) map[string]string {
+	out := map[string]string{}
+	raw, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	if err != nil || len(raw) == 0 || len(raw) > 128<<10 {
+		return out
+	}
+	var file struct {
+		Values map[string]any `json:"values"`
+	}
+	if json.Unmarshal(raw, &file) != nil {
+		return out
+	}
+	for k, v := range file.Values {
+		switch val := v.(type) {
+		case string:
+			out[k] = val
+		case bool, float64, int, int64:
+			out[k] = fmt.Sprint(val)
+		}
+	}
+	return out
 }
 
 type headerRoundTripper struct {

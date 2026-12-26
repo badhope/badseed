@@ -35,16 +35,18 @@ type Author struct {
 
 // Manifest 是 plugin.json 的公开字段；未知字段按规范忽略并保留在 Raw 中供扩展使用。
 type Manifest struct {
-	Schema      string                     `json:"$schema"`
-	Name        string                     `json:"name"`
-	Version     string                     `json:"version,omitempty"`
-	Description string                     `json:"description,omitempty"`
-	Author      *Author                    `json:"author,omitempty"`
-	Homepage    string                     `json:"homepage,omitempty"`
-	Repository  string                     `json:"repository,omitempty"`
-	License     string                     `json:"license,omitempty"`
-	Keywords    []string                   `json:"keywords,omitempty"`
-	Extensions  map[string]json.RawMessage `json:"extensions,omitempty"`
+	Schema       string                     `json:"$schema"`
+	Name         string                     `json:"name"`
+	Version      string                     `json:"version,omitempty"`
+	Description  string                     `json:"description,omitempty"`
+	Author       *Author                    `json:"author,omitempty"`
+	Homepage     string                     `json:"homepage,omitempty"`
+	Repository   string                     `json:"repository,omitempty"`
+	License      string                     `json:"license,omitempty"`
+	Keywords     []string                   `json:"keywords,omitempty"`
+	Permissions  *Permissions               `json:"permissions,omitempty"`
+	ConfigSchema json.RawMessage            `json:"config_schema,omitempty"`
+	Extensions   map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 // BadseedExtension 是插件在本平台的展示与运行扩展（放在 extensions["com.badseed"]），
@@ -87,6 +89,9 @@ func ValidateManifest(m Manifest) error {
 	}
 	if len(m.Keywords) > 32 {
 		return errors.New("插件关键词最多 32 个")
+	}
+	if err := ValidateConfigSchema(m.ConfigSchema); err != nil {
+		return err
 	}
 	return nil
 }

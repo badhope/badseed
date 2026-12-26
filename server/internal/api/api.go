@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -50,12 +51,18 @@ type API struct {
 	ownDown              map[string]time.Time // 用户自带模型最近被确认额度耗尽/Key 失效的时间，自动选择时先绕开一段时间
 	agentLease           time.Duration        // 智能体任务持久队列租约时长，测试可调小；默认 60s
 	agentHeartbeat       time.Duration        // 智能体任务心跳间隔，测试可调小；默认租约的 1/3
+	pluginMarketHTTP     *http.Client         // 插件目录拉取专用；测试可注入，默认走 safehttp 防 SSRF
 }
 
 func New(cfg config.Config, st *store.Store) *API {
 	a := &API{cfg: cfg, st: st, cls: router.New(cfg.ClassifierURL, cfg.UpstreamKey), mux: http.NewServeMux(), metrics: newMetrics(), mh: newModelHealth(), examSem: make(chan struct{}, 4), agentBus: newAgentEventBus()}
 	store.SetAgentChangeHook(a.notifyAgentChange)
 	a.ownHTTP = safehttp.NewModelClient(0)
+	// 仅显式开启时允许本地/内网目录源，便于本地验收或自建内网插件目录；生产默认走 safehttp 防 SSRF。
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("BS_PLUGIN_MARKET_ALLOW_PRIVATE")), "1") {
+		a.pluginMarketHTTP = &http.Client{Timeout: 15 * time.Second}
+		log.Printf("[plugin-market] 已允许私有地址目录源（BS_PLUGIN_MARKET_ALLOW_PRIVATE=1，建议仅本地/内网使用）")
+	}
 	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
 		clone := tr.Clone()
 		clone.ResponseHeaderTimeout = 30 * time.Second
@@ -298,6 +305,16 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/specialty-market/plugins/{name}", a.loginOnly(a.handleGetCustomPlugin))
 	a.mux.HandleFunc("DELETE /api/specialty-market/plugins/{name}", a.loginOnly(a.handleDeleteCustomPlugin))
 	a.mux.HandleFunc("POST /api/specialty-market/import", a.loginOnly(a.handleImportCustomPlugin))
+	a.mux.HandleFunc("GET /api/plugin-market", a.loginOnly(a.handlePluginMarket))
+	a.mux.HandleFunc("POST /api/plugin-market/sources", a.loginOnly(a.handleAddPluginSource))
+	a.mux.HandleFunc("DELETE /api/plugin-market/sources/{id}", a.loginOnly(a.handleDeletePluginSource))
+	a.mux.HandleFunc("POST /api/plugin-market/install", a.loginOnly(a.handleInstallMarketPlugin))
+	a.mux.HandleFunc("GET /api/plugin-configs", a.loginOnly(a.handleListPluginConfigs))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		a.mux.HandleFunc(method+" /api/mcp", a.loginOnly(a.handleMCP))
+	}
+	a.mux.HandleFunc("GET /api/plugin-configs/{name}", a.loginOnly(a.handleGetPluginConfig))
+	a.mux.HandleFunc("PUT /api/plugin-configs/{name}", a.loginOnly(a.handlePutPluginConfig))
 	a.mux.HandleFunc("GET /api/workflows", a.loginOnly(a.handleWorkflowsList))
 	a.mux.HandleFunc("POST /api/workflows", a.loginOnly(a.handleWorkflowCreate))
 	a.mux.HandleFunc("POST /api/workflows/import", a.loginOnly(a.handleWorkflowImport))
@@ -375,6 +392,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("PUT /api/assistants/{id}", a.auth(a.handleUpdateAssistant))
 	a.mux.HandleFunc("DELETE /api/assistants/{id}", a.auth(a.handleDeleteAssistant))
 	a.mux.HandleFunc("GET /api/skills", a.auth(a.handleListSkills))
+	a.mux.HandleFunc("POST /api/skills/import", a.auth(a.handleImportSkill))
+	a.mux.HandleFunc("PUT /api/skills/{name}/state", a.auth(a.handleSetSkillState))
 	a.mux.HandleFunc("PUT /api/skills/{name}", a.auth(a.handleSaveSkill))
 	a.mux.HandleFunc("DELETE /api/skills/{name}", a.auth(a.handleDeleteSkill))
 	a.mux.HandleFunc("GET /api/hooks", a.auth(a.handleGetHooks))

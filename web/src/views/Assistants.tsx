@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { Upload } from "lucide-react"
 import { api } from "../api"
 import { IconPencil, IconTrash } from "../components/Icons"
 import { uiConfirm } from "../components/DialogHost"
@@ -16,7 +17,8 @@ type Assistant = {
 }
 
 type Draft = { id?: string; name: string; emoji: string; description: string; system_prompt: string; category: string; tools: string[] }
-type Skill = { name: string; description: string; path: string; content?: string }
+type Skill = { name: string; description: string; path: string; content?: string; enabled?: boolean; source?: string; plugin?: string }
+type RoleTemplate = { id: string; name: string; emoji: string; description: string; category: string; system_prompt: string; skills: string[]; tools?: string[] }
 type Hook = { event: string; match: string; command: string; timeout_seconds: number }
 type Plugin = { name: string; code?: string; events: string[] }
 type PolicyConfig = { allow: string[]; ask: string[]; deny: string[] }
@@ -66,9 +68,14 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
   const [draft, setDraft] = useState<Draft | null>(null)
   const [err, setErr] = useState("")
   const [skills, setSkills] = useState<Skill[]>([])
+  const [roleTemplates, setRoleTemplates] = useState<RoleTemplate[]>([])
   const [skillDraft, setSkillDraft] = useState<{ name: string; content: string } | null>(null)
   const [skillEditing, setSkillEditing] = useState("")
   const [skillErr, setSkillErr] = useState("")
+  const [skillNotice, setSkillNotice] = useState("")
+  const [skillBusy, setSkillBusy] = useState("")
+  const [skillImporting, setSkillImporting] = useState(false)
+  const skillFileRef = useRef<HTMLInputElement | null>(null)
   const [hooks, setHooks] = useState<Hook[]>([])
   const [hookErr, setHookErr] = useState("")
   const [hookSaved, setHookSaved] = useState(false)
@@ -107,8 +114,9 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       setErr(e.message || "加载助手失败")
     }
     try {
-      const d = await api<{ skills: Skill[] }>("/api/skills")
+      const d = await api<{ skills: Skill[]; role_templates?: RoleTemplate[] }>("/api/skills")
       setSkills(d.skills || [])
+      setRoleTemplates(d.role_templates || [])
     } catch { /* 技能加载失败不阻塞助手页 */ }
     try {
       const d = await api<{ hooks: Hook[] }>("/api/hooks")
@@ -161,6 +169,48 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
       if (skillEditing === name) { setSkillDraft(null); setSkillEditing("") }
       await load()
     } catch (e: any) { setSkillErr(e.message || "删除技能失败") }
+  }
+
+  function useRoleTemplate(t: RoleTemplate) {
+    setErr("")
+    setDraft({
+      name: t.name, emoji: t.emoji, description: t.description, category: t.category, tools: t.tools || [],
+      system_prompt: `${t.system_prompt}\n\n处理任务时优先参考工作区技能：${(t.skills || []).join("、")}。`,
+    })
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  async function toggleSkill(s: Skill) {
+    if (skillBusy) return
+    setSkillErr(""); setSkillNotice("")
+    setSkillBusy(s.name)
+    try {
+      const next = !(s.enabled !== false)
+      await api(`/api/skills/${encodeURIComponent(s.name)}/state`, { method: "PUT", body: JSON.stringify({ enabled: next }) })
+      setSkills((list) => list.map((x) => x.name === s.name ? { ...x, enabled: next } : x))
+      setSkillNotice(`已${next ? "启用" : "停用"}技能「${s.name}」，只影响当前工作区`)
+    } catch (e: any) {
+      setSkillErr(e.message || "保存技能状态失败")
+    } finally {
+      setSkillBusy("")
+    }
+  }
+
+  async function importSkillFile(file?: File | null) {
+    if (!file || skillImporting) return
+    setSkillErr(""); setSkillNotice(""); setSkillImporting(true)
+    try {
+      const fd = new FormData()
+      fd.append("file", file, file.name)
+      const d = await api<{ name?: string; description?: string }>("/api/skills/import", { method: "POST", body: fd, timeoutMs: 60000 })
+      setSkillNotice(`已导入技能「${d.name || file.name}」${d.description ? `：${d.description}` : ""}`)
+      await load()
+    } catch (e: any) {
+      setSkillErr(e.message || "导入 SKILL.md 失败")
+    } finally {
+      setSkillImporting(false)
+      if (skillFileRef.current) skillFileRef.current.value = ""
+    }
   }
 
   function patchHook(i: number, p: Partial<Hook>) {
@@ -410,11 +460,41 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
         <h3 className="assist-sec">我自建的（{mine.length}）</h3>
         {mine.length === 0 ? <div className="small muted">还没有自建助手，点右上角「新建助手」。</div> : <div className="assist-grid">{mine.map(card)}</div>}
 
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4 }}>
+        {roleTemplates.length > 0 && (
+          <>
+            <h3 className="assist-sec">角色模板（{roleTemplates.length}）</h3>
+            <p className="small muted" style={{ margin: "0 0 10px" }}>内置常用开发与写作角色，一键带入系统提示词和推荐技能；保存后会成为你自己的助手，可继续修改。</p>
+            <div className="assist-grid role-template-grid">
+              {roleTemplates.map((t) => (
+                <article className="assist-card role-template-card" key={t.id}>
+                  <div className="assist-top">
+                    <span className="assist-emoji">{t.emoji}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="assist-name">{t.name}</div>
+                      <div className="small muted">{t.category}</div>
+                    </div>
+                  </div>
+                  <div className="assist-desc">{t.description}</div>
+                  {t.skills && t.skills.length > 0 && <div className="role-skills">{t.skills.map((k) => <span className="badge" key={k}>{k}</span>)}</div>}
+                  <div className="assist-actions">
+                    <button type="button" className="btn small" onClick={() => useRoleTemplate(t)}>用此角色创建助手</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4, flexWrap: "wrap", gap: 8 }}>
           <h3 style={{ margin: 0 }}>工作区技能（{skills.length}）</h3>
-          <button className="btn small" onClick={() => { setSkillEditing(""); setSkillErr(""); setSkillDraft({ name: "", content: "# 技能名称\n\ndescription: 一句话说明这个技能适合什么任务\n\n## 执行步骤\n1. …\n" }) }}>＋ 新建技能</button>
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" className="btn small" disabled={skillImporting} onClick={() => skillFileRef.current?.click()}><Upload size={14} /> {skillImporting ? "导入中…" : "导入 SKILL.md"}</button>
+            <input ref={skillFileRef} type="file" accept=".md,text/markdown,text/plain" hidden onChange={(e) => void importSkillFile(e.target.files?.[0])} aria-label="导入 Agent Skills 标准 SKILL.md" />
+            <button type="button" className="btn small" onClick={() => { setSkillEditing(""); setSkillErr(""); setSkillNotice(""); setSkillDraft({ name: "", content: "---\nname: my-skill\ndescription: 一句话说明这个技能适合什么任务\n---\n\n# 技能名称\n\n## 执行步骤\n1. …\n" }) }}>＋ 新建技能</button>
+          </div>
         </div>
-        <p className="small muted" style={{ margin: "0 0 10px" }}>技能放在工作区 <code>skills/&lt;名字&gt;/SKILL.md</code>。智能体做任务时如果匹配，会先加载这份说明再按步骤执行；也可以直接把自己的 SKILL.md 放进工作区自动识别。</p>
+        <p className="small muted" style={{ margin: "0 0 10px" }}>技能放在当前工作区 <code>skills/&lt;名字&gt;/SKILL.md</code>，支持启用 / 停用；在项目工作区里操作只影响该项目，不会串到其它项目。也可以导入遵循 Agent Skills 规范（带 YAML frontmatter 的 <code>SKILL.md</code>）的技能包文件。</p>
+        {skillNotice && <div className="spec-notice" role="status" style={{ marginBottom: 10 }}>{skillNotice}</div>}
         {skillErr && !skillDraft && <div className="error-bar">{skillErr}</div>}
         {skillDraft && (
           <div className="card assist-form">
@@ -429,14 +509,23 @@ export function Assistants({ onUse }: { onUse: (a: { id: string; name: string; e
           </div>
         )}
         {skills.length === 0 && !skillDraft && <div className="small muted">还没有工作区技能。点右上角「新建技能」，工作区智能体就能在下次任务里使用。</div>}
-        {skills.map((s) => (
-          <div className="mem-item" key={s.name}>
-            <span className="badge accent">{s.name}</span>
-            <span className="txt small" style={{ minWidth: 0 }}>{s.description || "（没有描述）"}<span className="muted"> · {s.path}</span></span>
-            <button className="x act" onClick={() => { setSkillEditing(s.name); setSkillErr(""); setSkillDraft({ name: s.name, content: s.content || "" }); window.scrollTo({ top: 0, behavior: "smooth" }) }} title="编辑技能">编辑</button>
-            <button className="x" onClick={() => void removeSkill(s.name)} title="删除技能"><IconTrash size={15} /></button>
-          </div>
-        ))}
+        {skills.map((s) => {
+          const enabled = s.enabled !== false
+          const sourceLabel = s.source === "builtin" ? "内置" : s.source === "plugin" ? `插件${s.plugin ? ` ${s.plugin}` : ""}` : "工作区"
+          return (
+            <div className={`mem-item skill-item ${enabled ? "" : "skill-off"}`} key={s.name}>
+              <span className="badge accent">{s.name}</span>
+              <span className="txt small" style={{ minWidth: 0 }}>
+                {s.description || "（没有描述）"}
+                <span className="muted"> · {sourceLabel}{s.source !== "plugin" ? ` · ${s.path}` : ""}</span>
+                {!enabled && <span className="badge" style={{ marginLeft: 6 }}>已停用</span>}
+              </span>
+              <button type="button" className="x act" disabled={skillBusy === s.name} aria-pressed={enabled} onClick={() => void toggleSkill(s)} title={enabled ? "在当前工作区停用这份技能" : "在当前工作区启用这份技能"}>{skillBusy === s.name ? "…" : enabled ? "停用" : "启用"}</button>
+              <button className="x act" onClick={() => { setSkillEditing(s.name); setSkillErr(""); setSkillNotice(""); setSkillDraft({ name: s.name, content: s.content || "" }); window.scrollTo({ top: 0, behavior: "smooth" }) }} title="编辑技能">编辑</button>
+              <button className="x" onClick={() => void removeSkill(s.name)} title="删除技能"><IconTrash size={15} /></button>
+            </div>
+          )
+        })}
 
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 26, marginBottom: 4 }}>
           <h3 style={{ margin: 0 }}>工作区插件（{plugins.length}）</h3>

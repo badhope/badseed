@@ -600,6 +600,9 @@ func (a *API) execAgentToolForUser(ctx context.Context, u store.User, root, name
 		return runTerminalTool(ctx, root, strings.TrimSpace(argStr(args, "action")), args)
 	case "skill":
 		name := strings.TrimSpace(argStr(args, "name"))
+		if !workspace.IsSkillEnabled(root, name) {
+			return agentToolOutcome{Summary: "加载技能 " + name, Output: "技能「" + name + "」已停用，请先在助手与技能页启用，或改用其它技能。", IsError: true}
+		}
 		txt, err := workspace.ReadSkill(root, name)
 		if err != nil {
 			return agentToolOutcome{Summary: "加载技能 " + name, Output: err.Error(), IsError: true}
@@ -1394,7 +1397,7 @@ func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reason
 	if raw, err := workspace.Read(root, "AGENTS.md", 1, 400); err == nil && strings.TrimSpace(raw) != "" {
 		sys += "\n\n工作区 AGENTS.md 里的项目约定（执行任务时必须遵守）：\n" + truncRunes(raw, 8000)
 	}
-	if skills := workspace.DiscoverSkills(root); len(skills) > 0 {
+	if skills := workspace.EnabledSkills(root); len(skills) > 0 {
 		var b strings.Builder
 		b.WriteString("\n\n工作区可用技能（匹配任务时先用 skill 工具读取完整说明）：\n")
 		for _, s := range skills {

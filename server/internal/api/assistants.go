@@ -1,10 +1,12 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"badseed.local/internal/agentplugin"
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
 )
@@ -128,6 +130,9 @@ type skillOut struct {
 	Description string `json:"description"`
 	Path        string `json:"path"`
 	Content     string `json:"content,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	Source      string `json:"source"`
+	Plugin      string `json:"plugin,omitempty"`
 }
 
 func (a *API) handleListSkills(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -139,14 +144,20 @@ func (a *API) handleListSkills(w http.ResponseWriter, r *http.Request, u store.U
 	_ = workspace.SeedBuiltinSkills(root)
 	list := workspace.DiscoverSkills(root)
 	out := make([]skillOut, 0, len(list))
+	disabledCount := 0
 	for _, s := range list {
-		item := skillOut{Name: s.Name, Description: s.Description, Path: s.Path}
+		enabled := workspace.IsSkillEnabled(root, s.Name)
+		if !enabled {
+			disabledCount++
+		}
+		source, pluginName := workspace.SkillSource(root, s)
+		item := skillOut{Name: s.Name, Description: s.Description, Path: s.Path, Enabled: enabled, Source: source, Plugin: pluginName}
 		if raw, err := workspace.ReadSkill(root, s.Name); err == nil {
 			item.Content = raw
 		}
 		out = append(out, item)
 	}
-	writeJSON(w, 200, map[string]any{"skills": out})
+	writeJSON(w, 200, map[string]any{"skills": out, "disabled_count": disabledCount, "role_templates": builtinRoleTemplates})
 }
 
 func (a *API) handleSaveSkill(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -210,5 +221,114 @@ func (a *API) handleDeleteSkill(w http.ResponseWriter, r *http.Request, u store.
 		writeErr(w, 400, "删除技能失败："+err.Error())
 		return
 	}
+	_ = workspace.SetSkillEnabled(root, name, true)
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// handleSetSkillState 在当前工作区（全局或项目）启用/停用技能，项目级状态互不影响。
+func (a *API) handleSetSkillState(w http.ResponseWriter, r *http.Request, u store.User) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if !skillNameRe.MatchString(name) {
+		writeErr(w, 400, "技能名称不合法")
+		return
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := readJSON(r, &in); err != nil || in.Enabled == nil {
+		writeErr(w, 400, "参数错误：请传 enabled 布尔值")
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	found := false
+	for _, s := range workspace.DiscoverSkills(root) {
+		if s.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeErr(w, 404, "技能不存在")
+		return
+	}
+	if err := workspace.SetSkillEnabled(root, name, *in.Enabled); err != nil {
+		writeErr(w, 400, "保存技能状态失败："+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "name": name, "enabled": *in.Enabled})
+}
+
+// handleImportSkill 从 Agent Skills 标准 SKILL.md 导入技能；支持 JSON {"content":"..."} 或 multipart file 字段。
+func (a *API) handleImportSkill(w http.ResponseWriter, r *http.Request, u store.User) {
+	var raw []byte
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		if err := r.ParseMultipartForm(256 << 10); err != nil {
+			writeErr(w, 400, "请上传不超过 64KB 的 SKILL.md 文件")
+			return
+		}
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			writeErr(w, 400, "没有收到 SKILL.md 文件")
+			return
+		}
+		defer f.Close()
+		raw, err = io.ReadAll(io.LimitReader(f, 64<<10+1))
+		if err != nil || len(raw) == 0 {
+			writeErr(w, 400, "读取 SKILL.md 失败")
+			return
+		}
+	} else {
+		var in struct {
+			Content string `json:"content"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, 400, "参数错误")
+			return
+		}
+		raw = []byte(in.Content)
+	}
+	if len(raw) > 64<<10 {
+		writeErr(w, 400, "SKILL.md 不能超过 64KB")
+		return
+	}
+	sk, err := agentplugin.ParseSkill(raw)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	_ = workspace.EnsureRoot(root)
+	exists := false
+	for _, s := range workspace.DiscoverSkills(root) {
+		if s.Name == sk.Name {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		cur := workspace.DiscoverSkills(root)
+		ownCount := 0
+		for _, s := range cur {
+			source, _ := workspace.SkillSource(root, s)
+			if source != "builtin" && source != "plugin" {
+				ownCount++
+			}
+		}
+		if ownCount >= 30 {
+			writeErr(w, 400, "最多保存 30 个工作区技能")
+			return
+		}
+	}
+	if _, err := workspace.Write(root, "skills/"+sk.Name+"/SKILL.md", sk.Raw); err != nil {
+		writeErr(w, 400, "保存技能失败："+err.Error())
+		return
+	}
+	_ = workspace.SetSkillEnabled(root, sk.Name, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "name": sk.Name, "description": sk.Description})
 }

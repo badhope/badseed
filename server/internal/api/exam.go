@@ -60,6 +60,7 @@ type SpecialtyManifest struct {
 	Version          string   `json:"version,omitempty"`
 	Skill            string   `json:"skill,omitempty"`
 	MCPCount         int      `json:"mcp_count,omitempty"`
+	PermissionKeys   []string `json:"permission_keys,omitempty"`
 	Keywords         []string `json:"keywords,omitempty"`
 	InputLabel       string   `json:"input_label,omitempty"`
 	InputPlaceholder string   `json:"input_placeholder,omitempty"`

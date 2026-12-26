@@ -4483,3 +4483,84 @@ body { touch-action: manipulation; }
 }
 .kb-index-stats { display: flex; flex-wrap: wrap; gap: 3px 10px; }
 .kb-index-stats span { white-space: nowrap; }
+
+/* M5 插件目录、插件配置、技能库与 MCP 接入 */
+.spin { animation: spin .8s linear infinite; }
+.plugin-market-section { margin-bottom: 8px; }
+.plugin-market-head { flex-wrap: wrap; align-items: center; }
+.plugin-market-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plugin-market-tools small { margin-right: 2px; }
+.plugin-market-tools .btn { min-height: 34px; }
+.plugin-market-empty { margin-bottom: 6px; }
+.plugin-source-form { padding: 16px; margin-bottom: 12px; }
+.plugin-source-form-grid { display: grid; grid-template-columns: minmax(150px, .7fr) minmax(240px, 1.4fr) minmax(240px, 1.2fr); gap: 10px; }
+.plugin-source-url-field, .plugin-source-key-field { min-width: 0; }
+.plugin-source-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.plugin-source-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.plugin-source-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.plugin-source-name { font-size: 13px; font-weight: 600; }
+.plugin-source-url { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-catalog-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.plugin-catalog-card { min-height: 0; padding: 18px; gap: 9px; }
+.plugin-catalog-card h3 { margin: 0; font-size: 17px; }
+.plugin-catalog-card p { margin: 0; font-size: 13px; line-height: 1.65; }
+.plugin-catalog-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.plugin-catalog-title { min-width: 0; }
+.plugin-catalog-title h3 { overflow-wrap: anywhere; }
+.plugin-catalog-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.plugin-catalog-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.plugin-perm-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plugin-perm-chip { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line-soft)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--ink-2); font-size: 11.5px; line-height: 1.4; }
+.plugin-incompatible { color: var(--danger); font-size: 12.5px; line-height: 1.5; }
+.plugin-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+.plugin-card-actions .btn { min-height: 36px; }
+.plugin-config-card h3 { margin-bottom: 4px; }
+.plugin-config-item { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.plugin-config-item:first-of-type { margin-top: 12px; }
+.plugin-config-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.plugin-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.plugin-config-cell-wide { grid-column: 1 / -1; }
+.plugin-config-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.plugin-config-label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.plugin-config-label em { font-style: normal; font-weight: 400; font-size: 11.5px; line-height: 1.5; color: var(--sub); }
+.plugin-config-boolean { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--bg); }
+.plugin-config-boolean .plugin-config-label { flex: 1; min-width: 0; }
+.plugin-config-json { min-height: 72px; font-family: var(--mono); font-size: 12px; line-height: 1.55; resize: vertical; }
+.plugin-config-err { color: var(--danger); font-size: 11.5px; }
+.mcp-endpoint-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.mcp-endpoint { flex: 1 1 240px; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line-soft); background: var(--bg); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.mcp-hints { display: grid; gap: 8px; }
+.mcp-hints > div { display: flex; align-items: flex-start; gap: 7px; color: var(--sub); font-size: 12.5px; line-height: 1.6; }
+.mcp-hints svg { flex: none; margin-top: 2px; color: var(--accent); }
+.mcp-hints code { overflow-wrap: anywhere; }
+.role-template-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.role-template-card { padding: 14px; }
+.role-template-card .assist-desc { min-height: 0; font-size: 12.5px; }
+.role-skills { display: flex; flex-wrap: wrap; gap: 5px; }
+.skill-item.skill-off .badge.accent { opacity: .68; }
+.skill-item .x.act:disabled { opacity: .5; cursor: wait; }
+@media (max-width: 720px) {
+  .plugin-market-tools { width: 100%; }
+  .plugin-market-tools small { flex: 1 1 100%; }
+  .plugin-market-tools .btn { flex: 1; min-height: 40px; }
+  .plugin-source-form-grid { grid-template-columns: 1fr; }
+  .plugin-source-form .btn { min-height: 40px; }
+  .plugin-source-item { align-items: flex-start; }
+  .plugin-source-url { white-space: normal; overflow-wrap: anywhere; }
+  .plugin-source-item .x { min-width: 36px; min-height: 36px; }
+  .plugin-catalog-card { padding: 16px; }
+  .plugin-card-actions .btn { flex: 1; min-height: 42px; }
+  .plugin-config-grid { grid-template-columns: 1fr; }
+  .plugin-config-card .btn { min-height: 40px; }
+  .mcp-endpoint-row .btn { flex: 1; min-height: 40px; }
+  .role-template-card .btn { min-height: 40px; }
+  .skill-item { flex-wrap: wrap; }
+  .skill-item .x.act { min-height: 36px; }
+}
+.market-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.market-perm-option { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: 11px; background: var(--bg); cursor: pointer; }
+.market-perm-option.on { border-color: color-mix(in srgb, var(--accent) 42%, var(--line-soft)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.market-perm-option input { margin-top: 3px; accent-color: var(--accent); }
+.market-perm-option span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.market-perm-option b { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.market-perm-option em { font-style: normal; font-size: 11.5px; line-height: 1.45; color: var(--sub); }

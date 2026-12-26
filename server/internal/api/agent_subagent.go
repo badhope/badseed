@@ -118,7 +118,7 @@ func (a *API) runSubagentWithOptions(parent context.Context, u store.User, root 
 	if raw, err := workspace.Read(root, "AGENTS.md", 1, 300); err == nil && strings.TrimSpace(raw) != "" {
 		sys += "\n\n工作区 AGENTS.md 约定（摘要）：\n" + truncRunes(raw, 4000)
 	}
-	if skills := workspace.DiscoverSkills(root); len(skills) > 0 {
+	if skills := workspace.EnabledSkills(root); len(skills) > 0 {
 		var b strings.Builder
 		b.WriteString("\n\n工作区可用技能：\n")
 		for _, s := range skills {

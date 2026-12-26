@@ -1,7 +1,7 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-26
-基线版本：`v1.15.0`
+基线版本：`v1.16.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
 
@@ -33,6 +33,7 @@
 - 2026-12-25：M3-4 工作流模板与导入导出已完成（v1.14.0）：在既有 DAG、调度、运行观测与 AgentTask 上扩展，复用 `normalizeWorkflowInput` / `normalizeWorkflowSteps` / `compileWorkflowSchema`（`google/jsonschema-go`）与 `createWorkflowForUser`，不另造执行器或校验器；内置 13 个模板（周报生产线、每日简报、审稿定稿、资料整理、定时备份检查、RSS 汇总、网页变更通知、会议纪要、内容选题策划、长文改写润色、邮件回复草拟、学习复习计划、代码变更审查），模板目录单源由 `GET /api/workflow-templates` 与 `/api/workflows` 的 `templates` 返回；`badseed.workflow/v1` JSON/YAML 导出（`GET /api/workflows/{id}/export`、`GET /api/workflow-templates/{key}/export`）不含 Webhook 密钥与订阅监控绑定；`POST /api/workflows/import` 严格解码、单文档校验、64 KB 上限，`dry_run` 预览规范化文档与重名提示，正式导入生成新 Webhook 凭据并清空本地监控绑定；未知字段、格式/版本错误、空内容、缺 prompt、非法 Schema、缺失依赖或循环依赖均 400 拒绝且不写库；前端升级为统一模板库（搜索、分类、套用、下载）、空态推荐模板、卡片导出面板与导入预览改名三步弹窗，并修复暂停/恢复定时覆盖触发器配置的问题；新增 `workflow_templates_test.go` 覆盖模板往返/API 运行/导入导出凭据隔离/14 类非法导入拒绝，`go vet`、全量 Go 测试、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过。
 
 - 2026-12-26：M4 记忆、知识与资料库已完成（v1.15.0）：新增共享 `internal/textindex` 分词/查询/向量编解码，主库 `knowledge_chunks` + SQLite FTS5 `knowledge_fts` + `knowledge_meta` 统一索引资料、笔记与活跃记忆；上传/OCR/重新解析/删除/改目录标签/笔记与记忆变更自动增量更新，支持 200–2000 字分块配置、全量重建、索引覆盖与向量状态显示；`GET/PUT /api/knowledge/index`、`POST /api/knowledge/index/rebuild`、`GET /api/knowledge/search`、`POST /api/knowledge/embed` 提供跨来源分组召回与融合排序，复用既有 `user_code_search_settings` BYOK embedding 配置与 `embedTextsOpenAI`，未配置或上游失败自动回退本地 FTS5 关键词+同义词检索；聊天资料库检索、附件可点击引用与 `kb_search` 工具统一接入，支持笔记/记忆引用跳转；记忆新增项目范围、置信度、来源会话/消息/文件、状态与 `memory_versions`，实现全局与项目记忆隔离（项目会话读取全局+当前项目，全局会话不读项目）、归档/恢复/回收站/永久删除、版本历史与恢复、重复合并建议、按范围清空；文件新增 `POST /api/files/bulk` 批量目录/标签/删除并支持选中最多 3 个文件带引用提问；文档服务与 Go 兜底补齐 HTML 抽取（PDF/DOCX/XLSX/PPTX/MD/HTML）；前端 Files/Memory/Chat 完成桌面与 390px 适配；`knowledge_memory_test.go`、`docs_service/test_server.py` 补测，`go vet`、全量 Go 测试（111 个测试文件 / 375 个 Test 函数）、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过。
+- 2026-12-26：M5 插件、技能与 MCP 生态已完成（v1.16.0）：在既有 Agent Plugins 1.0 专项市场、MCP 客户端、工作区 Skills 与官方 MCP Go SDK 上扩展，不造新包格式或私有 UI DSL；新增 `.badseed/plugin-market.json` 目录源/安装记录与 `GET /api/plugin-market`、`POST/DELETE /api/plugin-market/sources`、`POST /api/plugin-market/install`，目录 JSON 支持名称/描述/作者/版本/兼容版本/分类/标签/截图/主页/download_url/checksum/可选 Ed25519 签名/权限，默认 `safehttp` 防 SSRF 并由 `BS_PLUGIN_MARKET_ALLOW_PRIVATE=1` 显式允许本地目录，删除目录源不卸载已安装插件；抽出 `plugin_package.go` 让本地导入与远程安装共用 ZIP/路径/大小/重复/manifest/SKILL.md/mcp.json 校验，远程强制校验 sha256 checksum 与可选 Ed25519 签名，`plugin.json` 新增 `permissions`（mcp/network/files/scripts）并与包内 mcp.json/脚本检测取并集，安装/升级权限变化未确认返回 409 权限明细并由前端弹确认框；新增 `config_schema` JSON Schema 支持与 `GET /api/plugin-configs`、`GET/PUT /api/plugin-configs/{name}`，设置页自动渲染可保存表单并用 `google/jsonschema-go` 校验，`mcp.json` 支持 `${config.key}` 占位符；Skills 新增 `.badseed/skills-state.json` 启停状态、`PUT /api/skills/{name}/state`、按项目覆盖、`POST /api/skills/import` 导入标准 SKILL.md，智能体/子智能体提示与 `skill` 工具过滤已停用技能，并内置 4 个角色模板；新增 `/api/mcp` 官方 SDK Streamable HTTP 无状态 MCP Server，复用 API 令牌与作用域（read/tasks/full 只读工具，full 才能 `workspace_write` 并记审计）；Files/Specialties/Assistants/Settings 桌面与 390px 适配；`plugin_market_mcp_test.go`、`agentplugin` 补测，`go vet`、全量 Go 测试（112 个测试文件 / 380 个 Test 函数）、前端 `tsc`/构建与真实浏览器桌面/390px 验收通过；提交与上线结果见交付记录。
 
 ## 0. 结论先行
 
@@ -45,7 +46,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 3. **代码理解与 IDE 级能力**：增量代码索引、索引驱动 repomap（v1.5.0）、语义代码搜索（v1.6.0）与 LSP 全量能力（workspace symbols、documentSymbol、rename、codeAction、批量 references、诊断缓存与配置向导，v1.7.0）已补齐；仍缺远程工作区（后置 M9）与更深的多文件重构编排。
 4. **工作流编排深度**：工作流 DAG（v1.11.0）、触发器与调度（v1.12.0）、运行观测恢复（v1.13.0）以及模板与导入导出生态（13 个内置模板、`badseed.workflow/v1` JSON/YAML 导入导出与严格 JSON Schema 校验，v1.14.0）已补齐；后续按真实使用反馈扩展模板与场景，不再缺核心编排能力。
 5. **记忆与知识库检索**：SQLite FTS5 全文索引 + 可选 BYOK embedding 混合检索、同义词召回、索引生命周期、分块配置与重建、记忆归档/回收站/版本历史/来源/置信度/重复建议/项目隔离与带引用提问均已补齐（v1.15.0）；后续按真实资料规模继续打磨分块与重排策略。
-6. **插件生态分发与治理**：有 Agent Plugins 1.0 专项市场，但缺远程目录、版本更新、校验签名、权限清单与插件 UI 承载规范。
+6. **插件生态分发与治理**：远程目录源、安装/升级/卸载、checksum 与可选 Ed25519 签名校验、`mcp/network/files/scripts` 权限清单及变更确认、JSON Schema 配置表单、Skills 启停/项目覆盖/角色模板与 Badseed MCP Server 已补齐（v1.16.0）；插件自定义 UI 仍优先沿用公开 MCP UI 规范，不自造私有 DSL，后续按生态成熟度评估接入。
 7. **安全与资源治理**：bwrap、命令策略与脚本正文预检（v1.4.2）、工作区网络白名单代理与 cgroup 资源配额（v1.4.7）、提示注入结构隔离与高风险确认（v1.4.8）及任务预算/模型兼容/国内厂商预设（v1.4.9）已补齐；子智能体 token 计入主任务预算并统一停止，仍缺更强提示注入隔离等。
 8. **可观测性、评测与供应链**：指标在内存里、客户端事件是环形缓冲；缺 OTel/Prometheus、持久化错误、Agent 评测集、依赖扫描与 SBOM。
 9. **客户端与协议完整性**：CLI 还偏基础，缺稳定 OpenAPI 契约、完整审批/恢复/工作流命令与可选 app-server 协议；前端有 CSS 单体、长列表虚拟化、可访问性和 E2E 稳定性欠账。
@@ -58,19 +59,19 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 1. 当前基线与优势
 
-| 维度 | 当前状态（v1.15.0） | 说明 |
+| 维度 | 当前状态（v1.16.0） | 说明 |
 |---|---|---|
 | 形态 | Go 单二进制 + SQLite + React SPA + PWA | 单机部署轻，已有 Docker Compose / systemd / Nginx 模板 |
 | 智能体 | 原生工具循环、Plan 只读、审批、目标验收员、8 种角色、read/write 子智能体 | 不能并行派发多个子智能体；子智能体同步阻塞 |
 | 工具 | 文件读写/编辑/apply_patch、grep/glob、bash、terminal、git、websearch、webfetch、diagnose、lsp、format、repomap、skill、MCP | 缺浏览器、交互式 PTY、代码索引、Notebook 等 |
 | 工作区 | 每用户独立目录、bwrap 严格隔离、符号链接边界、快照/逐编辑版本/逐 hunk 回滚、worktree API、预览与站点发布；多项目独立目录与项目切换器（v1.8.0）；Git fetch/pull/push、分支对比、PR/MR 草稿与 provider 连接器（v1.9.0）；大文件/二进制/图片预览、多文件折叠复核与批量接受/拒绝、最近删除恢复（v1.10.0） | 多项目、Git 协作、文件与差异体验、网络策略、资源配额均已补齐 |
 | 上下文 | 模型摘要压缩 + 确定性回退、cl100k/o200k tokenizer、usage 计费、BYOK 健康冷却 | 缺语义检索、代码库索引 |
-| 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills、Agent Plugins 1.0 专项市场 | 缺远程插件商店、签名与权限清单 |
+| 扩展 | 官方 MCP Go SDK（stdio / streamable-http / sse）、LSP、Python 插件、hooks、Skills（启停/项目覆盖/标准 SKILL.md 导入/4 角色模板）、Agent Plugins 1.0 专项市场与远程目录（checksum/Ed25519 签名、权限清单与升级确认、JSON Schema 配置表单）、Badseed MCP Server（`/api/mcp`） | 插件自定义 UI 继续优先对接公开规范；后续按生态扩展目录与模板 |
 | 自动化 | 提醒、AI 简报、网页监控、RSS、Webhook、站内通知/Web Push、工作流 DAG（依赖图 / 并行 / 条件 / 重试 / 超时 / 输入输出 Schema，v1.11.0；起步模板与进度/保存体验，v1.11.1；Webhook 入站验签与幂等、RSS/监控与任务完成触发、每流程时区/中国法定工作日历，v1.12.0；步骤独立日志与耗时/模型/Token/费用观测、失败分支重跑沿用已完成步骤、历史运行筛选与 CSV 导出，v1.13.0；13 个内置模板、可移植文档 JSON/YAML 导入导出与严格 Schema 校验，v1.14.0） | 核心编排与模板生态已齐；后续按真实使用反馈扩展模板与场景 |
 | 记忆与资料 | 记忆归档/恢复/回收站、版本历史、来源、置信度、重复合并建议、项目/全局隔离（v1.15.0）；资料/笔记/记忆统一 FTS5 + 可选 BYOK embedding 混合检索、索引生命周期与块配置、带引用提问与高亮（v1.15.0） | 知识底座已齐；后续按真实规模调优分块与排序 |
 | 教学 | 改试卷助手：整卷标注、框选打分、复核、班级批改、错题集、家长分享、XLSX | 独有护城河，继续维护 |
 | 客户端 | 响应式 Web/PWA、Go SDK、badseed-cli、badseed-ops | CLI 能力不完整；缺 OpenAPI 契约与外部协议 |
-| 测试与运维 | 111 个 Go 测试文件 / 375 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | E2E 依赖真实模型；LIVE 运维记录单独维护 |
+| 测试与运维 | 112 个 Go 测试文件 / 380 个 Test 函数、线上 E2E、视觉基线、备份校验、db-audit、严格沙箱健康检查 | E2E 依赖真实模型；LIVE 运维记录单独维护 |
 
 ## 2. 对标差距矩阵
 
@@ -86,7 +87,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 工作流 | 多步骤/条件/并行/定时/人工确认/运行回看 | ◐ 顺序步骤 + 人工确认 + 定时 | ○ DAG、并行、分支、重试、超时、Webhook/事件触发（P1） |
 | 记忆/知识 | 分层记忆、语义检索、项目级上下文 | ✅ FTS5 + 可选 BYOK embedding 混合检索、索引生命周期、记忆归档/回收站/版本/来源/置信度/重复建议/项目隔离（v1.15.0） | 后续按真实资料规模优化分块与重排 |
 | 模型与计费 | 多 provider、原生协议、token/费用预算、fallback | ● OpenAI 兼容 + BYOK + 能力矩阵 + 冷却 + 计费 | ◐ 国内厂商预设、结构化输出、预算上限、原生协议延后（P2） |
-| 插件生态 | 插件市场、权限声明、UI 扩展、版本/更新、签名校验 | ◐ Agent Plugins 1.0 专项市场 + Python 插件 + MCP | ○ 远程目录、权限清单、版本更新、签名/校验、插件界面规范（P1/P2） |
+| 插件生态 | 插件市场、权限声明、UI 扩展、版本/更新、签名校验 | ✅ 远程目录源与安装/升级/卸载、checksum + 可选 Ed25519 签名、权限清单与升级确认、JSON Schema 配置表单、Skills 启停/项目覆盖/角色模板、Badseed MCP Server（v1.16.0） | 后续按公开 MCP UI 规范接入插件界面扩展，不自造私有 DSL |
 | 安全沙箱 | 网络策略、资源配额、脚本分析、提示注入防护 | ● bwrap 严格隔离 + bash AST 策略 + SSRF | ◐ 网络白名单、cgroup/rlimit、脚本预检、提示注入防护（P1） |
 | 可观测/评测 | OTel、指标/追踪、评测集、告警 | ◐ 内存指标、客户端环形缓冲、admin eval | ○ OTel/Prometheus、持久错误、Agent 评测集、告警（P1） |
 | 客户端/协议 | TUI、桌面端、app-server/JSON-RPC、IDE 接入 | ◐ Web/PWA + 基础 SDK/CLI | ◐ CLI 全命令、OpenAPI、可选本地 app-server（P2） |
@@ -159,17 +160,17 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | M4-3 ✅ | 记忆治理（v1.15.0 已完成） | 在既有 memories / memory_candidates 上扩展项目范围、状态、置信度、来源会话/消息/文件字段与 `memory_versions`；支持归档、恢复、回收站、永久删除、版本历史回读、来源对话/文件链接、置信度编辑、重复合并建议与按范围清空；项目会话读取全局+当前项目，全局会话不读项目记忆，删除项目时项目记忆移入回收站 | 现有 memory 表/API 与知识索引，不另建记忆存储 | 删除可恢复、版本可回退、来源可跳转；项目记忆不污染其他项目（`TestMemoryGovernanceSourcesVersionsAndProjectIsolation`）；真实浏览器验证范围/归档/回收站/版本/重复合并 |
 | M4-4 ✅ | 知识与资料体验（v1.15.0 已完成） | 新增 `POST /api/files/bulk` 批量目录/标签/删除；Files 页多选后可「带引用提问」预填最多 3 个附件与资料库开关，聊天返回附件与检索片段的可点击引用（资料/笔记/记忆可跳转，附件引用默认展开）；`docs_service` 补充 HTML 正文抽取，与 Go 兜底共同覆盖 PDF/DOCX/XLSX/PPTX/MD/HTML | 现有 docs_service、Files/Notes/Chat 组件与 message_files 引用链路 | 从资料库选中 3 个文件直接发起对话并返回 3 条可点击引用（`TestChatSelectedFilesReturnClickableCitations`）；批量整理/删除与 HTML/四类生成文档抽取往返测试通过；390px 验收无横向溢出 |
 
-### M5 插件、技能与 MCP 生态（P1/P2）
+### M5 插件、技能与 MCP 生态（P1/P2，已完成 v1.16.0）
 
 目标：把已有 Agent Plugins 1.0 市场补成可长期维护的扩展生态。
 
 | ID | 任务 | 具体做法 | 依赖/生态 | 验收 |
 |---|---|---|---|---|
-| M5-1 | 插件市场目录 | 远程目录 JSON（名称/描述/作者/版本/兼容版本/分类/截图/校验和），支持添加/移除目录源；本地安装与远程目录分离，来源删除不卸载已装插件 | 参考 ZCode marketplace catalog 模式 | 可添加目录源、浏览、安装、更新、卸载；断网不影响已安装插件运行 |
-| M5-2 | 包校验与权限清单 | ZIP 路径/大小/重复条目/签名校验；`plugin.json` 增加可选权限声明（MCP/网络/文件/脚本），安装时展示；版本更新校验 checksum | Agent Plugins 1.0 兼容；不自造新包格式 | 篡改包被拒绝；权限变更时安装/升级有明确提示 |
-| M5-3 | 插件运行与界面 | 继续使用 MCP 承载工具；插件配置表单用 JSON Schema 自动渲染；如需界面扩展优先对接公开规范（如 MCP Apps / 已有 UI 插件协议），不自造私有 DSL | MCP 官方 SDK / 公开 UI 规范 | 插件声明配置项后设置页自动出现可保存表单；不破坏 Agent Plugins 兼容 |
-| M5-4 | Skills / 角色库 | 内置常用 Skills（代码审查、测试生成、文档写作、数据分析等）与角色模板；支持从 SKILL.md 导入、启用/禁用、项目级覆盖 | Agent Skills 标准 | 新账号开箱有可用技能；技能开关按项目生效 |
-| M5-5 | Badseed 作为 MCP Server（可选） | 将工作区读写、任务查询等安全能力以 MCP Server 暴露给外部客户端，复用鉴权与审计 | MCP 官方 Go SDK | 外部 MCP 客户端可列工具并调用只读工具；写入仍走审批/作用域 |
+| M5-1 ✅ | 插件市场目录（v1.16.0 已完成） | 新增 `.badseed/plugin-market.json` 保存目录源（id/name/url/可选 Ed25519 公钥/added_at）与安装来源记录；`GET /api/plugin-market` 拉取目录并合并已安装/更新/兼容状态，`POST /api/plugin-market/sources` 添加、`DELETE /api/plugin-market/sources/{id}` 移除、`POST /api/plugin-market/install` 安装/升级；目录条目支持名称、描述、作者、版本、兼容版本、分类、标签、截图、主页、下载地址、checksum、可选签名与权限；默认只允许公网 http/https 并走 `safehttp`，`BS_PLUGIN_MARKET_ALLOW_PRIVATE=1` 显式允许本地/内网自建目录；删除目录源不卸载已安装插件，断网不影响本地运行 | 复用 Agent Plugins 1.0 标准包、现有专项加载与界面，不自造新格式或执行器 | 可添加目录源、浏览、安装、更新、卸载；`TestPluginMarketCatalogChecksumSignaturePermissions` 覆盖目录拉取/安装/升级/卸载；真实浏览器验收添加目录源、安装与升级 |
+| M5-2 ✅ | 包校验与权限清单（v1.16.0 已完成） | 抽出 `plugin_package.go` 供本地 ZIP 导入与远程安装共用：路径逃逸、符号链接/设备、重复条目、数量、单文件/总大小、顶层目录剥离、manifest、SKILL.md、mcp.json 校验；远程包必须匹配 `sha256:` checksum，配置目录公钥时强制 Ed25519 签名，篡改包或错签拒绝；`plugin.json` 新增可选 `permissions`（mcp/network/files/scripts）并与包内 mcp.json/脚本检测取并集；首次安装、升级或权限变化在未确认时返回 409 权限明细，前端展示权限并二次确认；卸载同步清理安装记录；专项编辑器可填写权限与配置 Schema | 复用 `agentplugin.ValidateManifest/ParseSkill`、既有 ZIP 导入校验与 `crypto/ed25519`，不造签名算法 | 篡改包与错签被拒（checksum/签名测试）；权限变化 409 与真实浏览器升级权限提示（新增网络访问）；原专项导入/编辑元数据测试回归通过 |
+| M5-3 ✅ | 插件运行与界面（v1.16.0 已完成） | 继续用既有 MCP（stdio/streamable-http/sse）承载插件工具；`plugin.json` 顶层 `config_schema`（JSON Schema object）经 `google/jsonschema-go` 校验，`GET /api/plugin-configs`、`GET/PUT /api/plugin-configs/{name}` 读取/校验/保存到 `.badseed/plugin-data/<plugin>/config.json`；设置页「插件配置」按 Schema 自动渲染文本/密码/数字/布尔/枚举/JSON 字段并保存；`mcpclient.LoadPluginConfigs` 展开 `${config.key}` 占位符并在缺少配置时提示；不引入私有 UI DSL | 复用 `google/jsonschema-go`、既有 MCP 客户端与插件数据目录、设置页卡片样式 | 插件声明配置项后设置页自动出现可保存表单（真实浏览器验收必填拒绝与保存成功）；`TestPluginConfigSchemaAndMCPPlaceholderExpansion` 验证 Schema 校验、配置保存与占位符展开 |
+| M5-4 ✅ | Skills / 角色库（v1.16.0 已完成） | 既有 16 个内置技能覆盖代码审查/测试/文档/数据分析等；新增 `.badseed/skills-state.json`、`PUT /api/skills/{name}/state`（按当前主工作区或项目独立生效）与 `EnabledSkills` 过滤智能体/子智能体提示及 `skill` 工具；`POST /api/skills/import` 支持 JSON 或 multipart 导入标准 `SKILL.md`（`agentplugin.ParseSkill`），项目工作区可覆盖同名技能；内置 4 个角色模板（代码审查员/测试工程师/文档编辑/数据分析师）经 `GET /api/skills` 返回，助手页一键带入系统提示词与推荐技能并复用现有助手创建流程 | Agent Skills 标准、现有技能目录与 `agentplugin.ParseSkill`、现有助手 CRUD | 新账号开箱有 16 个内置技能与 4 个角色模板（`TestSkillsStateImportAndProjectOverride`）；导入/停用只在当前项目生效不串项目；真实浏览器验收角色模板预填、SKILL.md 导入与技能停用 |
+| M5-5 ✅ | Badseed 作为 MCP Server（v1.16.0 已完成） | 新增 `GET/POST/DELETE /api/mcp`，使用官方 MCP Go SDK Streamable HTTP 无状态服务，复用 `loginOnly` 与 API 令牌鉴权；`read/tasks/full` 令牌可列工具并调用只读 `workspace_list / workspace_read / task_list / task_get / skill_list`，`workspace_write` 仅 `full` 可用并写入审计，拒绝写 `.badseed`，支持 `project_id` 访问项目工作区；设置页新增接入地址复制与作用域说明；`tokenScopeAllows` 对 `/api/mcp` 放行后由工具层二次校验 | 官方 `github.com/modelcontextprotocol/go-sdk/mcp` StreamableHTTPHandler；复用存储、工作区与审计 | 外部 MCP 客户端可列工具并调用只读工具，read/tasks 写工作区被拒，full 写入成功并记审计（`TestBadseedMCPServerScopesToolsAndAudit`）；未登录 401；设置页接入卡可复制地址 |
 
 ### M6 客户端、API 与前端体验（P2）
 
@@ -224,8 +225,9 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 第 3 批 | M2 代码索引/LSP/多项目/Git 闭环 | P1 | 约 6–9 人日 | 真实中型仓库可索引、检索、rename、分支对比 |
 | 第 4 批 | M3 DAG 工作流与触发器 | P1 | 约 4–6 人日 | 并行/条件/重试/Webhook 模板全通过 |
 | 第 5 批 ✅ | M4 FTS5/向量检索/记忆治理（v1.15.0 已完成） | P1 | 约 4–6 人日 | 资料检索与引用可追溯；记忆可归档恢复 |
-| 第 6 批 | M5 插件目录/权限/技能 + M6 CLI/OpenAPI/前端工程化 | P2 | 约 5–8 人日 | 插件可升级校验；CLI 全流程；前端工程检查通过 |
-| 第 7 批 | M7 可观测/评测/供应链/备份演练 + M8 定位强化 | P1/P2 | 约 4–6 人日 | 指标可追踪、发布有评测基线、运维手册完整 |
+| 第 6 批 ✅ | M5 插件目录/权限/技能/MCP 生态（v1.16.0 已完成） | P1/P2 | 约 4–6 人日 | 目录安装升级与签名/权限校验通过；配置表单、技能启停与 MCP Server 实机验收通过 |
+| 第 7 批 | M6 客户端/API/前端工程化 | P2 | 约 4–6 人日 | CLI 全流程；OpenAPI 契约一致；前端工程检查通过 |
+| 第 8 批 | M7 可观测/评测/供应链/备份演练 + M8 定位强化 | P1/P2 | 约 4–6 人日 | 指标可追踪、发布有评测基线、运维手册完整 |
 
 说明：工作量级仅为个人开发节奏估算，实际按每批完成后的验证结果调整；优先顺序可因线上真实问题临时插队。
 
@@ -240,7 +242,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 
 ## 6. 当前最建议立刻启动的 3 件事
 
-1. **M5 插件、技能与 MCP 生态**：远程目录、包校验与权限清单、JSON Schema 配置表单、Skills/角色库与可选 Badseed MCP Server（M4 已于 v1.15.0 完成）。
-2. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归。
-3. **M7/M8 运维硬化与定位强化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练，以及改试卷助手、多模型对比等长期项。
+1. **M6 客户端、API 与前端体验**：CLI 全命令、OpenAPI 3.1 与事件契约、可选 app-server、拆分巨型组件/CSS、a11y 与多端回归（M5 已于 v1.16.0 完成）。
+2. **M7 可观测性、评测与运维硬化**：OTel/Prometheus、结构化日志与告警、Agent 评测集、供应链/备份演练与运行手册。
+3. **M8 定位强化**：改试卷助手继续打磨、多模型对比等长期项，按真实使用反馈穿插推进。
 M9 远程工作区仍按既定约定后置，不纳入本轮。
