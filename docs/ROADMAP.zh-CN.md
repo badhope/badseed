@@ -1,12 +1,13 @@
 # Badseed 自身补全路线图
 
 更新时间：2026-12-28
-基线版本：`v1.26.0`
+基线版本：`v1.27.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量。当前对标差距与分阶段路线以 `docs/CODEX-PARITY-PLAN.zh-CN.md` 为准。
 
 ## 进展记录
 
+- 2026-12-28：v1.27.0 TUI 进阶（Codex 对标 Phase 2A）：新增 `@` 工作区文件/目录补全（`ListWorkspaceFiles`，过滤内置技能与主工作区项目代管目录、忽略邮箱 `@`）、`/files [关键词]`、运行中输入排队（排队条、`done` 后自动续跑、失败/取消保留、`/queue [send|clear]`、终态到收尾之间保持 running 防串台）、会话关键词搜索与按标题/前缀恢复（`SearchSessions`，歧义/越界明确报错）、`/review [任务 ID]` 全屏逐文件改动复核（接受、二次确认拒绝并还原、切换/滚动/退出，复用 `GetTaskChanges / ReviewTaskChanges`）；单测覆盖 60×18–120×36 布局与全流程，真实本地慢速假模型 + tmux 验证补全/排队续跑/搜索恢复，本地复核联调验证 `/review` 界面与接受切换；新增截图 `cli-tui-files.png`、`cli-tui-review.png`；文档更新 PRD/README/`CODEX-PARITY-PLAN`（Phase 2B IDE/ACP 为下一步）。提交 `df22180` 三端 main 已同步，生产 release `/opt/badseed-v2/releases/20261228-022443`（包 sha256 `c2101b70…a6b6`），主备 health/远端 CLI 均 `1.27.0`，入口资源与 OpenAPI 338 路径校验通过，未写生产测试数据。
 - 2026-12-28：v1.26.0 交互式终端工作台 `badseed-cli tui`（Codex 对标 Phase 1）：基于 Bubble Tea / Bubbles / Lip Gloss 实现全屏终端工作台，复用 Go SDK 与任务 SSE，支持流式任务与工具步骤、审批 `y/n`、live_text、diff 着色、斜杠命令面板（`/help /model /mode /reasoning /goal /offline /project /new /sessions /resume /diff /status /clear /cancel /quit`）、Tab 补全、历史输入、PgUp/PgDn 滚动、会话恢复与项目/模型切换；SDK 补齐 `CreateTaskInput` 字段与 `ListModels / ListProjects / GetSessionDetail`，修复 `run --project` 丢弃与错误文案重复前缀；单测覆盖 60×18–120×36 布局、流式/审批/命令/恢复，真实本地服务 + 伪终端完成全流程与截图（`docs/assets/screenshots/cli-tui.png`、`cli-tui-palette.png`）；新增 `docs/CODEX-PARITY-PLAN.zh-CN.md` 记录差距矩阵与 Phase 2–4（IDE/ACP、自托管任务云、评测与生态）。提交 `2dbd7fd` 三端 main 已同步，生产 release `/opt/badseed-v2/releases/20261228-020628`（包 sha256 `bc4c9b2a…92146`），主备 health 与远端 CLI 均 `1.26.0`，入口资源与 OpenAPI 338 路径校验通过。
 - 2026-12-28：Badseed Desktop Windows v1.0.3：网络/TLS 错误中文友好翻译（连接拒绝/超时/DNS/证书/代理/不可达/重置）；托盘「关于 Badseed Desktop…」显示版本、WebView2 与数据目录；标题使用紧凑截断标签；`--ui-smoke` 改为最小化启动并模拟打开窗口，在真实 Windows 强制验证离线错误可见 → 自动重试 → `/badseed` 子路径连接，新增 `offline_error_seen`/`auto_retry` 字段并断言；run `52145832740` 1m18s 全绿（WebView2 158.0.4370.61，三项均 true），CI 构建 EXE 直接发布（9,011,712 字节，sha256 `1e4a50e2…210df`），三端同步；服务端仍为 v1.25.2。
 - 2026-12-28：Badseed Desktop Windows v1.0.2：修复子路径部署未读通知请求根路径的问题（`badseedRuntimeInfo` 查询站点根地址），宿主 30s 触发轮询避免隐藏窗口定时器节流；窗口客户区最小 720×480（外框 760×540）且位置记忆阈值统一；`--minimized` 自启离线后打开窗口自动重试；托盘当前服务器 ✓/直接唤出/长地址压缩；CI `--ui-smoke` 改走 `/badseed` 子路径并断言，run `52144467299` 1m15s 全绿（WebView2 158.0.4370.61，`offline_fallback=true`，url `/badseed/`），CI 构建 EXE 直接发布（9,006,080 字节，sha256 `e69ca07f…af513`），三端同步；服务端仍为 v1.25.2。
