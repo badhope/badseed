@@ -92,8 +92,10 @@ jobs:
           if (-not $j.server_saved -or -not $j.recent_saved) { throw 'ui-smoke: connect settings not persisted' }
           if (-not $j.unread_binding) { throw 'ui-smoke: unread notification bridge failed under CSP' }
           if (-not $j.offline_fallback) { throw 'ui-smoke: offline startup fallback failed' }
+          if (-not $j.offline_error_seen) { throw 'ui-smoke: offline fallback error was not observed on connect page' }
+          if (-not $j.auto_retry) { throw 'ui-smoke: minimized auto retry on show did not run' }
           if ($j.url -notmatch '/badseed/$') { throw "ui-smoke: expected subpath connection, got $($j.url)" }
-          Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime); tray=$($j.tray_added); hotkey=$($j.hotkey_registered); offlineFallback=$($j.offline_fallback)"
+          Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime); tray=$($j.tray_added); hotkey=$($j.hotkey_registered); offlineFallback=$($j.offline_fallback); autoRetry=$($j.auto_retry)"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

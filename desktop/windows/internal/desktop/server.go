@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,10 +126,7 @@ func ProbeServer(ctx context.Context, base string, client *http.Client) (ServerI
 	}
 	resp, err := cc.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return ServerInfo{}, errors.New("连接超时，请检查服务器地址与网络")
-		}
-		return ServerInfo{}, fmt.Errorf("无法连接服务器：%v", err)
+		return ServerInfo{}, errors.New(describeProbeError(ctx, err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
@@ -190,4 +189,56 @@ func ServerLabel(base string, maxRunes int) string {
 		return "…"
 	}
 	return string(r[:maxRunes-1]) + "…"
+}
+
+// describeProbeError 把底层网络/TLS 错误翻译成用户能直接行动的中文提示，
+// 不把 Windows 本地化的原始 dial/connectex 文本直接甩给普通用户。
+func describeProbeError(ctx context.Context, err error) string {
+	if err == nil {
+		return "无法连接服务器"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return "连接超时，请检查服务器地址与网络"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.Name != "" {
+			return fmt.Sprintf("域名解析失败（%s），请检查地址或网络", dnsErr.Name)
+		}
+		return "域名解析失败，请检查地址或网络"
+	}
+	var certVerify *tls.CertificateVerificationError
+	if errors.As(err, &certVerify) {
+		return "HTTPS 证书校验失败，请确认服务器证书有效"
+	}
+	var unknownAuth x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuth) {
+		return "HTTPS 证书校验失败（证书不受信任），请确认服务器证书有效"
+	}
+	var hostErr x509.HostnameError
+	if errors.As(err, &hostErr) {
+		return "HTTPS 证书域名不匹配，请确认访问地址与证书一致"
+	}
+	var certInvalid x509.CertificateInvalidError
+	if errors.As(err, &certInvalid) {
+		return "HTTPS 证书无效或已过期，请确认服务器证书有效"
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "proxyconnect") || strings.Contains(low, "proxy authentication"):
+		return "代理连接失败，请检查系统代理设置"
+	case strings.Contains(low, "no such host") || strings.Contains(low, "name or service not known") || strings.Contains(low, "temporary failure in name resolution"):
+		return "域名解析失败，请检查服务器地址与网络"
+	case strings.Contains(low, "refused") || strings.Contains(low, "actively refused") || strings.Contains(low, "no connection could be made"):
+		return "连接被拒绝（服务未启动或端口未开放）"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out"):
+		return "连接超时，请检查网络或服务器状态"
+	case strings.Contains(low, "network is unreachable") || strings.Contains(low, "no route to host"):
+		return "网络不可达，请检查网络连接"
+	case strings.Contains(low, "reset by peer") || strings.Contains(low, "forcibly closed") || strings.Contains(low, "wsaeconnreset"):
+		return "连接被服务器重置，请稍后重试"
+	case strings.Contains(low, "certificate") || strings.Contains(low, "x509") || strings.Contains(low, "tls:"):
+		return "HTTPS 证书校验失败，请确认服务器证书有效"
+	}
+	return fmt.Sprintf("无法连接服务器：%v", err)
 }

@@ -2,7 +2,10 @@ package desktop
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -145,6 +148,30 @@ func TestServerLabel(t *testing.T) {
 	for _, c := range cases {
 		if got := ServerLabel(c.in, c.max); got != c.want {
 			t.Fatalf("ServerLabel(%q,%d) = %q, want %q", c.in, c.max, got, c.want)
+		}
+	}
+}
+
+func TestDescribeProbeError(t *testing.T) {
+	cases := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want string
+	}{
+		{"deadline", context.Background(), context.DeadlineExceeded, "连接超时"},
+		{"dns", context.Background(), &net.DNSError{Name: "bad.invalid", Err: "no such host"}, "域名解析失败（bad.invalid）"},
+		{"cert", context.Background(), &tls.CertificateVerificationError{}, "HTTPS 证书校验失败"},
+		{"refused", context.Background(), errors.New("dial tcp 127.0.0.1:1: connectex: No connection could be made because the target machine actively refused it."), "连接被拒绝"},
+		{"timeout text", context.Background(), errors.New("i/o timeout"), "连接超时"},
+		{"unreachable", context.Background(), errors.New("network is unreachable"), "网络不可达"},
+		{"reset", context.Background(), errors.New("wsarecv: An existing connection was forcibly closed by the remote host."), "连接被服务器重置"},
+		{"proxy", context.Background(), errors.New("proxyconnect tcp: dial tcp: connection refused"), "代理连接失败"},
+		{"fallback", context.Background(), errors.New("unexpected boom"), "无法连接服务器：unexpected boom"},
+	}
+	for _, c := range cases {
+		if got := describeProbeError(c.ctx, c.err); !strings.Contains(got, c.want) {
+			t.Fatalf("%s: describeProbeError() = %q, want substring %q", c.name, got, c.want)
 		}
 	}
 }

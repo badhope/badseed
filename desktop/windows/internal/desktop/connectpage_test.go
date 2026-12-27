@@ -55,7 +55,7 @@ func TestSetBuildVersion(t *testing.T) {
 
 func TestConnectPageInitialErrorAndAccessibility(t *testing.T) {
 	raw := ConnectPageHTML(ConnectPageData{
-		Version:      "1.0.2",
+		Version:      "1.0.3",
 		DefaultURL:   "https://bs.badhope.top",
 		InitialError: `无法连接 <offline>：timeout`,
 	})

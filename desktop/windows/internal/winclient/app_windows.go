@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +37,7 @@ const (
 	cmdToggleAutoStart
 	cmdCheckUpdate
 	cmdOpenUpdate
+	cmdAbout
 	cmdExit
 	cmdRecentBase = 200
 )
@@ -95,9 +95,11 @@ type App struct {
 	trayHintShown   bool
 	taskbarCreated  uint32
 
-	smokePath   string
-	smokeDone   bool
-	smokeFailed bool
+	smokePath         string
+	smokeDone         bool
+	smokeFailed       bool
+	smokeOfflineError bool
+	smokeAutoRetry    bool
 
 	pendingUpdate *desktop.UpdateInfo
 
@@ -173,6 +175,8 @@ func Run(args []string) int {
 		// 冒烟脚本确认错误提示可见后再连接测试站，从而在真实 Windows 上覆盖整条恢复路径。
 		cfg.ServerURL = "http://127.0.0.1:1/"
 		cfg.RecentServers = nil
+		// 以 --minimized 启动，验证“自启离线 → 用户打开窗口 → 自动重试”的真实路径。
+		minimized = true
 		mutexToUse = fmt.Sprintf(`Local\BadseedDesktop.Smoke.%d`, os.Getpid())
 		smokeSrv = newSmokeTestServer()
 		smokeURL = smokeSrv.URL + "/badseed"
@@ -373,6 +377,13 @@ func Run(args []string) int {
 		time.AfterFunc(6*time.Second, func() { app.startUpdateCheck(false) })
 	}
 	app.startUnreadHostPoll(30 * time.Second)
+	if app.smokePath != "" {
+		// 冒烟模式模拟用户稍后从托盘打开窗口，触发隐藏窗口的离线自动重试；
+		// 留出 2.5 秒给隐藏页面完成加载并记录初始错误（隐藏窗口定时器最小约 1s 粒度）。
+		time.AfterFunc(2500*time.Millisecond, func() {
+			postMessage(app.hostHWND, wmShowMain, 0, 0)
+		})
+	}
 
 	app.wv.Run()
 	app.signalQuit()
@@ -518,6 +529,14 @@ func (a *App) setupBridge() error {
 		}{"badseedSmokeLoaded", func(raw string) string {
 			a.handleSmokeLoaded(raw)
 			return ""
+		}}, struct {
+			name string
+			fn   any
+		}{"badseedSmokeNote", func(note string) string {
+			if note == "offline-error" {
+				a.smokeOfflineError = true
+			}
+			return ""
 		}})
 	}
 	for _, b := range bindings {
@@ -543,11 +562,13 @@ func (a *App) handleSmokeLoaded(raw string) {
 	}
 	a.smokeDone = true
 	extra := map[string]any{
-		"tray_added":        a.trayAdded,
-		"hotkey_registered": a.hotkeyEffective,
-		"window_handle":     a.hwnd != 0,
-		"unread_binding":    a.unreadKnown && a.unread == 1,
-		"offline_fallback":  offlineFallback,
+		"tray_added":         a.trayAdded,
+		"hotkey_registered":  a.hotkeyEffective,
+		"window_handle":      a.hwnd != 0,
+		"unread_binding":     a.unreadKnown && a.unread == 1,
+		"offline_fallback":   offlineFallback,
+		"offline_error_seen": a.smokeOfflineError,
+		"auto_retry":         a.smokeAutoRetry,
 	}
 	if cfg, err := desktop.LoadConfig(a.cfgPath); err == nil {
 		extra["server_saved"] = cfg.ServerURL != ""
@@ -614,10 +635,7 @@ func (a *App) connectedTo(info desktop.ServerInfo) {
 }
 
 func (a *App) setTitleForServer(base string) {
-	label := base
-	if u, err := url.Parse(base); err == nil && u.Host != "" {
-		label = u.Host + strings.TrimRight(u.Path, "/")
-	}
+	label := desktop.ServerLabel(base, 48)
 	setWindowText(a.hwnd, "Badseed Desktop · "+label)
 }
 
@@ -685,6 +703,9 @@ func (a *App) showMainWindow() {
 	if a.autoRetryOnShow {
 		a.autoRetryOnShow = false
 		if a.onConnectPage && strings.TrimSpace(a.cfg.ServerURL) != "" && a.wv != nil {
+			if a.smokePath != "" {
+				a.smokeAutoRetry = true
+			}
 			// 等连接页脚本完成渲染后再触发 UI 的“测试并连接”，复用同一套 busy/错误反馈。
 			time.AfterFunc(350*time.Millisecond, func() {
 				if a.quitting {
@@ -932,6 +953,7 @@ func (a *App) showTrayMenu() {
 	} else {
 		appendMenu(menu, mfString, cmdCheckUpdate, "检查更新（当前 v"+buildinfo.Version+"）")
 	}
+	appendMenu(menu, mfString, cmdAbout, "关于 Badseed Desktop…")
 	appendMenu(menu, mfSeparator, 0, "")
 	appendMenu(menu, mfString, cmdExit, "退出 Badseed Desktop")
 	cmd := trackPopupMenu(menu, a.hostHWND, getCursorPos())
@@ -1006,9 +1028,20 @@ func (a *App) handleMenuCommand(cmd int) {
 		a.startUpdateCheck(true)
 	case cmd == cmdOpenUpdate:
 		a.openUpdatePage()
+	case cmd == cmdAbout:
+		a.showAboutDialog()
 	case cmd == cmdExit:
 		a.exitApp()
 	}
+}
+
+func (a *App) showAboutDialog() {
+	runtime := webView2RuntimeVersion()
+	if runtime == "" {
+		runtime = "未检测到"
+	}
+	text := fmt.Sprintf("Badseed Desktop v%s\n提交：%s\n\nWebView2 Runtime：%s\n配置目录：%s\n数据目录：%s\n\n默认站点：%s", buildinfo.Version, buildinfo.Commit, runtime, a.cfgPath, a.dataDir, desktop.DefaultServerURL)
+	messageBox(a.hostHWND, "关于 Badseed Desktop", text, mbOK|mbIconInformation)
 }
 
 func (a *App) toggleHotkey() {

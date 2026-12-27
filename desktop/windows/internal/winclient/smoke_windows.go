@@ -50,9 +50,18 @@ func newSmokeTestServer() *httptest.Server {
 func smokeConnectScript(targetURL string) string {
 	return `(function () {
   var TARGET = ` + jsString(targetURL) + `;
-  var submitted = false;
   var notified = false;
   var initialErrorSeen = false;
+  var errorSeenAt = 0;
+  var startedAt = Date.now();
+  function note(name) {
+    try {
+      if (typeof window.badseedSmokeNote === 'function') {
+        var p = window.badseedSmokeNote(String(name));
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (e) { /* 忽略 */ }
+  }
   function fireLoaded(u) {
     try {
       if (typeof window.badseedSmokeLoaded === 'function') {
@@ -66,26 +75,27 @@ func smokeConnectScript(targetURL string) string {
       var proto = location.protocol;
       if (proto !== 'http:' && proto !== 'https:') {
         var input = document.getElementById('server');
-        var form = document.getElementById('connect-form');
         var status = document.getElementById('status');
-        if (!submitted && status && status.getAttribute('data-kind') === 'err' && (status.textContent || '').indexOf('无法连接上次的服务器') !== -1) {
-          initialErrorSeen = true;
-        }
-        if (submitted && status && status.getAttribute('data-kind') === 'err') {
-          fireLoaded('error:' + (status.textContent || '连接页返回错误'));
+        if (!initialErrorSeen) {
+          if (status && status.getAttribute('data-kind') === 'err' && (status.textContent || '').indexOf('无法连接上次的服务器') !== -1) {
+            initialErrorSeen = true;
+            errorSeenAt = Date.now();
+            if (input) input.value = TARGET;
+            note('offline-error');
+          } else if (Date.now() - startedAt > 3000) {
+            fireLoaded('error:离线启动回退未在连接页展示错误提示');
+            return;
+          }
+          setTimeout(tick, 120);
           return;
         }
-        if (input && form && typeof window.badseedConnect === 'function') {
-          if (!submitted) {
-            if (!initialErrorSeen) {
-              fireLoaded('error:离线启动回退未在连接页展示错误提示');
-              return;
-            }
-            submitted = true;
-            input.value = TARGET;
-            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          }
-          setTimeout(tick, 250);
+        // 不再由脚本主动提交：模拟用户稍后从托盘打开窗口，等待宿主触发 __badseedRetry()。
+        if (status && status.getAttribute('data-kind') === 'err' && (status.textContent || '').indexOf('无法连接上次的服务器') === -1) {
+          fireLoaded('error:离线回退后自动重试失败：' + (status.textContent || '连接页返回错误'));
+          return;
+        }
+        if (Date.now() - errorSeenAt > 9000) {
+          fireLoaded('error:离线回退后打开窗口未触发自动重试');
           return;
         }
         setTimeout(tick, 150);
