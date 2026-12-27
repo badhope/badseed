@@ -93,6 +93,33 @@ func (m *tuiModel) View() string {
 		return m.renderSplash(w, h)
 	}
 	header := m.renderHeader(w)
+	divider := lipgloss.NewStyle().Foreground(tuiFaint).Render(strings.Repeat("─", maxInt(1, w)))
+	if m.review != nil {
+		bodyH := m.reviewBodyHeight()
+		lines := m.reviewLines(w)
+		maxScroll := len(lines) - bodyH
+		if maxScroll < 0 {
+			maxScroll = 0
+		}
+		scroll := m.review.scroll
+		if scroll < 0 {
+			scroll = 0
+		}
+		if scroll > maxScroll {
+			scroll = maxScroll
+		}
+		m.review.scroll = scroll
+		visible := make([]string, 0, bodyH)
+		for i := 0; i < bodyH; i++ {
+			idx := scroll + i
+			if idx >= 0 && idx < len(lines) {
+				visible = append(visible, lines[idx])
+			} else {
+				visible = append(visible, "")
+			}
+		}
+		return strings.Join([]string{header, divider, strings.Join(visible, "\n"), m.renderReviewFooter(w), m.renderReviewStatusLine(w)}, "\n")
+	}
 	footer := m.renderFooter(w)
 	vH := m.viewportHeight()
 	if vH < 3 {
@@ -122,7 +149,6 @@ func (m *tuiModel) View() string {
 			visible = append(visible, "")
 		}
 	}
-	divider := lipgloss.NewStyle().Foreground(tuiFaint).Render(strings.Repeat("─", maxInt(1, w)))
 	return strings.Join([]string{header, divider, strings.Join(visible, "\n"), footer}, "\n")
 }
 
@@ -186,6 +212,9 @@ func (m *tuiModel) renderHeader(w int) string {
 	state := "空闲"
 	stateColor := tuiSub
 	switch {
+	case m.review != nil:
+		state = "复核改动"
+		stateColor = tuiWarn
 	case m.pendingApproval != nil:
 		state = m.spinner() + " 等待确认"
 		stateColor = tuiWarn
@@ -234,6 +263,9 @@ func (m *tuiModel) viewportHeight() int {
 
 func (m *tuiModel) renderFooter(w int) string {
 	var parts []string
+	if bar := m.renderQueueBar(w); bar != "" {
+		parts = append(parts, bar)
+	}
 	if m.pendingApproval != nil {
 		parts = append(parts, m.renderApprovalBox(w))
 	} else {
@@ -251,6 +283,9 @@ func (m *tuiModel) renderFooter(w int) string {
 	if m.paletteVisible && len(m.palette) > 0 && m.pendingApproval == nil {
 		parts = append(parts, m.renderPalette(w))
 	}
+	if m.filePaletteVisible && m.pendingApproval == nil {
+		parts = append(parts, m.renderFilePalette(w))
+	}
 	parts = append(parts, m.renderStatusLine(w))
 	return strings.Join(parts, "\n")
 }
@@ -264,7 +299,10 @@ func (m *tuiModel) renderPalette(w int) string {
 		idx = 0
 	}
 	start := 0
-	const visible = 4
+	visible := 4
+	if m.height < 24 {
+		visible = 2
+	}
 	if idx >= visible {
 		start = idx - visible + 1
 	}
@@ -357,9 +395,11 @@ func (m *tuiModel) renderStatusLine(w int) string {
 	case m.pendingApproval != nil:
 		right = lipgloss.NewStyle().Foreground(tuiWarn).Render("等待你确认工具调用")
 	case m.running:
-		right = lipgloss.NewStyle().Foreground(tuiSub).Render("Esc 取消任务 · Ctrl+C 取消")
+		right = lipgloss.NewStyle().Foreground(tuiSub).Render("Esc 取消 · 输入后 Enter 排队")
 	case m.input.Value() != "":
-		right = lipgloss.NewStyle().Foreground(tuiFaint).Render("Enter 发送 · Ctrl+J 换行")
+		right = lipgloss.NewStyle().Foreground(tuiFaint).Render("Enter 发送 · @ 引用文件 · Ctrl+J 换行")
+	case len(m.queue) > 0:
+		right = lipgloss.NewStyle().Foreground(tuiFaint).Render("Enter 发送 · /queue 查看队列 · PgUp/PgDn 翻阅")
 	default:
 		right = lipgloss.NewStyle().Foreground(tuiFaint).Render("Enter 发送 · /help 命令 · PgUp/PgDn 翻阅")
 	}

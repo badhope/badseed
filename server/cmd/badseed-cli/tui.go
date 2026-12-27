@@ -86,6 +86,24 @@ type tuiModel struct {
 	historyIdx   int
 	historyDraft string
 
+	queue []string
+
+	workspaceFiles     []sdk.FileEntry
+	filesLoaded        bool
+	filesLoading       bool
+	filesErr           string
+	filesProject       string
+	filePaletteVisible bool
+	filePalette        []sdk.FileEntry
+	filePaletteIdx     int
+	filePaletteQuery   string
+	fileTokenStart     int
+	filePaletteDismiss string
+	filesListRequested bool
+	filesListQuery     string
+
+	review *tuiReview
+
 	spinnerFrame  int
 	spinnerActive bool
 	flash         string
@@ -106,10 +124,13 @@ var tuiSlashCommands = []tuiSlash{
 	{"/goal", "目标模式开关（拆解步骤并独立验收）", "[on|off]"},
 	{"/offline", "断网沙箱开关", "[on|off]"},
 	{"/project", "查看或切换工作组", "[序号|项目]"},
+	{"/files", "列出或搜索工作区文件（支持 @ 补全）", "[关键词]"},
 	{"/new", "开启新会话", ""},
-	{"/sessions", "列出最近会话", ""},
-	{"/resume", "恢复最近或指定会话", "[会话 ID]"},
+	{"/sessions", "列出或搜索最近会话", "[关键词]"},
+	{"/resume", "恢复最近或指定会话（ID/序号/标题）", "[会话]"},
+	{"/queue", "查看/发送/清空排队消息", "[send|clear]"},
 	{"/diff", "查看工作区 Git 差异", ""},
+	{"/review", "复核当前或指定任务的改动", "[任务 ID]"},
 	{"/status", "查看当前连接与配置", ""},
 	{"/clear", "清空当前屏幕", ""},
 	{"/cancel", "取消正在运行的任务", ""},
@@ -143,8 +164,9 @@ type approvalResultMsg struct {
 	err     error
 }
 type sessionsLoadedMsg struct {
-	list []sdk.SessionSummary
-	err  error
+	list  []sdk.SessionSummary
+	query string
+	err   error
 }
 type resumeLoadedMsg struct {
 	detail sdk.SessionDetail
@@ -158,7 +180,7 @@ type diffLoadedMsg struct {
 func newTUIModel(c *sdk.Client, o tuiOptions) *tuiModel {
 	ta := textarea.New()
 	ta.Prompt = ""
-	ta.Placeholder = "给 Badseed 下达任务…  /help 查看命令"
+	ta.Placeholder = "给 Badseed 下达任务…  @ 引用文件 · /help 命令"
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 24000
 	ta.MaxHeight = 8
@@ -332,13 +354,20 @@ func (m *tuiModel) approveCmd(taskID string, ev sdk.Event, allow bool) tea.Cmd {
 	}
 }
 
-func (m *tuiModel) loadSessionsCmd() tea.Cmd {
+func (m *tuiModel) loadSessionsCmd(query string) tea.Cmd {
 	c := m.client
+	q := strings.TrimSpace(query)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		list, err := c.ListSessions(ctx)
-		return sessionsLoadedMsg{list: list, err: err}
+		var list []sdk.SessionSummary
+		var err error
+		if q == "" {
+			list, err = c.ListSessions(ctx)
+		} else {
+			list, err = c.SearchSessions(ctx, q, "")
+		}
+		return sessionsLoadedMsg{list: list, query: q, err: err}
 	}
 }
 
@@ -349,19 +378,32 @@ func (m *tuiModel) resumeCmd(ref string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		id := strings.TrimSpace(ref)
-		pickLatest := id == "" || id == "last"
+		pickLatest := id == "" || strings.EqualFold(id, "last")
+		isIndex := false
 		if idx, err := strconv.Atoi(id); err == nil && idx >= 1 {
+			isIndex = true
 			if idx > len(cached) {
 				if list, lerr := c.ListSessions(ctx); lerr == nil {
 					cached = list
 				}
 			}
-			if idx <= len(cached) {
-				id = cached[idx-1].SessionID
-				pickLatest = false
+			if idx > len(cached) {
+				return resumeLoadedMsg{err: fmt.Errorf("会话序号 %d 超出范围，先用 /sessions 查看最近会话", idx)}
 			}
+			id = cached[idx-1].SessionID
+			pickLatest = false
 		}
-		if id != "" && id != "last" {
+		if pickLatest || strings.EqualFold(id, "last") {
+			list, err := c.ListSessions(ctx)
+			if err != nil {
+				return resumeLoadedMsg{err: err}
+			}
+			if len(list) == 0 {
+				return resumeLoadedMsg{err: errors.New("还没有可恢复的历史会话")}
+			}
+			id = list[0].SessionID
+		}
+		if !isIndex && id != "" {
 			matched := ""
 			for _, s := range cached {
 				if s.SessionID == id {
@@ -380,24 +422,34 @@ func (m *tuiModel) resumeCmd(ref string) tea.Cmd {
 				id = matched
 			}
 		}
-		if pickLatest || id == "last" {
-			list, err := c.ListSessions(ctx)
-			if err != nil {
-				return resumeLoadedMsg{err: err}
-			}
-			if len(list) == 0 {
-				return resumeLoadedMsg{err: errors.New("还没有可恢复的历史会话")}
-			}
-			id = list[0].SessionID
-		}
 		detail, err := c.GetSessionDetail(ctx, id)
-		if err != nil && len(id) >= 4 {
-			// 支持短前缀：列出会话再匹配一次。
+		if err != nil && !isIndex && len([]rune(id)) >= 2 {
+			// 支持短前缀、标题或关键词：先列最近会话，再按标题搜索。
 			if list, lerr := c.ListSessions(ctx); lerr == nil {
+				matched := ""
 				for _, s := range list {
 					if strings.HasPrefix(s.SessionID, id) {
-						detail, err = c.GetSessionDetail(ctx, s.SessionID)
-						break
+						if matched != "" {
+							matched = ""
+							break
+						}
+						matched = s.SessionID
+					}
+				}
+				if matched != "" {
+					detail, err = c.GetSessionDetail(ctx, matched)
+				}
+			}
+			if err != nil {
+				matches, serr := c.SearchSessions(ctx, id, "")
+				if serr == nil {
+					switch len(matches) {
+					case 1:
+						detail, err = c.GetSessionDetail(ctx, matches[0].SessionID)
+					case 0:
+						// 保留原错误信息
+					default:
+						return resumeLoadedMsg{err: fmt.Errorf("找到 %d 个匹配「%s」的会话，请先用 /sessions %s 查看后按序号或 ID 恢复", len(matches), id, id)}
 					}
 				}
 			}
@@ -472,6 +524,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.opts.Session != "" {
 			cmds = append(cmds, m.resumeCmd(m.opts.Session))
 		}
+		if cmd := m.maybeLoadFilesCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 		return m, tea.Batch(cmds...)
 
 	case taskStartedMsg:
@@ -492,8 +547,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.ensureSpinner()
 
 	case taskFinishedMsg:
-		m.handleTaskFinished(msg.task, msg.err)
-		return m, nil
+		return m, m.handleTaskFinished(msg.task, msg.err)
 
 	case taskStartErrMsg:
 		m.running = false
@@ -512,6 +566,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingApproval = nil
 		m.follow = true
+		if len(m.queue) > 0 {
+			m.appendSystem("提示", fmt.Sprintf("保留 %d 条排队消息；输入 /queue 查看，/queue send 发送，/queue clear 清空。", len(m.queue)), false)
+		}
 		return m, nil
 
 	case approvalResultMsg:
@@ -540,13 +597,22 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.follow = true
 		return m, m.ensureSpinner()
 
+	case filesLoadedMsg:
+		return m, m.handleFilesLoaded(msg)
+
+	case reviewLoadedMsg:
+		return m, m.handleReviewLoaded(msg)
+
+	case reviewActionResultMsg:
+		return m, m.handleReviewActionResult(msg)
+
 	case sessionsLoadedMsg:
 		if msg.err != nil {
 			m.appendSystem("错误", "读取会话失败："+tuiErrorText(msg.err), true)
 			return m, nil
 		}
 		m.sessions = msg.list
-		m.appendSystem("会话", m.formatSessionList(), false)
+		m.appendSystem("会话", m.formatSessionList(msg.query), false)
 		m.follow = true
 		return m, nil
 
@@ -556,7 +622,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.applyResume(msg.detail)
-		return m, nil
+		return m, m.maybeLoadFilesCmd()
 
 	case diffLoadedMsg:
 		if msg.err != nil {
@@ -576,7 +642,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	m.syncPalette()
-	return m, cmd
+	return m, tea.Batch(cmd, m.maybeLoadFilesCmd())
 }
 
 func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -600,6 +666,10 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(m.initCmd(), m.ensureSpinner())
 		}
 		return m, nil
+	}
+
+	if m.review != nil {
+		return m.handleReviewKey(key)
 	}
 
 	// 等待确认时只响应确认键与退出键
@@ -649,6 +719,15 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Quit
 	case "esc":
+		if m.filePaletteVisible {
+			m.dismissFilePalette()
+			return m, nil
+		}
+		if m.paletteVisible {
+			m.paletteVisible = false
+			m.palette = nil
+			return m, nil
+		}
 		if m.running {
 			m.requestCancel()
 			return m, m.cancelCmd()
@@ -670,14 +749,22 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cmd := m.palette[m.paletteIdx%len(m.palette)].Name
 			m.input.SetValue(cmd + " ")
 			m.syncPalette()
-			return m, nil
+			return m, m.maybeLoadFilesCmd()
+		}
+		if m.filePaletteVisible && len(m.filePalette) > 0 {
+			m.applyFileCompletion()
+			return m, m.maybeLoadFilesCmd()
 		}
 	case "up":
 		if m.paletteVisible && len(m.palette) > 0 && !strings.Contains(m.input.Value(), "\n") {
 			m.paletteIdx = (m.paletteIdx - 1 + len(m.palette)) % len(m.palette)
 			return m, nil
 		}
-		if !m.paletteVisible && !strings.Contains(m.input.Value(), "\n") && (m.input.Value() == "" || m.historyIdx >= 0) {
+		if m.filePaletteVisible && len(m.filePalette) > 0 && !strings.Contains(m.input.Value(), "\n") {
+			m.filePaletteIdx = (m.filePaletteIdx - 1 + len(m.filePalette)) % len(m.filePalette)
+			return m, nil
+		}
+		if !m.paletteVisible && !m.filePaletteVisible && !strings.Contains(m.input.Value(), "\n") && (m.input.Value() == "" || m.historyIdx >= 0) {
 			if m.historyPrev() {
 				m.syncPalette()
 				return m, nil
@@ -688,23 +775,44 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.paletteIdx = (m.paletteIdx + 1) % len(m.palette)
 			return m, nil
 		}
-		if !m.paletteVisible && !strings.Contains(m.input.Value(), "\n") && m.historyIdx >= 0 {
+		if m.filePaletteVisible && len(m.filePalette) > 0 && !strings.Contains(m.input.Value(), "\n") {
+			m.filePaletteIdx = (m.filePaletteIdx + 1) % len(m.filePalette)
+			return m, nil
+		}
+		if !m.paletteVisible && !m.filePaletteVisible && !strings.Contains(m.input.Value(), "\n") && m.historyIdx >= 0 {
 			if m.historyNext() {
 				m.syncPalette()
 				return m, nil
 			}
 		}
 	case "enter":
-		if m.running {
-			m.flashMsg("任务运行中：按 Esc 取消后再发送下一条")
-			return m, nil
+		if m.filePaletteVisible && len(m.filePalette) > 0 {
+			m.applyFileCompletion()
+			return m, m.maybeLoadFilesCmd()
 		}
 		text := strings.TrimSpace(m.input.Value())
 		if text == "" {
+			if m.running {
+				m.flashMsg("任务运行中：输入内容后按 Enter 排队，Esc 取消")
+			}
 			return m, nil
 		}
+		if m.filePaletteVisible && len(m.filePalette) == 0 {
+			if !m.filesLoaded || m.filesProject != m.projectID {
+				m.flashMsg("正在读取工作区文件，请稍候…")
+				return m, nil
+			}
+			if m.filesErr != "" {
+				m.flashMsg("工作区文件不可用：" + clipPlain(m.filesErr, 60))
+				return m, nil
+			}
+			m.flashMsg("没有匹配的工作区文件，按空格可结束引用")
+			return m, nil
+		}
+		wasRunning := m.running
 		m.input.Reset()
 		m.input.SetHeight(3)
+		m.filePaletteDismiss = ""
 		m.syncPalette()
 		m.historyIdx = -1
 		m.historyDraft = ""
@@ -712,13 +820,17 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if strings.HasPrefix(text, "/") {
 			return m, m.executeSlash(text)
 		}
+		if wasRunning {
+			m.queuePrompt(text)
+			return m, nil
+		}
 		return m, m.submitPrompt(text)
 	}
 
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(key)
 	m.syncPalette()
-	return m, cmd
+	return m, tea.Batch(cmd, m.maybeLoadFilesCmd())
 }
 
 func (m *tuiModel) requestCancel() {
@@ -757,7 +869,8 @@ func (m *tuiModel) handleTaskUpdate(t sdk.Task) {
 	}
 	terminal := t.Status == "done" || t.Status == "error" || t.Status == "cancelled"
 	if terminal {
-		m.running = false
+		// 保留 running 直到 taskFinishedMsg 到达：避免终态与收尾之间提前放进新任务，
+		// 也让排队消息只在真正的收尾流程里按顺序自动发送。
 		m.cancelling = false
 		m.pendingApproval = nil
 		m.follow = true
@@ -779,7 +892,7 @@ func (m *tuiModel) handleTaskUpdate(t sdk.Task) {
 	}
 }
 
-func (m *tuiModel) handleTaskFinished(final sdk.Task, err error) {
+func (m *tuiModel) handleTaskFinished(final sdk.Task, err error) tea.Cmd {
 	m.running = false
 	m.cancelling = false
 	m.pendingApproval = nil
@@ -812,6 +925,21 @@ func (m *tuiModel) handleTaskFinished(final sdk.Task, err error) {
 	}
 	m.follow = true
 	m.spinnerActive = false
+	if len(m.queue) > 0 {
+		if final.Status == "done" {
+			next := m.queue[0]
+			m.queue = m.queue[1:]
+			m.appendSystem("队列", "任务已完成，继续发送排队消息："+clipPlain(oneLineTUI(next), 60), false)
+			m.follow = true
+			return m.submitPrompt(next)
+		}
+		status := final.Status
+		if status == "" {
+			status = "结束"
+		}
+		m.appendSystem("提示", fmt.Sprintf("任务已结束（%s），保留 %d 条排队消息；输入 /queue 查看，/queue send 发送，/queue clear 清空。", status, len(m.queue)), false)
+	}
+	return nil
 }
 
 func (m *tuiModel) applyInitialConfig() {
@@ -883,9 +1011,9 @@ func (m *tuiModel) applyResume(d sdk.SessionDetail) {
 		m.modelID = d.Session.ModelID
 		m.modelName = m.lookupModelName(d.Session.ModelID)
 	}
-	if d.Session.ProjectID != "" {
-		m.projectID = d.Session.ProjectID
-		m.projectName = d.Session.ProjectID
+	m.projectID = d.Session.ProjectID
+	m.projectName = d.Session.ProjectID
+	if m.projectID != "" {
 		for _, p := range m.projects {
 			if p.ID == d.Session.ProjectID {
 				m.projectName = p.Name
@@ -923,31 +1051,44 @@ func (m *tuiModel) applyResume(d sdk.SessionDetail) {
 	m.cancelling = false
 	m.taskID = ""
 	m.pendingApproval = nil
+	m.queue = nil
+	m.review = nil
 	m.follow = true
 	m.scroll = 0
 }
 
-func (m *tuiModel) formatSessionList() string {
+func (m *tuiModel) formatSessionList(query string) string {
+	q := strings.TrimSpace(query)
 	if len(m.sessions) == 0 {
+		if q != "" {
+			return "没有找到匹配「" + q + "」的会话。输入 /sessions 查看最近会话。"
+		}
 		return "还没有历史会话。直接输入任务即可开始第一段对话。"
 	}
 	var b strings.Builder
-	b.WriteString("最近会话（用 /resume <序号或 ID> 恢复）：\n")
+	if q != "" {
+		fmt.Fprintf(&b, "搜索「%s」匹配的会话（用 /resume <序号或 ID> 恢复）：\n", q)
+	} else {
+		b.WriteString("最近会话（用 /resume <序号|ID|标题> 恢复）：\n")
+	}
 	limit := len(m.sessions)
 	if limit > 12 {
 		limit = 12
 	}
 	for i := 0; i < limit; i++ {
 		s := m.sessions[i]
-		title := strings.TrimSpace(s.Title)
+		title := oneLineTUI(s.Title)
 		if title == "" {
 			title = "未命名会话"
+		}
+		if q == "" && strings.TrimSpace(s.Prompt) != "" && title == "未命名会话" {
+			title = clipPlain(oneLineTUI(s.Prompt), 48)
 		}
 		status := s.Status
 		if status == "" {
 			status = "—"
 		}
-		fmt.Fprintf(&b, "  %2d. %-10s  %-8s  %s\n", i+1, shortID(s.SessionID), status, title)
+		b.WriteString(fmt.Sprintf("  %2d. %s  %s  %s\n", i+1, padRightPlain(shortID(s.SessionID), 10), padRightPlain(status, 8), clipPlain(title, 48)))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -973,7 +1114,7 @@ func (m *tuiModel) appendWelcome() {
 	if user == "" {
 		user = "已认证账号"
 	}
-	text := fmt.Sprintf("连接：%s  ·  服务 v%s  ·  %s\n当前模型：%s  ·  权限模式：%s\n直接输入任务开始；/help 查看命令，Tab 补全斜杠命令，PgUp/PgDn 翻阅记录。", m.client.BaseURL, m.serverVersion, user, m.modelLabel(), modeLabel(m.mode))
+	text := fmt.Sprintf("连接：%s  ·  服务 v%s  ·  %s\n当前模型：%s  ·  权限模式：%s\n直接输入任务开始；@ 引用工作区文件，/help 查看命令，Tab 补全斜杠命令，PgUp/PgDn 翻阅记录。", m.client.BaseURL, m.serverVersion, user, m.modelLabel(), modeLabel(m.mode))
 	m.blocks = append(m.blocks, tuiBlock{Kind: "welcome", Title: "Badseed", Text: text, Time: time.Now()})
 }
 
@@ -1019,6 +1160,7 @@ func (m *tuiModel) historyNext() bool {
 }
 
 func (m *tuiModel) syncPalette() {
+	defer m.syncFilePalette()
 	val := m.input.Value()
 	trimmed := strings.TrimSpace(val)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, " \n\t") {
@@ -1141,6 +1283,8 @@ func (m *tuiModel) executeSlash(text string) tea.Cmd {
 		m.sessionID = ""
 		m.taskID = ""
 		m.pendingApproval = nil
+		m.queue = nil
+		m.review = nil
 		m.blocks = nil
 		m.appendWelcome()
 		m.appendSystem("会话", "已开启新会话（沿用当前模型、模式与工作组）。", false)
@@ -1156,20 +1300,43 @@ func (m *tuiModel) executeSlash(text string) tea.Cmd {
 	case "offline":
 		m.handleToggleSlash("offline", arg)
 	case "project":
-		m.handleProjectSlash(arg)
+		return m.handleProjectSlash(arg)
+	case "files":
+		q := strings.TrimSpace(arg)
+		if m.filesLoaded && m.filesProject == m.projectID && m.filesErr == "" {
+			m.appendSystem("文件", m.formatFileList(q), false)
+			break
+		}
+		m.filesListRequested = true
+		m.filesListQuery = q
+		m.appendSystem("文件", "正在读取工作区文件…", false)
+		m.follow = true
+		return m.forceLoadFilesCmd()
 	case "sessions":
-		m.appendSystem("会话", "正在读取最近会话…", false)
-		return m.loadSessionsCmd()
+		q := strings.TrimSpace(arg)
+		if q == "" {
+			m.appendSystem("会话", "正在读取最近会话…", false)
+		} else {
+			m.appendSystem("会话", "正在搜索会话「"+clipPlain(q, 32)+"」…", false)
+		}
+		m.follow = true
+		return m.loadSessionsCmd(q)
 	case "resume":
 		if m.running {
 			m.appendSystem("提示", "任务运行中：先按 Esc 取消，再恢复其他会话。", true)
 			break
 		}
 		m.appendSystem("会话", "正在读取会话…", false)
+		m.follow = true
 		return m.resumeCmd(arg)
+	case "queue":
+		return m.handleQueueSlash(arg)
 	case "diff":
 		m.appendSystem("Git", "正在读取工作区差异…", false)
+		m.follow = true
 		return m.diffCmd()
+	case "review":
+		return m.handleReviewRequest(arg)
 	case "cancel":
 		if m.running {
 			m.requestCancel()
@@ -1196,8 +1363,9 @@ func (m *tuiModel) appendHelp() {
 		b.WriteString("  " + cmdCell + strings.Repeat(" ", pad) + s.Desc + "\n")
 	}
 	b.WriteString("\n快捷键：\n")
-	b.WriteString("  Enter 发送任务 · Ctrl+J / Alt+Enter 换行 · Esc 取消任务 · Ctrl+C 取消/退出\n")
-	b.WriteString("  PgUp / PgDn 滚动记录 · ↑ 调出历史输入（输入框为空时）· Tab 补全命令\n")
+	b.WriteString("  Enter 发送任务（运行中自动排队）· Ctrl+J / Alt+Enter 换行 · Esc 关闭补全/取消任务 · Ctrl+C 取消/退出\n")
+	b.WriteString("  PgUp / PgDn 滚动记录 · ↑ 调出历史输入（输入框为空时）· Tab 补全命令与 @ 文件\n")
+	b.WriteString("  输入 @ 引用工作区文件，Enter/Tab 补全当前文件；/review 进入逐文件改动复核。\n")
 	b.WriteString("\n任务运行中遇到高风险工具会弹出确认条：y 允许，n 拒绝。")
 	m.appendSystem("帮助", b.String(), false)
 }
@@ -1371,7 +1539,7 @@ func (m *tuiModel) handleToggleSlash(which, arg string) {
 	m.appendSystem("设置", label+state+"；下一轮任务生效。", false)
 }
 
-func (m *tuiModel) handleProjectSlash(arg string) {
+func (m *tuiModel) handleProjectSlash(arg string) tea.Cmd {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
 		var b strings.Builder
@@ -1393,27 +1561,33 @@ func (m *tuiModel) handleProjectSlash(arg string) {
 			if dir == "" {
 				dir = "共享主工作区"
 			}
-			fmt.Fprintf(&b, " %s %2d. %-24s %s · %s\n", mark, i+1, p.Name, p.ID, dir)
+			nameCell := padRightPlain(clipPlain(p.Name, 24), 24)
+			fmt.Fprintf(&b, " %s %2d. %s %s · %s\n", mark, i+1, nameCell, p.ID, dir)
 		}
 		m.appendSystem("工作组", strings.TrimRight(b.String(), "\n"), false)
-		return
+		return nil
 	}
 	if m.running {
 		m.appendSystem("提示", "任务运行中：不能切换工作组。", true)
-		return
+		return nil
 	}
 	id, name, ok := m.resolveProject(arg)
 	if !ok {
 		m.appendSystem("工作组", "未找到项目 "+arg+"；输入 /project 查看列表。", true)
-		return
+		return nil
 	}
 	m.projectID, m.projectName = id, name
 	m.sessionID = ""
 	m.taskID = ""
 	m.pendingApproval = nil
+	m.queue = nil
+	m.review = nil
+	m.resetFiles()
 	if id == "" {
 		m.appendSystem("工作组", "已切换到主工作区，并开启新会话。", false)
 	} else {
 		m.appendSystem("工作组", fmt.Sprintf("已切换工作组「%s」（%s），并开启新会话。", name, id), false)
 	}
+	m.follow = true
+	return m.maybeLoadFilesCmd()
 }

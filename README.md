@@ -30,7 +30,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.26.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.27.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -58,7 +58,7 @@
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
 | ⚙️ 设置与能力 | **Nocturne Seed 全站视觉**（支持「深林墨夜」默认主题与「晨雾纸光」浅色主题；v1.25.0 新增高清植物/纸纹贴图、可交互孢子菌丝动态背景与可拖拽 WebGL 3D 种子球）、账号、**余额与充值**（动态档位/渠道、待支付订单续付与取消/过期时间、已退款原因、部分退款进度、**资金汇总**（累计入账/消耗/近 30 天）、**资金明细流水**分页与变动后余额、账单 CSV 导出，v1.25.0）、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🪟 Windows 桌面端 | **Badseed Desktop v1.0.3**（`desktop/windows/`，GitHub Release `desktop-v1.0.3`）：约 8 MB 单 EXE + 系统 WebView2，不捆绑 Chromium、不复制前端；连接页 `/api/health` 校验与最近服务器、启动预检与离线回退、中文友好网络/证书错误、切换服务器确认、子路径部署未读通知与隐藏窗口宿主动轮询、窗口最小尺寸与位置记忆、托盘当前站点标记/长地址压缩/关于对话框、托盘常驻、`Ctrl+Alt+B` 全局热键（前台隐藏/遮挡前置）、未读托盘气泡与退出清未读、单实例前置、开机自启与离线自动重试、站外链接交给系统浏览器、GitHub Releases 更新检查、`--self-check` / `--ui-smoke`（真实 Windows 覆盖离线回退、自动重试与 `/badseed` 子路径）|
-| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；截图见下）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md) |
+| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0 起，v1.27.0 进阶：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；`@` 工作区文件补全、运行中输入排队并自动续跑、会话关键词搜索与按标题恢复、`/review` 逐文件改动复核；截图见下）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md) |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、**兑换码**（有效期/备注/停用恢复）、**支付订单**（动态充值档位、状态/邮箱/订单号筛选分页、金额笔数汇总、网关查单补入账、关闭、多次部分退款扣回/仅登记、退款记录、CSV 导出）、**资金流水**（全站五类流水与搜索分页、CSV 导出）、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
 
@@ -253,13 +253,22 @@ export BADSEED_TOKEN=bsk_xxx
 ./badseed-cli tui --mode confirm --reasoning high --goal
 ```
 
-常用斜杠命令：`/help`、`/model [序号|模型]`、`/mode [auto|confirm|plan]`、`/reasoning [low|medium|high]`、`/goal [on|off]`、`/offline [on|off]`、`/project [序号|项目]`、`/new`、`/sessions`、`/resume [序号|会话]`、`/diff`、`/status`、`/clear`、`/cancel`、`/quit`；输入 `/` 即出现补全面板，`Tab` 补全、`↑↓` 选择。
+常用斜杠命令：`/help`、`/model [序号|模型]`、`/mode [auto|confirm|plan]`、`/reasoning [low|medium|high]`、`/goal [on|off]`、`/offline [on|off]`、`/project [序号|项目]`、`/files [关键词]`、`/new`、`/sessions [关键词]`、`/resume [序号|ID|标题]`、`/queue [send|clear]`、`/diff`、`/review [任务 ID]`、`/status`、`/clear`、`/cancel`、`/quit`；输入 `/` 即出现补全面板，`Tab` 补全、`↑↓` 选择。
 
-`Enter` 发送任务，`Ctrl+J` / `Alt+Enter` 换行，`Esc` 取消运行中的任务，`PgUp/PgDn` 翻阅记录；输入框为空时按 `↑` 调出历史输入。单测覆盖 60×18 至 120×36 终端尺寸及审批、恢复、斜杠命令流程，详见 `server/cmd/badseed-cli/tui_test.go`。
+- **`@` 引用工作区文件**：输入 `@` 触发文件/目录补全（前缀、路径包含与文件名模糊匹配），`Tab` 或 `Enter` 补全，目录补全后继续筛选，`Esc` 关闭补全；`/files [关键词]` 列出或搜索工作区文件。内置技能目录与其他项目目录不会混进候选。
+- **运行中输入排队**：任务执行中继续输入并回车会把消息加入队列，顶部显示排队条；当前任务完成后自动发送队首（下一轮沿用同一会话），失败或取消时保留队列并提示，用 `/queue` 查看、`/queue send` 手动发送、`/queue clear` 清空。
+- **会话搜索与按标题恢复**：`/sessions 关键词` 调 `/api/agent/sessions?q=` 搜索；`/resume` 支持序号、会话 ID/短前缀、唯一标题关键词，匹配多个会要求先用 `/sessions` 确认，不会乱挑。
+- **`/review` 改动复核**：对当前/指定任务进入全屏复核，查看逐文件 unified diff 与已接受进度，`a` 接受当前文件，`r` 需二次确认后拒绝并还原文件，`←/→` 切换文件，`↑↓` / `PgUp/PgDn` 滚动，`Esc` 退出。
+
+`Enter` 发送任务，`Ctrl+J` / `Alt+Enter` 换行，`Esc` 关闭补全或取消运行中的任务，`PgUp/PgDn` 翻阅记录；输入框为空时按 `↑` 调出历史输入。单测覆盖 60×18 至 120×36 终端尺寸及审批、恢复、斜杠命令、文件补全、排队、搜索、复核流程，详见 `server/cmd/badseed-cli/tui_test.go` 与 `tui_plus_test.go`。
 
 | 终端工作台 | 斜杠命令补全 |
 | --- | --- |
 | ![终端工作台](docs/assets/screenshots/cli-tui.png) | ![斜杠命令](docs/assets/screenshots/cli-tui-palette.png) |
+
+| `@` 工作区文件补全 | 任务改动复核（`/review`） |
+| --- | --- |
+| ![文件补全](docs/assets/screenshots/cli-tui-files.png) | ![改动复核](docs/assets/screenshots/cli-tui-review.png) |
 
 ## 项目结构
 

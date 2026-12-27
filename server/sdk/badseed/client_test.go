@@ -103,3 +103,54 @@ func TestClientTaskFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClientWorkspaceSearchAndReview(t *testing.T) {
+	var reviewBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/agent/sessions":
+			if r.URL.Query().Get("q") != "登录页" || r.URL.Query().Get("project_id") != "p1" {
+				t.Errorf("bad session query: %s", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{{"session_id": "s1", "title": "登录页修复"}}})
+		case r.Method == "GET" && r.URL.Path == "/api/workspace/files":
+			if r.URL.Query().Get("project_id") != "p1" {
+				t.Errorf("bad file query: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"files":[{"path":"src/main.go","name":"main.go","size":12},{"path":"src","name":"src","is_dir":true}]}`))
+		case r.Method == "GET" && r.URL.Path == "/api/agent/tasks/t1/changes":
+			_, _ = w.Write([]byte(`{"changes":[{"path":"a.go","status":"modified","diff":"@@ -1 +1 @@\n-old\n+new","hunks":[{"key":"k1","added":1,"removed":1}]}]}`))
+		case r.Method == "POST" && r.URL.Path == "/api/agent/tasks/t1/review":
+			_ = json.NewDecoder(r.Body).Decode(&reviewBody)
+			_, _ = w.Write([]byte(`{"ok":true,"changes":[{"path":"a.go","status":"modified","file_accepted":true}],"can_rollback":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "bsk_test")
+	list, err := c.SearchSessions(context.Background(), "登录页", "p1")
+	if err != nil || len(list) != 1 || list[0].SessionID != "s1" {
+		t.Fatalf("SearchSessions: %+v err=%v", list, err)
+	}
+	files, err := c.ListWorkspaceFiles(context.Background(), "p1")
+	if err != nil || len(files) != 2 || !files[1].IsDir {
+		t.Fatalf("ListWorkspaceFiles: %+v err=%v", files, err)
+	}
+	changes, err := c.GetTaskChanges(context.Background(), "t1")
+	if err != nil || len(changes.Changes) != 1 || len(changes.Changes[0].Hunks) != 1 {
+		t.Fatalf("GetTaskChanges: %+v err=%v", changes, err)
+	}
+	out, err := c.ReviewTaskChanges(context.Background(), "t1", "accept", []ReviewTarget{{Path: "a.go"}}, false)
+	if err != nil || !out.Changes[0].FileAccepted {
+		t.Fatalf("ReviewTaskChanges: %+v err=%v", out, err)
+	}
+	if reviewBody["action"] != "accept" || reviewBody["all"] != false {
+		t.Fatalf("review body: %+v", reviewBody)
+	}
+	items, _ := reviewBody["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("review items: %+v", reviewBody)
+	}
+}

@@ -178,6 +178,7 @@ type FileEntry struct {
 	Name    string `json:"name"`
 	IsDir   bool   `json:"is_dir"`
 	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time,omitempty"`
 	Preview bool   `json:"preview"`
 	Ext     string `json:"ext,omitempty"`
 }
@@ -585,4 +586,100 @@ type SessionDetail struct {
 func (c *Client) GetSessionDetail(ctx context.Context, id string) (SessionDetail, error) {
 	var out SessionDetail
 	return out, c.do(ctx, http.MethodGet, "/api/sessions/"+url.PathEscape(id), nil, &out)
+}
+
+// SearchSessions 按关键词与可选工作组筛选当前账号的智能体会话（GET /api/agent/sessions?q=&project_id=）。
+func (c *Client) SearchSessions(ctx context.Context, q, projectID string) ([]SessionSummary, error) {
+	vals := url.Values{}
+	if s := strings.TrimSpace(q); s != "" {
+		vals.Set("q", s)
+	}
+	if p := strings.TrimSpace(projectID); p != "" {
+		vals.Set("project_id", p)
+	}
+	path := "/api/agent/sessions"
+	if enc := vals.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var out struct {
+		Sessions []SessionSummary `json:"sessions"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Sessions, nil
+}
+
+// ListWorkspaceFiles 列出当前账号工作区（或指定工作组）里可引用的文件与目录。
+func (c *Client) ListWorkspaceFiles(ctx context.Context, projectID string) ([]FileEntry, error) {
+	vals := url.Values{}
+	if p := strings.TrimSpace(projectID); p != "" {
+		vals.Set("project_id", p)
+	}
+	path := "/api/workspace/files"
+	if enc := vals.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var out struct {
+		Files []FileEntry `json:"files"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Files, nil
+}
+
+// TaskChangeHunk 是任务改动文件内的一个可独立复核的差异块。
+type TaskChangeHunk struct {
+	Index    int    `json:"index"`
+	Key      string `json:"key"`
+	Header   string `json:"header"`
+	Added    int    `json:"added"`
+	Removed  int    `json:"removed"`
+	Accepted bool   `json:"accepted"`
+}
+
+// TaskChange 是某个任务相对快照的一个文件改动及复核状态。
+type TaskChange struct {
+	Path          string           `json:"path"`
+	Status        string           `json:"status"`
+	Diff          string           `json:"diff"`
+	CanRollback   bool             `json:"can_rollback"`
+	CanHunk       bool             `json:"can_hunk"`
+	Hunks         []TaskChangeHunk `json:"hunks"`
+	FileAccepted  bool             `json:"file_accepted"`
+	AcceptedHunks int              `json:"accepted_hunks"`
+	TotalHunks    int              `json:"total_hunks"`
+}
+
+// TaskChanges 是任务改动复核列表与是否可回滚的汇总。
+type TaskChanges struct {
+	Changes     []TaskChange `json:"changes"`
+	CanRollback bool         `json:"can_rollback"`
+	RolledBack  bool         `json:"rolled_back"`
+}
+
+// ReviewTarget 指定一次接受或拒绝的目标；HunkKey 留空表示整个文件。
+type ReviewTarget struct {
+	Path    string `json:"path"`
+	HunkKey string `json:"hunk_key,omitempty"`
+}
+
+// GetTaskChanges 读取任务改动文件与复核状态（GET /api/agent/tasks/{id}/changes）。
+func (c *Client) GetTaskChanges(ctx context.Context, taskID string) (TaskChanges, error) {
+	var out TaskChanges
+	err := c.do(ctx, http.MethodGet, "/api/agent/tasks/"+url.PathEscape(taskID)+"/changes", nil, &out)
+	return out, err
+}
+
+// ReviewTaskChanges 接受或拒绝任务改动（POST /api/agent/tasks/{id}/review）。
+// all=true 时对全部改动执行同一动作；items 非空时只处理指定文件或差异块。
+func (c *Client) ReviewTaskChanges(ctx context.Context, taskID, action string, items []ReviewTarget, all bool) (TaskChanges, error) {
+	body := map[string]any{"action": action, "all": all}
+	if len(items) > 0 {
+		body["items"] = items
+	}
+	var out TaskChanges
+	err := c.do(ctx, http.MethodPost, "/api/agent/tasks/"+url.PathEscape(taskID)+"/review", body, &out)
+	return out, err
 }
