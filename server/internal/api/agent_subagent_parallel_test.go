@@ -454,6 +454,8 @@ func TestTaskToolThreeParallelOneFailureDoesNotBlockOthers(t *testing.T) {
 	root := workspace.Root(a.cfg.DataDir, u.ID)
 	_ = workspace.EnsureRoot(root)
 	var active, maxActive int32
+	entered := make(chan struct{}, 3)
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		msgs := decodeMockMessages(r)
 		if len(msgs) < 2 || !strings.Contains(toString(msgs[0]["content"]), "只读子智能体") {
@@ -467,7 +469,11 @@ func TestTaskToolThreeParallelOneFailureDoesNotBlockOthers(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(30 * time.Millisecond)
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-time.After(3 * time.Second):
+		}
 		atomic.AddInt32(&active, -1)
 		prompt := toString(msgs[1]["content"])
 		if strings.Contains(prompt, "boom") {
@@ -488,6 +494,15 @@ func TestTaskToolThreeParallelOneFailureDoesNotBlockOthers(t *testing.T) {
 		}
 		ids = append(ids, extractSubtaskID(t, out.Output))
 	}
+	// 等三路都真正进入模拟上游再一起放行，避免 -race/高负载下慢启动把并发度误测成 2。
+	for i := 0; i < 3; i++ {
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only %d/3 subagents reached upstream concurrently", i)
+		}
+	}
+	close(release)
 	joined, _ := a.execTaskTool(context.Background(), task.ID, u, root, am, map[string]any{"action": "join", "ids": ids}, nil)
 	if !joined.IsError || !strings.Contains(joined.Output, "完成：A") || !strings.Contains(joined.Output, "完成：C") {
 		t.Fatalf("partial failure join should keep successful results and mark error: %+v", joined)

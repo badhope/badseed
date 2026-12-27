@@ -269,7 +269,7 @@ func (a *API) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := string(raw)
 	title := "Badseed"
-	desc := "Badseed · 干净轻快的模型聚合聊天"
+	desc := "Badseed · 把想法种下的个人 AI 工作台：多模型对话、资料、自动化与工作区"
 	if sh, err := a.st.GetShare(r.PathValue("id")); err == nil {
 		if sess, err2 := a.st.GetSession(sh.UserID, sh.SessionID); err2 == nil {
 			if sh.Password != "" {

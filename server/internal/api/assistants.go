@@ -265,6 +265,7 @@ func (a *API) handleSetSkillState(w http.ResponseWriter, r *http.Request, u stor
 func (a *API) handleImportSkill(w http.ResponseWriter, r *http.Request, u store.User) {
 	var raw []byte
 	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseMultipartForm(256 << 10); err != nil {
 			writeErr(w, 400, "请上传不超过 64KB 的 SKILL.md 文件")
 			return

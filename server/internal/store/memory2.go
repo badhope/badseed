@@ -710,11 +710,6 @@ func (s *Store) SearchMemoriesInScope(userID int64, query, projectID string, lim
 	return out, nil
 }
 
-// MemoryForPromptWithQuery 兼容旧调用：全局会话使用全局记忆。
-func (s *Store) MemoryForPromptWithQuery(userID int64, query string) (string, error) {
-	return s.MemoryForPromptWithQueryScoped(userID, query, "")
-}
-
 // MemoryForPromptWithQueryScoped 拼出注入 system prompt 的记忆段（项目会话包含全局 + 当前项目记忆）。
 func (s *Store) MemoryForPromptWithQueryScoped(userID int64, query, projectID string) (string, error) {
 	if s.PrivacyMode(userID) {

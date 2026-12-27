@@ -172,6 +172,10 @@ func (l *clientEventLog) summary() map[string]any {
 
 // handleClientEvents 接收前端批量上报。公开接口，但严格限制体积、条数、字段白名单和同源来源。
 func (a *API) handleClientEvents(w http.ResponseWriter, r *http.Request) {
+	if !limiter.allow("client-events:"+clientIP(r), 120, time.Minute) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "上报太频繁，请稍后再试"})
+		return
+	}
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 		u, err := url.Parse(origin)
 		if err != nil || !strings.EqualFold(u.Host, r.Host) {

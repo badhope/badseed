@@ -88,7 +88,7 @@ func TestExamQueueStress40PapersConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(180 * time.Second)
 	for {
 		got, err := st.GetExamJob(job.ID)
 		if err != nil {

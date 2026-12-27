@@ -241,31 +241,26 @@ func (a *API) handleExamSharePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
 	if a.siteMaintenance() {
-		w.WriteHeader(503)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>系统维护中</title><p style="font-family:sans-serif;padding:32px">系统维护中，请稍后再试。</p>`))
+		writePublicNoticePage(w, http.StatusServiceUnavailable, "系统维护中", "请稍后再试。")
 		return
 	}
 	if !limiter.allow("exam-share:"+clientIP(r), 120, time.Minute) {
-		w.WriteHeader(429)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>访问太频繁</title><p style="font-family:sans-serif;padding:32px">访问太频繁，请稍后再试。</p>`))
+		writePublicNoticePage(w, http.StatusTooManyRequests, "访问太频繁", "请稍后再试。")
 		return
 	}
 	sh, err := a.st.GetExamShare(r.PathValue("id"))
 	if err != nil {
-		w.WriteHeader(404)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>链接已失效</title><div style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:520px;margin:18vh auto;padding:24px;text-align:center"><h1 style="font-size:20px">这个反馈链接已失效</h1><p style="color:#666">链接可能已过期或被老师撤销，请联系任课老师重新获取。</p></div>`))
+		writePublicNoticePage(w, http.StatusNotFound, "这个反馈链接已失效", "链接可能已过期或被老师撤销，请联系任课老师重新获取。")
 		return
 	}
 	p, err := a.st.GetExamPaper(sh.UserID, sh.PaperID)
 	if err != nil || p.Result == nil {
-		w.WriteHeader(404)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>反馈不存在</title><p style="font-family:sans-serif;padding:32px">反馈记录不存在。</p>`))
+		writePublicNoticePage(w, http.StatusNotFound, "反馈不存在", "反馈记录不存在。")
 		return
 	}
 	b, err := a.st.GetExamBatch(sh.UserID, p.BatchID)
 	if err != nil {
-		w.WriteHeader(404)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>反馈不存在</title><p style="font-family:sans-serif;padding:32px">反馈记录不存在。</p>`))
+		writePublicNoticePage(w, http.StatusNotFound, "反馈不存在", "反馈记录不存在。")
 		return
 	}
 	_, _ = w.Write([]byte(renderExamShareHTML(b, p, sh.ExpiresAt)))
@@ -286,19 +281,19 @@ func renderExamShareHTML(b store.ExamBatch, p store.ExamPaper, expiresAt int64) 
 	sb.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>`)
 	sb.WriteString(esc(title))
 	sb.WriteString(` · 成绩反馈</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#1b1a18;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.65}
+*{box-sizing:border-box}body{margin:0;background:#07110D;color:#1b1a18;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.65}
 .wrap{max-width:720px;margin:0 auto;padding:22px 14px 48px}
-.sheet{background:#fff;border:1px solid #e6e2da;border-radius:16px;padding:24px 22px;box-shadow:0 10px 30px rgba(35,26,18,.06)}
+.sheet{background:#F3E9D2;border:1px solid #D9CBA8;border-radius:16px;padding:24px 22px;box-shadow:0 18px 48px rgba(0,0,0,.35)}
 .kicker{font-size:12px;letter-spacing:.08em;color:#2F6B4F;font-weight:700}
 h1{margin:6px 0 2px;font-size:23px;line-height:1.3}h2{font-size:15px;margin:22px 0 8px;padding-left:9px;border-left:3px solid #2F6B4F}
-.meta{color:#6d685f;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#2F6B4F}.score span{color:#7a746b}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#f7f3ed;border:1px solid #eadfd4;color:#5c4a3c}
-.box{margin-top:14px;padding:12px 14px;border-radius:10px;background:#faf8f4;border:1px solid #eee6dc}.box b{display:block;font-size:12px;color:#7a6a5a;margin-bottom:4px}
+.meta{color:#556558;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#2F6B4F}.score span{color:#556558}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#EFE3C8;border:1px solid #D9CBA8;color:#3E4B40}
+.box{margin-top:14px;padding:12px 14px;border-radius:10px;background:#FBF5E8;border:1px solid #E3D7BC}.box b{display:block;font-size:12px;color:#556558;margin-bottom:4px}
 ul{margin:0;padding-left:19px}li{margin:4px 0}
-.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed #e8e2d8}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#2F6B4F;white-space:nowrap}.q-reason{font-size:13px;color:#5d584f;margin-top:2px}
-.foot{margin-top:20px;padding-top:14px;border-top:1px solid #eee7dd;color:#8a8378;font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed #D9CBA8}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#2F6B4F;white-space:nowrap}.q-reason{font-size:13px;color:#4A5A4C;margin-top:2px}
+.foot{margin-top:20px;padding-top:14px;border-top:1px solid #D9CBA8;color:#556558;font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
 button{border:0;border-radius:10px;background:#2F6B4F;color:#fff;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;margin-top:16px}
-@media print{body{background:#fff}.wrap{padding:0;max-width:none}.sheet{border:0;box-shadow:none;padding:0}button{display:none}}
+@media print{body{background:#fff}.wrap{padding:0;max-width:none}.sheet{background:#fff;border:0;box-shadow:none;padding:0}button{display:none}}
 </style></head><body><div class="wrap"><div class="sheet"><div class="kicker">成绩反馈 · 家长版</div><h1>`)
 	sb.WriteString(esc(title))
 	sb.WriteString(`</h1><div class="meta">`)

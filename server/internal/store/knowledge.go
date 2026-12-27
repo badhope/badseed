@@ -938,18 +938,6 @@ func (s *Store) EmbedPendingKnowledge(ctx context.Context, userID int64, modelNa
 	return rep, nil
 }
 
-// SearchFiles 兼容旧调用：只检索资料文件，内部走新的 FTS5 知识索引。
-func (s *Store) SearchFiles(userID int64, query string, limit int) ([]KBHit, error) {
-	if limit <= 0 || limit > 8 {
-		limit = 4
-	}
-	rep, err := s.SearchKnowledge(context.Background(), userID, query, KnowledgeSearchOptions{Types: []string{"file"}, Limit: limit, Mode: "keyword"})
-	if err != nil {
-		return nil, err
-	}
-	return knowledgeReportToKB(rep, limit), nil
-}
-
 // SearchKnowledgeAsKB 将跨资料/笔记/记忆的检索结果转换为聊天引用片段。
 func (s *Store) SearchKnowledgeAsKB(ctx context.Context, userID int64, query string, types []string, limit int, mode, model string, emb Embedder, projectID string) ([]KBHit, KnowledgeSearchReport, error) {
 	rep, err := s.SearchKnowledge(ctx, userID, query, KnowledgeSearchOptions{Types: types, Limit: limit, Mode: mode, Embedder: emb, EmbeddingModel: model, ProjectID: projectID})

@@ -1,6 +1,6 @@
 # Badseed 自身补全路线图
 
-更新时间：2026-12-26
+更新时间：2026-12-27
 基线版本：`v1.17.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
 对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
@@ -215,6 +215,16 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 |---|---|
 | 全仓静态与真实浏览器审计 | `go vet`、staticcheck、deadcode、全量 `go test ./...`、前端 lint/tsc 严格未使用检查、172 个前端 API 字面量路由核对、桌面+移动 27 个路由真实浏览器巡检；发现并修复 `/api/workspace/git/remotes` 在非 Git 工作区返回 400 的问题。 |
 | 旧内容清理 | 移除旧品牌默认种子与占位、旧 `revert-hunk` 接口与死 helper、12+ 处不可达函数/字段/测试遗留、已弃用 OTel API、`legacy_health`、旧陶土令牌/终端配色/专项与分享打印强调色、旧截图目录；过期 v0.0.98 能力地图重写为 Nocturne 版四竞品对照。 |
+
+### 深挖一致性与并发收口（v1.23.3，2026-12-27）
+
+| 事项 | 结果 |
+|---|---|
+| 资金一致性 | 支付回调入账与兑换码核销均改为 SQLite 单事务：`CreditPayOrder` 订单 `pending→paid` 与余额增加同事务（8 路并发仅一次入账、失败回滚），`Redeem` 使用 `UPDATE ... RETURNING` 同事务入账；支付回调入账失败返回 500 触发网关重试 |
+| 并发缺陷 | `-race` 复现并修复 `API.obsRuntime()` 首次初始化数据竞争（统一经 `sync.Once.Do`）及测试假 SSH 服务器 PTY 关闭/window-change 竞争；复查其余 `sync.Once` 懒初始化无同类问题 |
+| 公共输入面 | 支付回调 `ParseForm` 前 64KB 上限；技能导入 1MB、插件 ZIP `maxPluginZipBytes+1MB` multipart 总大小上限；客户端事件上报与分享 OG 图 120 次/分钟限频；分享密码常数时间比较与 OG `nosniff` |
+| 旧内容清理 | 删除零调用 `SearchFiles`/`MemoryForPromptWithQuery` 旧包装；文档路由计数修正 401→400；分享 OG、`/fresh`、文档预览过期页、对比/反馈公开提示页及答题卡/讲评讲义/成绩反馈窗口统一 Nocturne 主题（打印区保留白纸） |
+| 测试稳定性 | PTY 重连测试改用输出完成标记、并行子智能体测试改用到达屏障、改试卷 40 份压测在 `-race` 下时限 180 秒；`-race` 定位的真实竞态与假失败分开处理 |
 
 ### 全站视觉焕新 Nocturne Seed（v1.23.0 已完成）
 

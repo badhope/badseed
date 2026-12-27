@@ -217,9 +217,19 @@ func (s *Server) handleSession(ch ssh.Channel, requests <-chan *ssh.Request) {
 			state.mu.Lock()
 			state.activePTY = pt
 			state.mu.Unlock()
+			// 假 SSH 服务器的 PTY 关闭与 window-change 的 Setsize 必须互斥，
+			// 否则测试客户端调整窗口时可能踩到正在关闭的 *os.File（-race 会报 Fd/Close 竞争）。
+			closePTY := func(f *os.File) {
+				state.mu.Lock()
+				if state.activePTY == f {
+					state.activePTY = nil
+				}
+				_ = f.Close()
+				state.mu.Unlock()
+			}
 			go func() {
 				_, _ = io.Copy(pt, ch)
-				_ = pt.Close()
+				closePTY(pt)
 			}()
 			_, _ = io.Copy(ch, pt)
 			code := 0
@@ -231,7 +241,7 @@ func (s *Server) handleSession(ch ssh.Channel, requests <-chan *ssh.Request) {
 					code = 127
 				}
 			}
-			_ = pt.Close()
+			closePTY(pt)
 			sendExit(code)
 			_ = ch.Close()
 			return
@@ -301,12 +311,10 @@ func (s *Server) handleSession(ch ssh.Channel, requests <-chan *ssh.Request) {
 				if p.Rows > 0 {
 					state.rows = p.Rows
 				}
-				pt := state.activePTY
-				cols, rows := state.cols, state.rows
-				state.mu.Unlock()
-				if pt != nil {
-					_ = pty.Setsize(pt, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+				if state.activePTY != nil {
+					_ = pty.Setsize(state.activePTY, &pty.Winsize{Rows: uint16(state.rows), Cols: uint16(state.cols)})
 				}
+				state.mu.Unlock()
 			}
 			if req.WantReply {
 				_ = req.Reply(true, nil)

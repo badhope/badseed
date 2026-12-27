@@ -168,11 +168,8 @@ func (a *API) handlePayCreate(w http.ResponseWriter, r *http.Request, u store.Us
 
 // creditPayOrder 幂等入账：只有把订单从 pending 改成 paid 的那一次才加余额、发通知。
 func (a *API) creditPayOrder(id, tradeNo string) bool {
-	o, changed, err := a.st.MarkPayOrderPaid(id, tradeNo)
+	o, changed, err := a.st.CreditPayOrder(id, tradeNo)
 	if err != nil || !changed {
-		return false
-	}
-	if err := a.st.AddBalance(o.UserID, o.AmountMicro); err != nil {
 		return false
 	}
 	a.notifyUser(o.UserID, fmt.Sprintf("充值到账：¥%s（订单 %s）", microToYuanStr(o.AmountMicro), o.ID), false)
@@ -180,7 +177,13 @@ func (a *API) creditPayOrder(id, tradeNo string) bool {
 }
 
 func (a *API) handlePayNotify(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	// 公开回调入口：先限制表单请求体，避免未验签前的超大 POST 被 ParseForm 整体读入内存。
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("bad form"))
+		return
+	}
 	params := map[string]string{}
 	for k, vs := range r.Form {
 		if len(vs) > 0 {
@@ -209,7 +212,15 @@ func (a *API) handlePayNotify(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("money mismatch"))
 		return
 	}
-	a.creditPayOrder(o.ID, params["trade_no"])
+	if !a.creditPayOrder(o.ID, params["trade_no"]) {
+		// 入账失败（例如数据库短暂繁忙）时订单仍是 pending：返回非 success 让网关按协议重试；
+		// 已经由另一路回调成功入账的幂等重复回调仍回 success，避免网关做无意义重试。
+		if cur, gerr := a.st.GetPayOrder(0, o.ID); gerr != nil || cur.Status != "paid" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("credit failed, retry"))
+			return
+		}
+	}
 	_, _ = w.Write([]byte("success"))
 }
 

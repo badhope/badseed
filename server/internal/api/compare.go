@@ -241,19 +241,16 @@ func (a *API) handleCompareSharePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 	if a.siteMaintenance() {
-		w.WriteHeader(503)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>系统维护中</title><p style="font-family:sans-serif;padding:32px">系统维护中，请稍后再试。</p>`))
+		writePublicNoticePage(w, http.StatusServiceUnavailable, "系统维护中", "请稍后再试。")
 		return
 	}
 	if !limiter.allow("compare-share:"+clientIP(r), 120, time.Minute) {
-		w.WriteHeader(429)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>访问太频繁</title><p style="font-family:sans-serif;padding:32px">访问太频繁，请稍后再试。</p>`))
+		writePublicNoticePage(w, http.StatusTooManyRequests, "访问太频繁", "请稍后再试。")
 		return
 	}
 	rec, err := a.st.GetCompareRecordByShare(r.PathValue("token"))
 	if err != nil {
-		w.WriteHeader(404)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>分享已失效</title><div style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:520px;margin:18vh auto;padding:24px;text-align:center"><h1 style="font-size:20px">这个对比分享已失效</h1><p style="color:#666">链接可能已过期或被分享者撤回。</p></div>`))
+		writePublicNoticePage(w, http.StatusNotFound, "这个对比分享已失效", "链接可能已过期或被分享者撤回。")
 		return
 	}
 	_, _ = w.Write([]byte(compareShareHTML(rec)))

@@ -29,6 +29,28 @@ func waitPTYOutput(t *testing.T, root, id, needle string, timeout time.Duration)
 	return last
 }
 
+// waitPTYQuiet 等待终端输出连续 quiet 时间不再增长：固定 sleep 在 -race 或高负载下
+// 可能早于提示符落盘，进而把重连前的旧输出误判成 since 之后的增量。
+func waitPTYQuiet(t *testing.T, root, id string, quiet, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	lastLen := -1
+	lastChange := time.Now()
+	for time.Now().Before(deadline) {
+		_, out, _, err := TerminalOutput(root, id, -1)
+		if err == nil {
+			if len(out) != lastLen {
+				lastLen = len(out)
+				lastChange = time.Now()
+			} else if time.Since(lastChange) >= quiet {
+				return
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("PTY output did not settle within %s", timeout)
+}
+
 func TestPTYTerminalInteractiveAndReplay(t *testing.T) {
 	root := t.TempDir()
 	info, err := TerminalStartPTY(root, "", 120, 40)
@@ -39,16 +61,18 @@ func TestPTYTerminalInteractiveAndReplay(t *testing.T) {
 	if !info.PTY || !info.Running || info.Cols != 120 || info.Rows != 40 {
 		t.Fatalf("unexpected pty info: %+v", info)
 	}
-	if _, err := TerminalWrite(root, info.ID, "echo pty-ok-951\n"); err != nil {
+	// 用 printf 生成“只出现在输出、不出现在输入回显里”的完成标记，
+	// 避免把终端对命令文本的回显误当成命令已经执行完毕。
+	if _, err := TerminalWrite(root, info.ID, "echo pty-ok-951; printf '\\nBSREADY-%s\\n' ok\n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	waitPTYOutput(t, root, info.ID, "pty-ok-951", 5*time.Second)
+	waitPTYOutput(t, root, info.ID, "BSREADY-ok", 5*time.Second)
 
 	// TerminalInput 对 PTY 保留逐行输入的兼容语义
-	if _, err := TerminalInput(root, info.ID, "echo line-input-pt"); err != nil {
+	if _, err := TerminalInput(root, info.ID, "echo line-input-pt; printf '\\nBSREADY-%s\\n' line"); err != nil {
 		t.Fatalf("TerminalInput on pty: %v", err)
 	}
-	waitPTYOutput(t, root, info.ID, "line-input-pt", 5*time.Second)
+	waitPTYOutput(t, root, info.ID, "BSREADY-line", 5*time.Second)
 
 	// resize 不报错并更新信息
 	resized, err := TerminalResize(root, info.ID, 999, 1)
@@ -78,13 +102,13 @@ func TestPTYTerminalInteractiveAndReplay(t *testing.T) {
 
 	// 实时订阅能收到后续输出，且 seq 递增
 	before := stFresh.Replay[len(stFresh.Replay)-1].Seq
-	if _, err := TerminalWrite(root, info.ID, "echo pty-live-752\n"); err != nil {
+	if _, err := TerminalWrite(root, info.ID, "echo pty-live-752; printf '\\nBSREADY-%s\\n' live\n"); err != nil {
 		t.Fatalf("write live: %v", err)
 	}
 	deadline := time.After(4 * time.Second)
 	var live bytes.Buffer
 	var lastSeq int64
-	for !strings.Contains(live.String(), "pty-live-752") {
+	for !strings.Contains(live.String(), "BSREADY-live") {
 		select {
 		case ch := <-stFresh.C:
 			if ch.Closed {
@@ -102,11 +126,14 @@ func TestPTYTerminalInteractiveAndReplay(t *testing.T) {
 			t.Fatalf("no live output, got %q", live.String())
 		}
 	}
+	if !strings.Contains(live.String(), "pty-live-752") {
+		t.Fatalf("live stream missing command output: %q", live.String())
+	}
 
 	// 断开后带 since 重连：只补发断线期间的新输出。
 	// 先等上一条命令的提示符全部落盘，再取当前字节位置作为断点，避免把仍在途的输出误算成重复。
 	stFresh.Close()
-	time.Sleep(150 * time.Millisecond)
+	waitPTYQuiet(t, root, info.ID, 150*time.Millisecond, 3*time.Second)
 	syncStream, err := TerminalPTYSubscribe(root, info.ID, -1)
 	if err != nil {
 		t.Fatalf("sync subscribe: %v", err)
@@ -116,10 +143,11 @@ func TestPTYTerminalInteractiveAndReplay(t *testing.T) {
 		sinceSeq = syncStream.Replay[n-1].Seq
 	}
 	syncStream.Close()
-	if _, err := TerminalWrite(root, info.ID, "echo pty-reconnect-863\n"); err != nil {
+	if _, err := TerminalWrite(root, info.ID, "echo pty-reconnect-863; printf '\\nBSREADY-%s\\n' reconnect\n"); err != nil {
 		t.Fatalf("write reconnect: %v", err)
 	}
-	time.Sleep(180 * time.Millisecond)
+	waitPTYOutput(t, root, info.ID, "BSREADY-reconnect", 5*time.Second)
+	waitPTYQuiet(t, root, info.ID, 150*time.Millisecond, 3*time.Second)
 	stRe, err := TerminalPTYSubscribe(root, info.ID, sinceSeq)
 	if err != nil {
 		t.Fatalf("resubscribe: %v", err)

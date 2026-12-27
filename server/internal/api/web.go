@@ -85,7 +85,7 @@ func (a *API) handleFresh(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Badseed · 正在更新</title>
-<style>body{margin:0;background:#faf9f5;color:#1d1c19;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}div{text-align:center;padding:24px}b{font-size:20px}p{color:#6b675e}</style></head>
+<style>body{margin:0;background:#07110D;color:#F3E9D2;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}div{text-align:center;padding:24px}b{font-size:20px;color:#C8F36A}p{color:#B9C6B2}</style></head>
 <body><div><b>Badseed 正在更新</b><p id="s">正在清理旧缓存并打开最新版本…</p></div>
 <script>
 (async function(){

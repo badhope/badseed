@@ -53,18 +53,39 @@ func (s *Store) GetPayOrder(userID int64, id string) (PayOrder, error) {
 	return o, err
 }
 
-// MarkPayOrderPaid 原子地把待支付订单置为已支付；返回 true 才说明这次该入账（防重复回调）。
-func (s *Store) MarkPayOrderPaid(id, tradeNo string) (PayOrder, bool, error) {
+// CreditPayOrder 在同一事务里把待支付订单置为已支付并为用户入账：
+// 只有 pending→paid 的那一次才增加余额，重复回调、并发回调都不会重复入账；
+// 余额更新失败时订单状态一并回滚，网关重试仍可正常补入账。
+func (s *Store) CreditPayOrder(id, tradeNo string) (PayOrder, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return PayOrder{}, false, err
+	}
+	defer tx.Rollback()
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`UPDATE pay_orders SET status='paid', trade_no=?, paid_at=? WHERE id=? AND status='pending'`, tradeNo, now, id)
+	res, err := tx.Exec(`UPDATE pay_orders SET status='paid', trade_no=?, paid_at=? WHERE id=? AND status='pending'`, tradeNo, now, id)
 	if err != nil {
 		return PayOrder{}, false, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return PayOrder{}, false, nil
 	}
-	o, err := s.GetPayOrder(0, id)
-	return o, true, err
+	var o PayOrder
+	if err := tx.QueryRow(`SELECT id, user_id, amount_micro, title, channel, status, trade_no, created_at, paid_at FROM pay_orders WHERE id=?`, id).
+		Scan(&o.ID, &o.UserID, &o.AmountMicro, &o.Title, &o.Channel, &o.Status, &o.TradeNo, &o.CreatedAt, &o.PaidAt); err != nil {
+		return PayOrder{}, false, err
+	}
+	upd, err := tx.Exec(`UPDATE users SET balance_micro = balance_micro + ? WHERE id=?`, o.AmountMicro, o.UserID)
+	if err != nil {
+		return PayOrder{}, false, err
+	}
+	if n, _ := upd.RowsAffected(); n == 0 {
+		return PayOrder{}, false, errors.New("入账用户不存在")
+	}
+	if err := tx.Commit(); err != nil {
+		return PayOrder{}, false, err
+	}
+	return o, true, nil
 }
 
 func (s *Store) ListPayOrders(userID int64, limit int) ([]PayOrder, error) {

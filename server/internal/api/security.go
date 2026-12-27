@@ -214,8 +214,12 @@ func (a *API) moderationBlocked(ctx context.Context, text string) bool {
 
 // ---------- 分享页 OG 图 ----------
 func (a *API) handleShareOG(w http.ResponseWriter, r *http.Request) {
+	if !limiter.allow("share-og:"+clientIP(r), 120, time.Minute) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	title := "Badseed"
-	desc := "干净轻快的模型聚合聊天"
+	desc := "把想法种下的个人 AI 工作台：多模型对话、资料、自动化与工作区"
 	id := strings.TrimSuffix(r.PathValue("name"), ".svg")
 	if sh, err := a.st.GetShare(id); err == nil {
 		if sess, err2 := a.st.GetSession(sh.UserID, sh.SessionID); err2 == nil {
@@ -245,22 +249,23 @@ func (a *API) handleShareOG(w http.ResponseWriter, r *http.Request) {
 	}
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">`)
-	b.WriteString(`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e1b4b"/><stop offset="1" stop-color="#4f46e5"/></linearGradient></defs>`)
+	b.WriteString(`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07110D"/><stop offset="1" stop-color="#10241A"/></linearGradient></defs>`)
 	b.WriteString(`<rect width="1200" height="630" fill="url(#g)"/>`)
-	b.WriteString(`<circle cx="1050" cy="110" r="180" fill="#ffffff" opacity="0.06"/><circle cx="180" cy="560" r="220" fill="#ffffff" opacity="0.05"/>`)
-	b.WriteString(`<text x="80" y="120" fill="#c7d2fe" font-size="34" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">Badseed · 对话分享</text>`)
+	b.WriteString(`<circle cx="1050" cy="110" r="180" fill="#C8F36A" opacity="0.08"/><circle cx="180" cy="560" r="220" fill="#C8F36A" opacity="0.05"/>`)
+	b.WriteString(`<text x="80" y="120" fill="#C8F36A" font-size="34" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">Badseed · 对话分享</text>`)
 	y := 250
 	for _, ln := range lines {
-		b.WriteString(fmt.Sprintf(`<text x="80" y="%d" fill="#ffffff" font-size="72" font-weight="700" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, y, ln))
+		b.WriteString(fmt.Sprintf(`<text x="80" y="%d" fill="#F3E9D2" font-size="72" font-weight="700" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, y, ln))
 		y += 95
 	}
 	d := []rune(desc)
 	if len(d) > 34 {
 		d = d[:34]
 	}
-	b.WriteString(fmt.Sprintf(`<text x="80" y="530" fill="#e0e7ff" font-size="30" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, html.EscapeString(string(d))))
+	b.WriteString(fmt.Sprintf(`<text x="80" y="530" fill="#B9C6B2" font-size="30" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, html.EscapeString(string(d))))
 	b.WriteString(`</svg>`)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	_, _ = w.Write([]byte(b.String()))
 }

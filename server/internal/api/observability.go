@@ -15,11 +15,12 @@ import (
 
 // obsRuntime 返回可观测性运行时；单测里直接构造 API 时按需懒创建，生产环境在 New 中预先创建。
 func (a *API) obsRuntime() *observability.Runtime {
-	if a.obs != nil {
-		return a.obs
-	}
+	// 必须让所有读取都经过 sync.Once.Do：先无锁读 a.obs、再由另一个 goroutine 在 Do 内写入，
+	// 在并行的智能体/工作流首次同时启动时会触发数据竞争；预创建的 a.obs 在 Do 内跳过即可。
 	a.obsOnce.Do(func() {
-		a.obs = observability.NewRuntime(a.cfg.DataDir, observability.WithSlowRequestThreshold(time.Duration(a.cfg.SlowRequestMS)*time.Millisecond))
+		if a.obs == nil {
+			a.obs = observability.NewRuntime(a.cfg.DataDir, observability.WithSlowRequestThreshold(time.Duration(a.cfg.SlowRequestMS)*time.Millisecond))
+		}
 	})
 	return a.obs
 }

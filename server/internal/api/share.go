@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,7 +63,7 @@ func (a *API) handleGetShare(w http.ResponseWriter, r *http.Request) {
 		if pwd == "" {
 			pwd = strings.TrimSpace(r.Header.Get("X-Share-Password"))
 		}
-		if store.HashSharePassword(pwd) != sh.Password {
+		if subtle.ConstantTimeCompare([]byte(store.HashSharePassword(pwd)), []byte(sh.Password)) != 1 {
 			writeJSON(w, 401, map[string]any{"error": "该分享需要访问密码", "need_password": true})
 			return
 		}

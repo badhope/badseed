@@ -367,28 +367,34 @@ func (s *Store) ListCodes() ([]CodeRow, error) {
 	return out, rows.Err()
 }
 
+// Redeem 在同一事务内占用兑换码并给用户入账；余额更新失败会回滚兑换码，避免码被吞而钱不到账。
 func (s *Store) Redeem(userID int64, code string) (int64, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
 	var amount int64
-	var usedBy int64
-	err := s.db.QueryRow(`SELECT amount_micro, used_by FROM redemption_codes WHERE code=?`, code).Scan(&amount, &usedBy)
+	err = tx.QueryRow(`UPDATE redemption_codes SET used_by=?, used_at=? WHERE code=? AND used_by=0 RETURNING amount_micro`, userID, time.Now().Unix(), code).Scan(&amount)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, errors.New("兑换码不存在")
+		var one int
+		if e := tx.QueryRow(`SELECT 1 FROM redemption_codes WHERE code=?`, code).Scan(&one); errors.Is(e, sql.ErrNoRows) {
+			return 0, errors.New("兑换码不存在")
+		}
+		return 0, errors.New("兑换码已被使用")
 	}
 	if err != nil {
 		return 0, err
 	}
-	if usedBy != 0 {
-		return 0, errors.New("兑换码已被使用")
-	}
-	res, err := s.db.Exec(`UPDATE redemption_codes SET used_by=?, used_at=? WHERE code=? AND used_by=0`, userID, time.Now().Unix(), code)
+	upd, err := tx.Exec(`UPDATE users SET balance_micro = balance_micro + ? WHERE id=?`, amount, userID)
 	if err != nil {
 		return 0, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return 0, errors.New("兑换码已被使用")
+	if n, _ := upd.RowsAffected(); n == 0 {
+		return 0, errors.New("入账用户不存在")
 	}
-	if err := s.AddBalance(userID, amount); err != nil {
+	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return amount, nil

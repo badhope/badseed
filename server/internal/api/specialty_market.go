@@ -625,6 +625,7 @@ func (a *API) handleDeleteCustomPlugin(w http.ResponseWriter, r *http.Request, u
 
 // handleImportCustomPlugin 接收 Agent Plugins 包 ZIP（plugin.json + skills/<name>/SKILL.md + 可选 mcp.json）。
 func (a *API) handleImportCustomPlugin(w http.ResponseWriter, r *http.Request, u store.User) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPluginZipBytes+1<<20)
 	if err := r.ParseMultipartForm(3 << 20); err != nil {
 		writeErr(w, 400, "请上传不超过 2MB 的 Agent Plugins 包（.zip）")
 		return

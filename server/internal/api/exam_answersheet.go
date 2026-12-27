@@ -27,10 +27,10 @@ func (a *API) handleExamAnswerSheet(w http.ResponseWriter, r *http.Request, u st
 	sb.WriteString(` · 答题卡</title><style>
 @page { size: A4; margin: 12mm 12mm 14mm; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #f2f2f0; color: #111; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.55; }
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #161614; color: #fff; }
+body { margin: 0; background: #07110D; color: #F3E9D2; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.55; }
+.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #0C1A13; color: #F3E9D2; border-bottom: 1px solid #1D3326; }
 .toolbar span { font-size: 12px; opacity: .78; }
-.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #fff; color: #111; font-weight: 600; cursor: pointer; }
+.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #C8F36A; color: #07110D; font-weight: 700; cursor: pointer; }
 .sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 12mm 12mm 10mm; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,.12); }
 .head { text-align: center; border-bottom: 2px solid #111; padding-bottom: 10px; }
 .head h1 { margin: 0; font-size: 22px; letter-spacing: .05em; }

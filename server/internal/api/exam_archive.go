@@ -281,11 +281,11 @@ func (a *API) handleExamReviewHandout(w http.ResponseWriter, r *http.Request, u 
 	sb.WriteString(` · 讲评课讲义</title><style>
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #f2f2f0; color: #171717; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.65; }
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #161614; color: #fff; }
+body { margin: 0; background: #07110D; color: #F3E9D2; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.65; }
+.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #0C1A13; color: #F3E9D2; border-bottom: 1px solid #1D3326; }
 .toolbar span { font-size: 12px; opacity: .78; }
-.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #fff; color: #111; font-weight: 600; cursor: pointer; }
-.sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 14mm 14mm 12mm; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,.12); }
+.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #C8F36A; color: #07110D; font-weight: 700; cursor: pointer; }
+.sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 14mm 14mm 12mm; background: #fff; color: #171717; border-radius: 4px; box-shadow: 0 18px 48px rgba(0,0,0,.35); }
 h1 { margin: 0 0 4px; font-size: 23px; letter-spacing: .03em; }
 .sub { color: #555; font-size: 12px; margin-bottom: 14px; }
 h2 { margin: 18px 0 8px; font-size: 15px; border-left: 4px solid #2F6B4F; padding-left: 8px; }

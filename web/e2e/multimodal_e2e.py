@@ -123,8 +123,13 @@ def main() -> int:
         got_img = False
         try:
             img.wait_for(state="visible", timeout=25000)
-            page.wait_for_timeout(300)
-            got_img = bool(img.evaluate("el => el.complete && el.naturalWidth > 0"))
+            # 图片带 loading="lazy"：先滚入视口再等待真正解码完成，避免固定 300ms 在高负载下误判。
+            img.scroll_into_view_if_needed()
+            for _ in range(50):
+                if img.evaluate("el => el.complete && el.naturalWidth > 0"):
+                    got_img = True
+                    break
+                page.wait_for_timeout(150)
         except Exception as e:  # noqa: BLE001
             pass
         body_text = page.locator(".messages, main").first.inner_text()
