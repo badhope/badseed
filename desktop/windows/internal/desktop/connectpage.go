@@ -121,13 +121,13 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   .card p.sub { margin: 0 0 22px; color: #4d5f51; font-size: 13.5px; line-height: 1.8; }
   label.field-label { display: block; font-size: 12px; font-weight: 700; color: #2c3f32; margin: 0 0 8px; }
   .input-row { display: flex; gap: 10px; align-items: stretch; }
-  input[type=url] {
+  #server {
     flex: 1; min-width: 0; height: 50px; border-radius: 14px; border: 1px solid rgba(20,32,25,.22);
     background: rgba(255,251,241,.82); color: #142019; padding: 0 15px; font-size: 14px; outline: none;
     font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
     transition: border-color .15s, box-shadow .15s;
   }
-  input[type=url]:focus { border-color: #355f2b; box-shadow: 0 0 0 3px rgba(53,95,43,.16); }
+  #server:focus { border-color: #355f2b; box-shadow: 0 0 0 3px rgba(53,95,43,.16); }
   button { font-family: inherit; cursor: pointer; }
   .btn-primary {
     height: 50px; border: 0; border-radius: 14px; padding: 0 20px; background: var(--lime); color: var(--lime-ink);
@@ -202,7 +202,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   </section>
 
   <section class="side">
-    <form class="card" id="connect-form" autocomplete="off">
+    <form class="card" id="connect-form" autocomplete="off" novalidate>
       <div class="card-head">
         <span class="card-kicker">CONNECT</span>
         <span class="version-pill">Windows x64 · v{{.Version}}</span>
@@ -211,7 +211,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
       <p class="sub">输入官方站点或自托管实例地址。连接前会请求 <code>/api/health</code> 确认对方确实是 Badseed 服务。</p>
       <label class="field-label" for="server">服务器地址</label>
       <div class="input-row">
-        <input id="server" name="server" type="url" inputmode="url" spellcheck="false" value="{{.DefaultURL}}" placeholder="https://bs.badhope.top" required>
+        <input id="server" name="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" value="{{.DefaultURL}}" placeholder="https://bs.badhope.top">
         <button class="btn-primary" id="connect" type="submit">测试并连接 →</button>
       </div>
       <div class="hint">支持 <code>https://</code> 域名或同网段 <code>http://</code> 地址；也可以带子路径，例如 <code>https://example.com/badseed</code>。</div>

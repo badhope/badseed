@@ -7,6 +7,8 @@ Badseed 的 Windows 轻客户端：**一个约 8 MB 的单 EXE**，使用系统�
 - 运行依赖：Microsoft Edge WebView2 Runtime（Windows 11 通常已内置；缺失时客户端会提示并给出微软官方下载入口）
 - 开源许可：与仓库一致（MIT）
 
+![Badseed Desktop 本地连接页](docs/connect.png)
+
 ## 特性
 
 - **连接自托管实例**：首启显示 Nocturne Seed 风格的本地连接页；默认 `https://bs.badhope.top`，可填写任意官方或自建地址（支持子路径与局域网 `http://`）。连接前请求 `/api/health`，确认对方确实是 Badseed 并显示服务版本。
@@ -101,7 +103,7 @@ go test ./internal/desktop -count=1
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
 ```
 
-GitHub Actions 的 `Windows Desktop` 工作流会在 `windows-latest` 上构建 EXE、运行 `--self-check` 并执行 `--ui-smoke`（真实 WebView2 连接全链路）。
+GitHub Actions 的 `Windows Desktop` 工作流会在 `windows-latest` 上构建 EXE、运行 `--self-check` 并执行 `--ui-smoke`。v1.0.0 已在 `windows-latest` 实测通过：WebView2 Runtime `158.0.4370.61`，`--ui-smoke` 完整走通「本地连接页 → `badseedConnect` 桥接 → `/api/health` 探测 → 跳转测试站 → 注入脚本与未读通知桥接 → 退出」，且窗口句柄、托盘图标注册、`Ctrl+Alt+B` 热键注册、配置与最近服务器落盘、严格 CSP 下的未读通知桥接均为 `true`。
 
 ## 安全边界
 
