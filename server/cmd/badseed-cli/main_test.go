@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -64,5 +67,29 @@ func TestCLIJSONErrorFormatAndExitCode(t *testing.T) {
 	code := run([]string{"--json", "health", "--url", "http://127.0.0.1:1"})
 	if code != exitGeneral && code != exitUnavailable {
 		t.Fatalf("网络不可达退出码异常：%d", code)
+	}
+}
+
+func TestRunPassesProjectAndAgentFlags(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/agent/tasks" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"task":       map[string]any{"id": "task_x", "session_id": "sess_x", "status": "running"},
+			"session_id": "sess_x",
+		})
+	}))
+	defer srv.Close()
+	code := run([]string{"--json", "run", "检查项目", "--url", srv.URL, "--token", "bsk_test", "--project", "proj_42",
+		"--reasoning", "high", "--goal", "--offline", "--mode", "confirm", "--no-wait"})
+	if code != 0 {
+		t.Fatalf("run 返回 %d", code)
+	}
+	if got["project_id"] != "proj_42" || got["reasoning"] != "high" || got["goal"] != true || got["sandbox_offline"] != true || got["permission_mode"] != "confirm" {
+		t.Fatalf("请求体未携带预期参数：%+v", got)
 	}
 }

@@ -187,6 +187,16 @@ type CreateTaskInput struct {
 	Message        string `json:"message"`
 	Model          string `json:"model,omitempty"`
 	PermissionMode string `json:"permission_mode,omitempty"`
+	// ProjectID 可选：把任务放进某个工作组（多项目工作区）；留空沿用会话已绑定的项目。
+	ProjectID string `json:"project_id,omitempty"`
+	// Reasoning 可选：low / medium / high，推理强度提示。
+	Reasoning string `json:"reasoning,omitempty"`
+	// Goal 为 true 时启用目标模式：拆解步骤、逐步验收，结束后由独立验收员核验。
+	Goal bool `json:"goal,omitempty"`
+	// SandboxOffline 为 true 时在断网沙箱中执行任务。
+	SandboxOffline bool `json:"sandbox_offline,omitempty"`
+	// Isolated 为 true 时在独立 git worktree 中执行任务，便于并行开发与审阅合并。
+	Isolated bool `json:"isolated,omitempty"`
 	// CallbackURL 可选：任务完成/失败/取消后向这个公网地址 POST task.finished 事件（带 HMAC 签名）。
 	CallbackURL string `json:"callback_url,omitempty"`
 }
@@ -509,4 +519,70 @@ func (c *Client) WaitTask(ctx context.Context, id string, interval time.Duration
 func IsUnauthorized(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == http.StatusUnauthorized
+}
+
+// ModelInfo 是 /api/models 返回的可用模型（平台模型与自有模型）。
+type ModelInfo struct {
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Available         bool    `json:"available"`
+	Mine              bool    `json:"mine,omitempty"`
+	UnavailableReason string  `json:"unavailable_reason,omitempty"`
+	PricePerK         float64 `json:"price_per_k"`
+	Context           int     `json:"context,omitempty"`
+}
+
+// ListModels 列出当前账号可用模型（平台与自有）。
+func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	var out struct {
+		Models []ModelInfo `json:"models"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/models", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Models, nil
+}
+
+// ProjectInfo 是工作组（多项目工作区）摘要。
+type ProjectInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Dir       string `json:"dir,omitempty"`
+	Threads   int    `json:"threads,omitempty"`
+	UpdatedAt int64  `json:"updated_at,omitempty"`
+}
+
+// ListProjects 列出当前账号的工作组项目。
+func (c *Client) ListProjects(ctx context.Context) ([]ProjectInfo, error) {
+	var out struct {
+		Projects []ProjectInfo `json:"projects"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/projects", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Projects, nil
+}
+
+// SessionDetail 是会话详情与历史消息，用于交互式终端的 /resume。
+type SessionDetail struct {
+	Session struct {
+		ID        string `json:"id"`
+		Title     string `json:"title"`
+		ModelID   string `json:"model_id"`
+		ProjectID string `json:"project_id,omitempty"`
+		Kind      string `json:"kind,omitempty"`
+	} `json:"session"`
+	Messages []struct {
+		ID        int64  `json:"id"`
+		Role      string `json:"role"`
+		Content   string `json:"content"`
+		Model     string `json:"model,omitempty"`
+		CreatedAt int64  `json:"created_at"`
+	} `json:"messages"`
+}
+
+// GetSessionDetail 读取会话摘要与历史消息。
+func (c *Client) GetSessionDetail(ctx context.Context, id string) (SessionDetail, error) {
+	var out SessionDetail
+	return out, c.do(ctx, http.MethodGet, "/api/sessions/"+url.PathEscape(id), nil, &out)
 }

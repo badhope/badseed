@@ -1,12 +1,13 @@
 # Badseed 自身补全路线图
 
-更新时间：2026-12-27
-基线版本：`v1.17.0`
+更新时间：2026-12-28
+基线版本：`v1.26.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
-对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量与桌面 TUI。
+对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量。当前对标差距与分阶段路线以 `docs/CODEX-PARITY-PLAN.zh-CN.md` 为准。
 
 ## 进展记录
 
+- 2026-12-28：v1.26.0 交互式终端工作台 `badseed-cli tui`（Codex 对标 Phase 1）：基于 Bubble Tea / Bubbles / Lip Gloss 实现全屏终端工作台，复用 Go SDK 与任务 SSE，支持流式任务与工具步骤、审批 `y/n`、live_text、diff 着色、斜杠命令面板（`/help /model /mode /reasoning /goal /offline /project /new /sessions /resume /diff /status /clear /cancel /quit`）、Tab 补全、历史输入、PgUp/PgDn 滚动、会话恢复与项目/模型切换；SDK 补齐 `CreateTaskInput` 字段与 `ListModels / ListProjects / GetSessionDetail`，修复 `run --project` 丢弃与错误文案重复前缀；单测覆盖 60×18–120×36 布局、流式/审批/命令/恢复，真实本地服务 + 伪终端完成全流程与截图（`docs/assets/screenshots/cli-tui.png`、`cli-tui-palette.png`）；新增 `docs/CODEX-PARITY-PLAN.zh-CN.md` 记录差距矩阵与 Phase 2–4（IDE/ACP、自托管任务云、评测与生态）。三端提交/部署/线上验收结果见交付记录。
 - 2026-12-28：Badseed Desktop Windows v1.0.3：网络/TLS 错误中文友好翻译（连接拒绝/超时/DNS/证书/代理/不可达/重置）；托盘「关于 Badseed Desktop…」显示版本、WebView2 与数据目录；标题使用紧凑截断标签；`--ui-smoke` 改为最小化启动并模拟打开窗口，在真实 Windows 强制验证离线错误可见 → 自动重试 → `/badseed` 子路径连接，新增 `offline_error_seen`/`auto_retry` 字段并断言；run `52145832740` 1m18s 全绿（WebView2 158.0.4370.61，三项均 true），CI 构建 EXE 直接发布（9,011,712 字节，sha256 `1e4a50e2…210df`），三端同步；服务端仍为 v1.25.2。
 - 2026-12-28：Badseed Desktop Windows v1.0.2：修复子路径部署未读通知请求根路径的问题（`badseedRuntimeInfo` 查询站点根地址），宿主 30s 触发轮询避免隐藏窗口定时器节流；窗口客户区最小 720×480（外框 760×540）且位置记忆阈值统一；`--minimized` 自启离线后打开窗口自动重试；托盘当前服务器 ✓/直接唤出/长地址压缩；CI `--ui-smoke` 改走 `/badseed` 子路径并断言，run `52144467299` 1m15s 全绿（WebView2 158.0.4370.61，`offline_fallback=true`，url `/badseed/`），CI 构建 EXE 直接发布（9,006,080 字节，sha256 `e69ca07f…af513`），三端同步；服务端仍为 v1.25.2。
 - 2026-12-28：Badseed Desktop Windows v1.0.1 细节打磨与异常恢复：修复 `Ctrl+Alt+B` 在窗口被遮挡时误隐藏（现前台隐藏/遮挡前置），启动增加 5 秒健康预检与离线回退到连接页错误提示，切换服务器前确认防丢未保存内容，托盘未读在退出登录/401 后清零；连接页焦点环/44px 点击区/WCAG AA 对比度/浏览器打开失败反馈/初始错误态；Ctrl/⌘/Shift 与中键点击站外链接交给系统浏览器；单实例前置授权与 AppUserModelID；CI `--ui-smoke` 升级为离线回退+连接全链路，run `52141160715` 全绿（WebView2 158.0.4370.61，`offline_fallback=true`），CI 构建 EXE 直接发布（8,995,328 字节，sha256 `10dc1f5a…56665`），三端同步；服务端仍为 v1.25.2。
@@ -56,7 +57,7 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 6. **插件生态分发与治理**：远程目录源、安装/升级/卸载、checksum 与可选 Ed25519 签名校验、`mcp/network/files/scripts` 权限清单及变更确认、JSON Schema 配置表单、Skills 启停/项目覆盖/角色模板与 Badseed MCP Server 已补齐（v1.16.0）；插件自定义 UI 仍优先沿用公开 MCP UI 规范，不自造私有 DSL，后续按生态成熟度评估接入。
 7. **安全与资源治理**：bwrap、命令策略与脚本正文预检（v1.4.2）、工作区网络白名单代理与 cgroup 资源配额（v1.4.7）、提示注入结构隔离与高风险确认（v1.4.8）及任务预算/模型兼容/国内厂商预设（v1.4.9）已补齐；子智能体 token 计入主任务预算并统一停止，仍缺更强提示注入隔离等。
 8. **可观测性、评测与供应链**：指标在内存里、客户端事件是环形缓冲；缺 OTel/Prometheus、持久化错误、Agent 评测集、依赖扫描与 SBOM。
-9. **客户端与协议完整性**：CLI 全命令、OpenAPI 3.1 契约、app-server、CSS 模块化与长列表分页已补齐（v1.17.0）；后续继续清理 a11y 警告、补 E2E 稳定性与更多前端交互虚拟化。
+9. **客户端与协议完整性**：CLI 全命令、OpenAPI 3.1 契约、app-server、CSS 模块化与长列表分页已补齐（v1.17.0），交互式终端工作台 `badseed-cli tui` 与 Windows 桌面端已上线（v1.26.0 / Desktop v1.0.3）；后续按 `docs/CODEX-PARITY-PLAN.zh-CN.md` 补 IDE/ACP、自托管任务云与系统评测。
 
 执行原则：
 

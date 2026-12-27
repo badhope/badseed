@@ -32,8 +32,10 @@ const usage = `badseed-cli — Badseed 命令行客户端
   me                                查看当前令牌对应账号
   sessions                          列出智能体会话
   tasks [--session <id>] [--limit N] 列出任务
-  run "<任务描述>" [--model <id>] [--mode auto|confirm|plan] [--session <id>] [--callback-url <url>] [--no-wait]
+  run "<任务描述>" [--model <id>] [--mode auto|confirm|plan] [--session <id>] [--project <id>] [--reasoning low|medium|high] [--goal] [--offline] [--callback-url <url>] [--no-wait]
                                     创建并等待任务完成，SSE 实时显示工具步骤与结果
+  tui [--model <id>] [--mode auto|confirm|plan] [--session <id>] [--project <id>] [--reasoning low|medium|high] [--goal] [--offline]
+                                    启动交互式终端工作台（Codex 风格：流式对话、工具审批、/model /mode /resume 等斜杠命令）
   watch <id>                        SSE 实时订阅任务直到结束
   task <id>                         查看任务详情与事件
   resume <id> [补充要求]            按任务断点续做（失败/取消的任务自动带上续做提示词）
@@ -58,6 +60,8 @@ const usage = `badseed-cli — Badseed 命令行客户端
 退出码: 0 成功 · 1 一般/网络错误 · 2 用法或参数错误 · 3 未授权/无权限 · 4 不存在 · 5 冲突/状态不允许 · 6 任务失败/出错 · 7 限流或服务暂不可用
 
 示例:
+  BADSEED_TOKEN=bsk_xxx badseed-cli tui
+  BADSEED_TOKEN=bsk_xxx badseed-cli tui --mode confirm --reasoning high
   BADSEED_TOKEN=bsk_xxx badseed-cli run "检查项目并写一份 README" --mode plan
   badseed-cli run "修复测试失败" --mode confirm
   badseed-cli resume task_xxx
@@ -78,7 +82,7 @@ type opts struct {
 
 var valueFlags = map[string]bool{
 	"url": true, "token": true, "model": true, "mode": true, "session": true, "limit": true,
-	"callback-url": true, "project": true, "remote": true, "branch": true, "input": true,
+	"callback-url": true, "project": true, "remote": true, "branch": true, "input": true, "reasoning": true,
 }
 
 func parse(args []string) opts {
@@ -317,13 +321,17 @@ func run(raw []string) int {
 			msg = strings.TrimSpace(o.flags["input"])
 		}
 		if msg == "" {
-			return fail(usageErr("用法: badseed-cli run \"任务描述\" [--model id] [--mode auto|confirm|plan]"))
+			return fail(usageErr("用法: badseed-cli run \"任务描述\" [--model id] [--mode auto|confirm|plan] [--project id] [--reasoning low|medium|high] [--goal] [--offline]"))
 		}
 		mode := o.flags["mode"]
 		if mode == "" {
 			mode = "auto"
 		}
-		res, err := c.CreateTask(ctx, sdk.CreateTaskInput{SessionID: o.flags["session"], Message: msg, Model: o.flags["model"], PermissionMode: mode, CallbackURL: o.flags["callback-url"]})
+		res, err := c.CreateTask(ctx, sdk.CreateTaskInput{
+			SessionID: o.flags["session"], Message: msg, Model: o.flags["model"], PermissionMode: mode,
+			ProjectID: o.flags["project"], Reasoning: o.flags["reasoning"], Goal: o.bools["goal"], SandboxOffline: o.bools["offline"],
+			CallbackURL: o.flags["callback-url"],
+		})
 		if err != nil {
 			return fail(err)
 		}
@@ -589,6 +597,36 @@ func run(raw []string) int {
 			return fail(usageErr("用法: badseed-cli completion [bash|zsh|fish]"))
 		}
 		fmt.Print(script)
+		return 0
+	case "tui", "chat":
+		if strings.TrimSpace(o.token) == "" {
+			return fail(&cliError{code: exitAuth, kind: "unauthorized", msg: "需要令牌：请先在 Badseed 网页「设置 → API 令牌」创建个人令牌，再以 BADSEED_TOKEN=bsk_xxx badseed-cli tui 启动（或传 --token）"})
+		}
+		mode := strings.ToLower(strings.TrimSpace(o.flags["mode"]))
+		if mode == "" {
+			mode = "auto"
+		}
+		if !validTUIMode(mode) {
+			return fail(usageErr("--mode 只能是 auto、confirm 或 plan"))
+		}
+		reasoning := strings.ToLower(strings.TrimSpace(o.flags["reasoning"]))
+		if reasoning != "" && !validTUIReasoning(reasoning) {
+			return fail(usageErr("--reasoning 只能是 low、medium 或 high"))
+		}
+		to := tuiOptions{
+			URL:       o.url,
+			Token:     o.token,
+			Model:     o.flags["model"],
+			Mode:      mode,
+			Session:   o.flags["session"],
+			Project:   o.flags["project"],
+			Reasoning: reasoning,
+			Goal:      o.bools["goal"],
+			Offline:   o.bools["offline"],
+		}
+		if err := runTUI(ctx, c, to); err != nil {
+			return fail(err)
+		}
 		return 0
 	case "app-server":
 		if err := appserver.Serve(ctx, os.Stdin, os.Stdout, c); err != nil {
