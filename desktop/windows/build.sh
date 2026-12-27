@@ -12,6 +12,11 @@ mkdir -p dist cmd/badseed-desktop
 
 RSRC="${RSRC:-$(command -v rsrc || true)}"
 if [ -z "$RSRC" ]; then
+  for cand in "$(go env GOPATH)/bin/rsrc" "$(go env GOPATH)/bin/rsrc.exe"; do
+    if [ -x "$cand" ]; then RSRC="$cand"; break; fi
+  done
+fi
+if [ -z "$RSRC" ]; then
   echo "[desktop] 未找到 rsrc，安装 github.com/akavel/rsrc@v0.10.2 ..."
   go install github.com/akavel/rsrc@v0.10.2
   RSRC="$(go env GOPATH)/bin/rsrc"

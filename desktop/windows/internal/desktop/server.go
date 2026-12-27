@@ -110,7 +110,7 @@ func ProbeServer(ctx context.Context, base string, client *http.Client) (ServerI
 		return ServerInfo{}, err
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 6 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, HealthURL(base), nil)
 	if err != nil {

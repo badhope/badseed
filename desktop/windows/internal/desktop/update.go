@@ -116,6 +116,9 @@ func CheckUpdate(ctx context.Context, client *http.Client, apiURL, current strin
 	if err != nil {
 		return info, fmt.Errorf("读取更新信息失败：%w", err)
 	}
+	if resp.StatusCode == http.StatusForbidden {
+		return info, errors.New("GitHub API 返回 403（可能触发匿名调用限流），请稍后再试")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return info, fmt.Errorf("更新服务返回 HTTP %d", resp.StatusCode)
 	}

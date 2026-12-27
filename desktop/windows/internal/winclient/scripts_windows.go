@@ -24,8 +24,8 @@ const externalLinksScript = `(function () {
     return false;
   }
 
-  document.addEventListener('click', function (ev) {
-    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  function handleLink(ev) {
+    if (ev.defaultPrevented) return;
     var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
     if (!a) return;
     var raw = a.getAttribute('href') || '';
@@ -40,12 +40,21 @@ const externalLinksScript = `(function () {
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
     // 同源链接（文件下载、大图、预览、打印页）交给 WebView2 以共享登录态的方式处理，
-    // 只有站外链接才交给系统默认浏览器。
+    // 只有站外链接才交给系统默认浏览器。Ctrl/⌘/Shift 点击与中键点击同样走系统浏览器，
+    // 避免在单窗口客户端里意外弹出第二个不可控的 WebView2 窗口。
     if (u.host !== location.host) {
       ev.preventDefault();
       ev.stopPropagation();
       openExternal(u.href);
     }
+  }
+  document.addEventListener('click', function (ev) {
+    if (ev.button !== 0) return;
+    handleLink(ev);
+  }, true);
+  document.addEventListener('auxclick', function (ev) {
+    if (ev.button !== 1) return;
+    handleLink(ev);
   }, true);
 
   var nativeOpen = window.open;
@@ -79,6 +88,15 @@ const unreadPollScript = `(function () {
   var last = -1;
   var inFlight = false;
 
+  function report(n) {
+    if (n === last) return;
+    last = n;
+    try {
+      var p = window.badseedNotifyUnread(n);
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) { /* 忽略桥接异常 */ }
+  }
+
   async function poll() {
     if (inFlight) return;
     if (typeof window.badseedNotifyUnread !== 'function') return;
@@ -89,18 +107,14 @@ const unreadPollScript = `(function () {
         credentials: 'same-origin',
         headers: { 'Accept': 'application/json' }
       });
-      if (resp.ok) {
+      if (resp.status === 401 || resp.status === 403) {
+        // 退出登录或会话失效后清空托盘未读，避免把上一个账号的未读数留在托盘上。
+        report(0);
+      } else if (resp.ok) {
         var data = await resp.json();
         var n = Number(data && data.unread);
         if (Number.isFinite(n) && n >= 0) {
-          n = Math.min(999, Math.floor(n));
-          if (n !== last) {
-            last = n;
-            try {
-              var p = window.badseedNotifyUnread(n);
-              if (p && typeof p.catch === 'function') p.catch(function () {});
-            } catch (e) { /* 忽略桥接异常 */ }
-          }
+          report(Math.min(999, Math.floor(n)));
         }
       }
     } catch (e) { /* 离线或服务暂不可达时静默重试 */ }

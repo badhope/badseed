@@ -17,7 +17,7 @@ func TestConnectPageHTML(t *testing.T) {
 	for _, want := range []string{
 		"Badseed Desktop", "NOCTURNE SEED", "连接到你的 Badseed", "https://bs.badhope.top",
 		"https://self.example.com/badseed", "window.badseedConnect", "__badseedConnectResult",
-		"v1.0.0", "Ctrl+Alt+B", "系统自带 WebView2", "收进托盘",
+		"v1.0.0", "Ctrl+Alt+B", "系统自带 WebView2", "关闭收进托盘",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("connect page missing %q", want)
@@ -50,5 +50,31 @@ func TestSetBuildVersion(t *testing.T) {
 	SetBuildVersion("   ")
 	if got := desktopVersionForUA(); got != "1.2.3" {
 		t.Fatalf("blank version should not override: %q", got)
+	}
+}
+
+func TestConnectPageInitialErrorAndAccessibility(t *testing.T) {
+	raw := ConnectPageHTML(ConnectPageData{
+		Version:      "1.0.1",
+		DefaultURL:   "https://bs.badhope.top",
+		InitialError: `无法连接 <offline>：timeout`,
+	})
+	if !strings.Contains(raw, `data-kind="err"`) {
+		t.Fatal("initial error should render error state")
+	}
+	page := html.UnescapeString(raw)
+	if !strings.Contains(page, "无法连接 <offline>：timeout") {
+		t.Fatal("initial error text missing")
+	}
+	if strings.Contains(raw, `无法连接 <offline>`) {
+		t.Fatal("initial error must be HTML-escaped")
+	}
+	for _, want := range []string{
+		`aria-describedby="server-hint"`, `id="server-hint"`, `button:focus-visible`,
+		`min-height: 44px`, `prefers-reduced-motion`, `data.ok === false`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("connect page missing accessibility detail %q", want)
+		}
 	}
 }

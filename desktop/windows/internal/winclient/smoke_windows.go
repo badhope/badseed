@@ -48,6 +48,7 @@ func smokeConnectScript(targetURL string) string {
   var TARGET = ` + jsString(targetURL) + `;
   var submitted = false;
   var notified = false;
+  var initialErrorSeen = false;
   function fireLoaded(u) {
     try {
       if (typeof window.badseedSmokeLoaded === 'function') {
@@ -63,12 +64,19 @@ func smokeConnectScript(targetURL string) string {
         var input = document.getElementById('server');
         var form = document.getElementById('connect-form');
         var status = document.getElementById('status');
-        if (status && status.getAttribute('data-kind') === 'err') {
+        if (!submitted && status && status.getAttribute('data-kind') === 'err' && (status.textContent || '').indexOf('无法连接上次的服务器') !== -1) {
+          initialErrorSeen = true;
+        }
+        if (submitted && status && status.getAttribute('data-kind') === 'err') {
           fireLoaded('error:' + (status.textContent || '连接页返回错误'));
           return;
         }
         if (input && form && typeof window.badseedConnect === 'function') {
           if (!submitted) {
+            if (!initialErrorSeen) {
+              fireLoaded('error:离线启动回退未在连接页展示错误提示');
+              return;
+            }
             submitted = true;
             input.value = TARGET;
             form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -89,7 +97,7 @@ func smokeConnectScript(targetURL string) string {
           setTimeout(tick, 160);
           return;
         }
-        fireLoaded(location.href);
+        fireLoaded('offline-ok|' + location.href);
         return;
       }
     } catch (e) { /* 继续重试 */ }

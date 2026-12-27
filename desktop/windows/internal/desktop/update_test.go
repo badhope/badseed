@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +83,10 @@ func TestCheckUpdate(t *testing.T) {
 	defer bad.Close()
 	if _, err := CheckUpdate(context.Background(), bad.Client(), bad.URL, "1.0.0"); err == nil {
 		t.Fatal("expected error for 500")
+	}
+	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(403) }))
+	defer limited.Close()
+	if _, err := CheckUpdate(context.Background(), limited.Client(), limited.URL, "1.0.0"); err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "限流") {
+		t.Fatalf("403 should return friendly rate-limit error, got %v", err)
 	}
 }

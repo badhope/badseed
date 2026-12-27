@@ -18,11 +18,12 @@ func SetBuildVersion(v string) {
 
 // ConnectPageData 是本地连接页的渲染数据。
 type ConnectPageData struct {
-	Version     string
-	DefaultURL  string
-	Recent      []string
-	CloseToTray bool
-	Hotkey      string
+	Version      string
+	DefaultURL   string
+	Recent       []string
+	CloseToTray  bool
+	Hotkey       string
+	InitialError string
 }
 
 // ConnectPageHTML 生成内嵌于客户端的本地连接页（Nocturne Seed 视觉）。
@@ -109,7 +110,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
     box-shadow: 0 30px 80px rgba(0,0,0,.42), inset 0 0 0 1px rgba(20,32,25,.08);
   }
   .card-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; }
-  .card-kicker { font-size: 11px; letter-spacing: .16em; color: #5d6f60; text-transform: uppercase; }
+  .card-kicker { font-size: 11px; letter-spacing: .16em; color: #506254; text-transform: uppercase; }
   .version-pill {
     font-size: 11px; padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(20,32,25,.16);
     color: #2f4a37; background: rgba(255,255,255,.35); white-space: nowrap;
@@ -129,6 +130,8 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   }
   #server:focus { border-color: #355f2b; box-shadow: 0 0 0 3px rgba(53,95,43,.16); }
   button { font-family: inherit; cursor: pointer; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #1e4627; outline-offset: 2px; }
+  #server::placeholder { color: #6b7b6d; }
   .btn-primary {
     height: 50px; border: 0; border-radius: 14px; padding: 0 20px; background: var(--lime); color: var(--lime-ink);
     font-weight: 800; font-size: 14px; white-space: nowrap; box-shadow: 0 10px 24px rgba(90,130,20,.18);
@@ -137,7 +140,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   .btn-primary:hover:not(:disabled) { filter: brightness(1.04); }
   .btn-primary:active:not(:disabled) { transform: translateY(1px); }
   .btn-primary:disabled { opacity: .62; cursor: wait; }
-  .hint { margin-top: 10px; color: #607264; font-size: 12px; line-height: 1.7; }
+  .hint { margin-top: 10px; color: #516355; font-size: 12px; line-height: 1.7; }
   .status {
     margin-top: 14px; min-height: 22px; font-size: 12.5px; line-height: 1.65; color: #4d5f51;
     border-radius: 10px; overflow-wrap: anywhere;
@@ -146,22 +149,31 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   .status[data-kind=busy] { color: #3c5b46; }
   .status[data-kind=err] { color: #a63a25; background: rgba(232,98,60,.10); padding: 9px 11px; border: 1px solid rgba(180,71,47,.25); }
   .recent { margin-top: 22px; padding-top: 18px; border-top: 1px dashed rgba(20,32,25,.16); }
-  .recent-title { font-size: 11.5px; letter-spacing: .12em; color: #607264; margin-bottom: 9px; }
+  .recent-title { font-size: 11.5px; letter-spacing: .12em; color: #516355; margin-bottom: 9px; }
   .recent-list { display: flex; flex-direction: column; gap: 7px; }
   .recent-item {
-    display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; min-height: 40px;
-    padding: 8px 11px; border-radius: 11px; border: 1px solid rgba(20,32,25,.13);
+    display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; min-height: 44px;
+    padding: 10px 12px; border-radius: 11px; border: 1px solid rgba(20,32,25,.13);
     background: rgba(255,251,241,.46); color: #263a2d; font-size: 12.5px; overflow-wrap: anywhere;
+    transition: background .15s, border-color .15s;
   }
   .recent-item:hover { background: rgba(255,251,241,.88); border-color: rgba(53,95,43,.34); }
+  .recent-item:active { background: rgba(255,251,241,1); }
   .recent-item b { flex: none; color: #2f6b3f; font-family: Consolas, monospace; font-size: 11px; }
   .card-foot {
-    margin-top: 22px; padding-top: 16px; border-top: 1px solid rgba(20,32,25,.11);
-    display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap;
+    margin-top: 22px; padding-top: 14px; border-top: 1px solid rgba(20,32,25,.11);
+    display: flex; justify-content: space-between; gap: 8px 14px; align-items: center; flex-wrap: wrap;
   }
-  .meta { color: #5b6d5e; font-size: 11.5px; line-height: 1.6; }
-  .link-btn { border: 0; background: none; color: #2f5a36; font-weight: 700; font-size: 12.5px; padding: 6px 2px; text-decoration: underline; text-underline-offset: 3px; }
+  .meta { color: #526456; font-size: 11.5px; line-height: 1.6; flex: 1 1 210px; }
+  .link-btn {
+    border: 0; background: none; color: #2f5a36; font-weight: 700; font-size: 12.5px;
+    padding: 9px 4px; min-height: 38px; display: inline-flex; align-items: center;
+    text-decoration: underline; text-underline-offset: 3px; border-radius: 8px;
+  }
   .link-btn:hover { color: #142019; }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
   .footnote { color: #8fa596; font-size: 11.5px; line-height: 1.7; padding: 0 6px; }
   @media (max-width: 980px) {
     .wrap { grid-template-columns: 1fr; gap: 30px; padding: 34px 26px; align-items: start; }
@@ -211,11 +223,11 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
       <p class="sub">输入官方站点或自托管实例地址。连接前会请求 <code>/api/health</code> 确认对方确实是 Badseed 服务。</p>
       <label class="field-label" for="server">服务器地址</label>
       <div class="input-row">
-        <input id="server" name="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" value="{{.DefaultURL}}" placeholder="https://bs.badhope.top">
+        <input id="server" name="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" aria-describedby="server-hint" value="{{.DefaultURL}}" placeholder="https://bs.badhope.top">
         <button class="btn-primary" id="connect" type="submit">测试并连接 →</button>
       </div>
-      <div class="hint">支持 <code>https://</code> 域名或同网段 <code>http://</code> 地址；也可以带子路径，例如 <code>https://example.com/badseed</code>。</div>
-      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="hint" id="server-hint">支持 <code>https://</code> 域名或同网段 <code>http://</code> 地址；也可以带子路径，例如 <code>https://example.com/badseed</code>。</div>
+      <div class="status" id="status" role="status" aria-live="polite"{{if .InitialError}} data-kind="err"{{end}}>{{.InitialError}}</div>
       {{if .Recent}}
       <div class="recent">
         <div class="recent-title">最近连接</div>
@@ -225,7 +237,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
       </div>
       {{end}}
       <div class="card-foot">
-        <span class="meta">连接后按 <b>{{.Hotkey}}</b> 显示 / 隐藏窗口{{if .CloseToTray}} · 关闭按钮默认收进托盘{{end}}</span>
+        <span class="meta">按 <b>{{.Hotkey}}</b> 显示/隐藏窗口{{if .CloseToTray}} · 关闭收进托盘{{end}}</span>
         <button type="button" class="link-btn" id="browser">在浏览器中打开</button>
       </div>
     </form>
@@ -251,6 +263,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
     busy = false;
     button.disabled = false;
     button.textContent = '测试并连接 →';
+    form.removeAttribute('aria-busy');
     if (res && res.ok === false) {
       setStatus(res.error || '连接失败，请检查服务器地址。', 'err');
       input.focus();
@@ -269,6 +282,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
     busy = true;
     button.disabled = true;
     button.textContent = '正在检查服务器…';
+    form.setAttribute('aria-busy', 'true');
     setStatus('正在检查 /api/health 并确认服务版本…', 'busy');
     timer = setTimeout(function () { finish({ ok: false, error: '连接超时，请检查地址与网络后重试。' }); }, 16000);
     try {
@@ -288,10 +302,21 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
       submit();
     });
   }
-  browserBtn.addEventListener('click', function () {
+  browserBtn.addEventListener('click', async function () {
     var url = (input.value || '').trim() || input.defaultValue;
-    if (typeof window.badseedOpenExternal === 'function') {
-      try { window.badseedOpenExternal(url); } catch (e) { /* 忽略 */ }
+    if (typeof window.badseedOpenExternal !== 'function') {
+      setStatus('当前环境不支持打开系统浏览器。', 'err');
+      return;
+    }
+    try {
+      var res = await window.badseedOpenExternal(url);
+      var data = res;
+      if (typeof res === 'string') { try { data = JSON.parse(res); } catch (e) { data = null; } }
+      if (data && data.ok === false) {
+        setStatus(data.error || '无法打开系统浏览器，请检查服务器地址。', 'err');
+      }
+    } catch (e) {
+      setStatus('无法打开系统浏览器：' + (e && e.message ? e.message : e), 'err');
     }
   });
   setTimeout(function () { try { input.focus(); input.select(); } catch (e) { /* 忽略 */ } }, 120);

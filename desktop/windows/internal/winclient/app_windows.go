@@ -63,10 +63,11 @@ type updateCheckResult struct {
 
 // App 是一个 Badseed Desktop 进程的全部桌面状态。
 type App struct {
-	cfgPath  string
-	dataDir  string
-	iconPath string
-	cfg      desktop.Config
+	onConnectPage bool
+	cfgPath       string
+	dataDir       string
+	iconPath      string
+	cfg           desktop.Config
 
 	wv              webview2.WebView
 	hwnd            uintptr
@@ -160,6 +161,10 @@ func Run(args []string) int {
 		cfg = desktop.DefaultConfig()
 		cfg.CloseToTray = false
 		cfg.AutoCheckUpdate = false
+		// 让启动流程先命中“上次服务器不可达 → 本地连接页错误提示”的离线回退，
+		// 冒烟脚本确认错误提示可见后再连接测试站，从而在真实 Windows 上覆盖整条恢复路径。
+		cfg.ServerURL = "http://127.0.0.1:1/"
+		cfg.RecentServers = nil
 		mutexToUse = fmt.Sprintf(`Local\BadseedDesktop.Smoke.%d`, os.Getpid())
 		smokeSrv = newSmokeTestServer()
 		smokeURL = smokeSrv.URL
@@ -194,6 +199,7 @@ func Run(args []string) int {
 		dataDir:        localDir,
 		cfg:            cfg,
 		minimizedStart: minimized,
+		onConnectPage:  strings.TrimSpace(cfg.ServerURL) == "",
 		taskbarCreated: registerWindowMessage("TaskbarCreated"),
 		smokePath:      smokePath,
 	}
@@ -206,6 +212,7 @@ func Run(args []string) int {
 	}
 	if already {
 		if h := findHostWindow(hostClassName); h != 0 {
+			allowSetForegroundForWindow(h)
 			postMessage(h, wmShowMain, 0, 0)
 		} else {
 			messageBox(0, hostTitle, "Badseed Desktop 已经在运行，请查看系统托盘。", mbOK|mbIconInformation)
@@ -214,6 +221,7 @@ func Run(args []string) int {
 		return 0
 	}
 	defer closeHandle(mutex)
+	setAppUserModelID("Badseed.Desktop")
 
 	if webView2RuntimeVersion() == "" {
 		if smokePath != "" {
@@ -315,11 +323,32 @@ func Run(args []string) int {
 		app.balloon("快捷键不可用", "全局快捷键 "+hotkeyLabel+" 已被其他程序占用。", niifWarning)
 	}
 
-	if strings.TrimSpace(app.cfg.ServerURL) != "" {
-		app.wv.Navigate(strings.TrimRight(app.cfg.ServerURL, "/") + "/")
-		app.setTitleForServer(app.cfg.ServerURL)
+	// 启动时若已有服务器，先短暂隐藏窗口做一次带超时的健康检查：
+	// 服务不可达时回到本地连接页并显示原因，避免直接落进 WebView2 的空白错误页。
+	savedServer := strings.TrimSpace(app.cfg.ServerURL)
+	if app.minimizedStart || savedServer != "" {
+		showWindow(app.hwnd, swHide)
+	}
+	if savedServer != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		info, probeErr := desktop.ProbeServer(ctx, savedServer, nil)
+		cancel()
+		if probeErr == nil {
+			if info.BaseURL != app.cfg.ServerURL {
+				app.cfg.ServerURL = info.BaseURL
+				_ = app.saveConfig()
+			}
+			app.wv.Navigate(strings.TrimRight(info.BaseURL, "/") + "/")
+			app.setTitleForServer(info.BaseURL)
+			if !app.minimizedStart {
+				app.showMainWindow()
+			}
+		} else {
+			msg := fmt.Sprintf("无法连接上次的服务器 %s：%v。请检查网络或更换地址后重试。", savedServer, probeErr)
+			app.loadConnectPage(savedServer, msg, !app.minimizedStart)
+		}
 	} else {
-		app.showConnectPage("")
+		app.loadConnectPage("", "", !app.minimizedStart)
 	}
 	if app.minimizedStart {
 		showWindow(app.hwnd, swHide)
@@ -443,8 +472,7 @@ func (a *App) setupBridge() error {
 			return ""
 		}},
 		{"badseedOpenExternal", func(raw string) string {
-			a.openExternalURL(raw)
-			return ""
+			return a.openExternalURL(raw)
 		}},
 		{"badseedNotifyUnread", func(count int) string {
 			a.handleUnread(count)
@@ -476,12 +504,18 @@ func (a *App) handleSmokeLoaded(raw string) {
 		a.failSmoke(strings.TrimPrefix(raw, "error:"))
 		return
 	}
+	offlineFallback := false
+	if strings.HasPrefix(raw, "offline-ok|") {
+		offlineFallback = true
+		raw = strings.TrimPrefix(raw, "offline-ok|")
+	}
 	a.smokeDone = true
 	extra := map[string]any{
 		"tray_added":        a.trayAdded,
 		"hotkey_registered": a.hotkeyEffective,
 		"window_handle":     a.hwnd != 0,
 		"unread_binding":    a.unreadKnown && a.unread == 1,
+		"offline_fallback":  offlineFallback,
 	}
 	if cfg, err := desktop.LoadConfig(a.cfgPath); err == nil {
 		extra["server_saved"] = cfg.ServerURL != ""
@@ -532,6 +566,7 @@ func (a *App) startConnect(raw string) {
 }
 
 func (a *App) connectedTo(info desktop.ServerInfo) {
+	a.onConnectPage = false
 	a.cfg.ServerURL = info.BaseURL
 	a.cfg.AddRecent(info.BaseURL)
 	_ = a.saveConfig()
@@ -554,7 +589,21 @@ func (a *App) setTitleForServer(base string) {
 	setWindowText(a.hwnd, "Badseed Desktop · "+label)
 }
 
+func (a *App) confirmLeaveCurrentPage() bool {
+	if a.onConnectPage || strings.TrimSpace(a.cfg.ServerURL) == "" {
+		return true
+	}
+	r := messageBox(a.hostHWND, "切换服务器",
+		"切换服务器将离开当前页面，未保存的更改可能丢失。\n\n是否继续？",
+		mbYesNo|mbIconQuestion)
+	return r == idYes
+}
+
 func (a *App) showConnectPage(defaultURL string) {
+	a.loadConnectPage(defaultURL, "", true)
+}
+
+func (a *App) loadConnectPage(defaultURL, initialError string, show bool) {
 	if a.wv == nil {
 		return
 	}
@@ -564,21 +613,25 @@ func (a *App) showConnectPage(defaultURL string) {
 	if defaultURL == "" {
 		defaultURL = desktop.DefaultServerURL
 	}
+	a.onConnectPage = true
 	a.connectSeq++
 	a.connecting = false
 	html := desktop.ConnectPageHTML(desktop.ConnectPageData{
-		Version:     buildinfo.Version,
-		DefaultURL:  defaultURL,
-		Recent:      a.cfg.RecentServers,
-		CloseToTray: a.cfg.CloseToTray,
-		Hotkey:      hotkeyLabel,
+		Version:      buildinfo.Version,
+		DefaultURL:   defaultURL,
+		Recent:       a.cfg.RecentServers,
+		CloseToTray:  a.cfg.CloseToTray,
+		Hotkey:       hotkeyLabel,
+		InitialError: initialError,
 	})
 	a.wv.SetHtml(html)
 	setWindowText(a.hwnd, mainWindowTitle)
 	a.unread = 0
 	a.unreadKnown = false
 	a.updateTrayTip()
-	a.showMainWindow()
+	if show {
+		a.showMainWindow()
+	}
 }
 
 func (a *App) showMainWindow() {
@@ -587,6 +640,8 @@ func (a *App) showMainWindow() {
 	}
 	if isIconic(a.hwnd) {
 		showWindow(a.hwnd, swRestore)
+	} else if a.cfg.Maximized && !isWindowVisible(a.hwnd) {
+		showWindow(a.hwnd, swShowMaximize)
 	} else {
 		showWindow(a.hwnd, swShow)
 	}
@@ -597,7 +652,7 @@ func (a *App) showMainWindow() {
 }
 
 func (a *App) toggleMainWindow() {
-	if isWindowVisible(a.hwnd) && !isIconic(a.hwnd) {
+	if isWindowVisible(a.hwnd) && !isIconic(a.hwnd) && foregroundWindow() == a.hwnd {
 		a.savePlacement()
 		showWindow(a.hwnd, swHide)
 		return
@@ -800,6 +855,13 @@ func (a *App) handleMenuCommand(cmd int) {
 	case cmd == cmdShow:
 		a.showMainWindow()
 	case cmd == cmdConnect:
+		if a.onConnectPage {
+			a.showMainWindow()
+			return
+		}
+		if !a.confirmLeaveCurrentPage() {
+			return
+		}
 		a.showConnectPage("")
 	case cmd == cmdBrowser:
 		target := strings.TrimSpace(a.cfg.ServerURL)
@@ -810,6 +872,9 @@ func (a *App) handleMenuCommand(cmd int) {
 	case cmd >= cmdRecentBase && cmd < cmdRecentBase+desktop.MaxRecentServers:
 		idx := cmd - cmdRecentBase
 		if idx < len(a.cfg.RecentServers) {
+			if !a.confirmLeaveCurrentPage() {
+				return
+			}
 			a.showConnectPage(a.cfg.RecentServers[idx])
 		}
 	case cmd == cmdToggleHotkey:
@@ -880,12 +945,15 @@ func allowedExternalURL(raw string) string {
 	return ""
 }
 
-func (a *App) openExternalURL(raw string) {
+func (a *App) openExternalURL(raw string) string {
 	target := allowedExternalURL(raw)
 	if target == "" {
-		return
+		return jsString(map[string]any{"ok": false, "error": "地址无效，请输入 http(s) 地址。"})
 	}
-	_ = shellExecute(a.hostHWND, "open", target)
+	if err := shellExecute(a.hostHWND, "open", target); err != nil {
+		return jsString(map[string]any{"ok": false, "error": "调用系统浏览器失败：" + err.Error()})
+	}
+	return jsString(map[string]any{"ok": true})
 }
 
 func (a *App) startUpdateCheck(user bool) {

@@ -53,6 +53,7 @@ var (
 	procRegisterWindowMsg   = user32.NewProc("RegisterWindowMessageW")
 	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW       = shell32.NewProc("ShellExecuteW")
+	procSetAppUserModelID   = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
 	procCreateMutexW        = kernel32.NewProc("CreateMutexW")
 	procCloseHandle         = kernel32.NewProc("CloseHandle")
 	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
@@ -409,4 +410,27 @@ func shellNotifyIcon(action uint32, data *desktop.NotifyIconData) bool {
 	r, _, _ := procShellNotifyIconW.Call(uintptr(action), uintptr(unsafe.Pointer(data)))
 	runtime.KeepAlive(data)
 	return r != 0
+}
+
+func foregroundWindow() uintptr {
+	r, _, _ := procGetForegroundWindow.Call()
+	return r
+}
+
+func allowSetForegroundForWindow(hwnd uintptr) {
+	var pid uint32
+	_, _, _ = procGetWindowThreadProc.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	runtime.KeepAlive(&pid)
+	if pid != 0 {
+		_, _, _ = procAllowSetForeground.Call(uintptr(pid))
+	}
+}
+
+func setAppUserModelID(id string) {
+	p, err := utf16Ptr(id)
+	if err != nil {
+		return
+	}
+	_, _, _ = procSetAppUserModelID.Call(uintptr(unsafe.Pointer(p)))
+	runtime.KeepAlive(p)
 }
