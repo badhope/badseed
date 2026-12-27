@@ -35,6 +35,7 @@ const PageLoading = ({ label = "正在加载页面…" }: { label?: string }) =>
 )
 import { IconBell, IconChat, IconClose, IconColumns, IconFolder, IconFeedback, IconGear, IconGlobe, IconHelp, IconLogout, IconPencil, IconPin, IconPlus, IconRobot, IconSearch, IconTask, IconTrash, IconUser, IconTerminal } from "./components/Icons"
 import { BrandMark, BrandWord } from "./components/Brand"
+import LivingBackdrop from "./components/LivingBackdrop"
 import { uiConfirm, uiPrompt } from "./components/DialogHost"
 import { openFeedback } from "./components/FeedbackDialog"
 import { useFocusTrap } from "./hooks/useFocusTrap"
@@ -997,6 +998,7 @@ export default function App() {
         </nav>
       )}
       <main className="main" id="main-content" tabIndex={-1}>
+        <LivingBackdrop />
         <div className="chat-main-wrap" style={{ display: view === "chat" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
           <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} recentSessions={recent} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} />
           {chatCompare && (

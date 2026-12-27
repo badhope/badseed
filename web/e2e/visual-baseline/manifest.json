@@ -9,7 +9,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "9235300ed0d5",
+      "sha256": "94e61c117cf9",
       "size": [
         1028,
         900
@@ -24,7 +24,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "75f01a951d53",
+      "sha256": "346b2c0f625d",
       "size": [
         1028,
         900
@@ -39,7 +39,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "4b2a92427a5e",
+      "sha256": "8a2c5e1c8faf",
       "size": [
         1028,
         900
@@ -54,7 +54,7 @@
       ],
       "mobile": false,
       "selector": ".main",
-      "sha256": "9d3e0704d256",
+      "sha256": "3f8e614819b6",
       "size": [
         1028,
         900
@@ -69,7 +69,7 @@
       ],
       "mobile": true,
       "selector": null,
-      "sha256": "eac060e03d2e",
+      "sha256": "15453e7e2ae5",
       "size": [
         390,
         844
@@ -84,7 +84,7 @@
       ],
       "mobile": true,
       "selector": null,
-      "sha256": "21d4d98af607",
+      "sha256": "8dcffcc87a4d",
       "size": [
         390,
         844
@@ -99,7 +99,7 @@
       ],
       "mobile": true,
       "selector": null,
-      "sha256": "22a00e32f1f9",
+      "sha256": "bbb4e9182451",
       "size": [
         390,
         844
@@ -114,7 +114,7 @@
       ],
       "mobile": true,
       "selector": null,
-      "sha256": "42efc42724de",
+      "sha256": "a668a95b6cfb",
       "size": [
         390,
         844

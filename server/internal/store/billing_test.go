@@ -263,3 +263,73 @@ func TestBillingMigrationUpgradesLegacyPayOrders(t *testing.T) {
 		t.Fatalf("ledger query on migrated db: %v total=%d entries=%v", err, total, entries)
 	}
 }
+
+func TestPartialRefundsLedgerSummaryAndExport(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := s.UpsertUser("partial@example.com")
+	o, _ := s.AddPayOrder(PayOrder{ID: "partial-1", UserID: u.ID, AmountMicro: 10_000_000, Title: "余额充值 ¥10", Channel: "alipay"})
+	if _, ok, err := s.CreditPayOrder(o.ID, "trade-partial"); err != nil || !ok {
+		t.Fatalf("credit: ok=%v err=%v", ok, err)
+	}
+	// 第一次部分退款 3 元，扣回余额。
+	got, bal, err := s.RefundPayOrderAmount(o.ID, 3_000_000, "部分退款一", true, 9)
+	if err != nil || got.Status != "partially_refunded" || got.RefundedMicro != 3_000_000 || bal != 7_000_000 {
+		t.Fatalf("partial refund1: order=%+v bal=%d err=%v", got, bal, err)
+	}
+	// 超过剩余金额拒绝且不改变余额/状态。
+	if _, _, err := s.RefundPayOrderAmount(o.ID, 8_000_000, "超额", true, 9); err == nil || !strings.Contains(err.Error(), "超过剩余") {
+		t.Fatalf("over refund should fail: %v", err)
+	}
+	// 第二次部分退款 2 元仅登记、不扣余额。
+	got, bal, err = s.RefundPayOrderAmount(o.ID, 2_000_000, "部分退款二", false, 9)
+	if err != nil || got.Status != "partially_refunded" || got.RefundedMicro != 5_000_000 || bal != 7_000_000 {
+		t.Fatalf("partial refund2: order=%+v bal=%d err=%v", got, bal, err)
+	}
+	// 余额只有 7 元，再退剩余 5 元扣回成功并转为全额退款。
+	got, bal, err = s.RefundPayOrderAmount(o.ID, 0, "退完剩余", true, 9)
+	if err != nil || got.Status != "refunded" || got.RefundedMicro != 10_000_000 || bal != 2_000_000 {
+		t.Fatalf("final refund: order=%+v bal=%d err=%v", got, bal, err)
+	}
+	if _, _, err := s.RefundPayOrderAmount(o.ID, 1, "再退", true, 9); err == nil {
+		t.Fatal("refund on fully refunded order must fail")
+	}
+	refunds, err := s.ListPayRefunds(o.ID)
+	if err != nil || len(refunds) != 3 {
+		t.Fatalf("refunds=%+v err=%v", refunds, err)
+	}
+	if refunds[0].AmountMicro != 3_000_000 || !refunds[0].Deduct || refunds[1].AmountMicro != 2_000_000 || refunds[1].Deduct || refunds[2].AmountMicro != 5_000_000 || refunds[2].OperatorID != 9 {
+		t.Fatalf("refund records unexpected: %+v", refunds)
+	}
+	entries, total, err := s.ListBalanceLedger(LedgerQuery{UserID: u.ID, Kind: LedgerKindRefund, Export: true})
+	if err != nil || total != 2 || len(entries) != 2 {
+		t.Fatalf("refund ledger: total=%d entries=%+v err=%v", total, entries, err)
+	}
+	var sum int64
+	for _, e := range entries {
+		sum += e.DeltaMicro
+	}
+	if sum != -8_000_000 {
+		t.Fatalf("refund ledger sum=%d want -8000000", sum)
+	}
+	summary, err := s.BillingSummary(u.ID)
+	if err != nil || summary.BalanceMicro != 2_000_000 || summary.TotalCreditMicro != 10_000_000 || summary.TotalRefundMicro != 8_000_000 || summary.LedgerCount != 3 || summary.OrderCount != 1 {
+		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+	// 导出模式不受分页 100 上限，筛选时间区间有效。
+	_, totalAll, _ := s.ListBalanceLedger(LedgerQuery{UserID: u.ID, Export: true})
+	if totalAll != 3 {
+		t.Fatalf("ledger total=%d", totalAll)
+	}
+	_, pastTotal, _ := s.ListBalanceLedger(LedgerQuery{UserID: u.ID, To: time.Now().Add(-time.Hour).Unix()})
+	if pastTotal != 0 {
+		t.Fatalf("ledger past filter total=%d", pastTotal)
+	}
+	// 订单导出模式与部分退款筛选。
+	list, n, err := s.ListPayOrdersFiltered(PayOrderFilter{Status: "partially_refunded", Export: true})
+	if err != nil || n != 0 || len(list) != 0 {
+		t.Fatalf("no partially_refunded after full refund: n=%d list=%+v err=%v", n, list, err)
+	}
+}

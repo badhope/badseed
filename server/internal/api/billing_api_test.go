@@ -281,3 +281,88 @@ func TestAdminRedeemCodeOptionsAndDisableAPI(t *testing.T) {
 		t.Fatalf("disable used code: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPartialRefundSummaryExportAndLowBalanceAPI(t *testing.T) {
+	a, st, u := newV99TestAPI(t)
+	if err := st.SetRole(u.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	tok := makeToken(t, st, u, "full")
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		return reqToken(a, method, path, tok, strings.NewReader(body), "application/json")
+	}
+	o, _ := st.AddPayOrder(store.PayOrder{ID: "partial-api-1", UserID: u.ID, AmountMicro: 10_000_000, Title: "余额充值 ¥10", Channel: "alipay"})
+	if _, ok, err := st.CreditPayOrder(o.ID, "trade-partial-api"); err != nil || !ok {
+		t.Fatalf("credit: ok=%v err=%v", ok, err)
+	}
+	rec := call(http.MethodPost, "/api/admin/pay-orders/"+o.ID+"/refund", `{"amount_yuan":3,"reason":"部分退款一","deduct_balance":true}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"partially_refunded"`) || !strings.Contains(rec.Body.String(), `"refunded_micro":3000000`) || !strings.Contains(rec.Body.String(), `"balance_micro":7000000`) {
+		t.Fatalf("partial refund1: %d %s", rec.Code, rec.Body.String())
+	}
+	// 超过剩余金额被拒绝
+	rec = call(http.MethodPost, "/api/admin/pay-orders/"+o.ID+"/refund", `{"amount_yuan":8,"reason":"超额"}`)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "超过剩余") {
+		t.Fatalf("over refund: %d %s", rec.Code, rec.Body.String())
+	}
+	// 非法金额
+	for _, bad := range []string{`{"amount_yuan":0}`, `{"amount_yuan":-1}`, `{"amount_micro":-5}`, `{"amount_yuan":1,"amount_micro":1}`} {
+		if r := call(http.MethodPost, "/api/admin/pay-orders/"+o.ID+"/refund", bad); r.Code != 400 {
+			t.Fatalf("bad refund body %s: %d %s", bad, r.Code, r.Body.String())
+		}
+	}
+	// 退剩余全部，仅登记不扣回
+	rec = call(http.MethodPost, "/api/admin/pay-orders/"+o.ID+"/refund", `{"reason":"退完剩余","deduct_balance":false}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"refunded"`) || !strings.Contains(rec.Body.String(), `"refunded_micro":10000000`) || !strings.Contains(rec.Body.String(), `"balance_micro":7000000`) {
+		t.Fatalf("remaining refund: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodGet, "/api/admin/pay-orders/"+o.ID+"/refunds", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "部分退款一") || !strings.Contains(rec.Body.String(), "退完剩余") {
+		t.Fatalf("refund list: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodGet, "/api/admin/pay-orders/"+o.ID+"/refunds", "")
+	_ = rec
+	// 过滤 partially_refunded 与 summary
+	part, _ := st.AddPayOrder(store.PayOrder{ID: "partial-api-2", UserID: u.ID, AmountMicro: 5_000_000, Title: "余额充值 ¥5", Channel: "wxpay"})
+	_, _, _ = st.CreditPayOrder(part.ID, "trade-partial-api-2")
+	if rec := call(http.MethodPost, "/api/admin/pay-orders/"+part.ID+"/refund", `{"amount_yuan":2,"reason":"部分二"}`); rec.Code != 200 {
+		t.Fatalf("partial refund2: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(http.MethodGet, "/api/admin/pay-orders?status=partially_refunded", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), part.ID) || !strings.Contains(rec.Body.String(), `"partially_refunded_count":1`) || !strings.Contains(rec.Body.String(), `"refunded_micro":12000000`) {
+		t.Fatalf("partial filter/summary: %d %s", rec.Code, rec.Body.String())
+	}
+	// 用户资金汇总
+	rec = call(http.MethodGet, "/api/billing/summary", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"total_credit_micro":15000000`) || !strings.Contains(rec.Body.String(), `"total_refund_micro":5000000`) || !strings.Contains(rec.Body.String(), `"balance_micro":10000000`) || !strings.Contains(rec.Body.String(), `"order_count":2`) {
+		t.Fatalf("billing summary: %d %s", rec.Code, rec.Body.String())
+	}
+	// CSV 导出（用户流水 / 后台流水 / 后台订单）
+	for _, tc := range []struct{ path, want string }{
+		{"/api/billing/ledger?format=csv", "退款扣回"},
+		{"/api/admin/ledger?format=csv", "用户邮箱"},
+		{"/api/admin/pay-orders?format=csv", "订单号"},
+	} {
+		r := call(http.MethodGet, tc.path, "")
+		if r.Code != 200 || !strings.Contains(r.Header().Get("Content-Type"), "text/csv") || !strings.HasPrefix(r.Body.String(), "\ufeff") || !strings.Contains(r.Body.String(), tc.want) {
+			t.Fatalf("csv %s: %d ct=%s body=%q", tc.path, r.Code, r.Header().Get("Content-Type"), r.Body.String()[:160])
+		}
+	}
+	// 余额归零提醒：只在实际扣款导致余额变 0 时发一次
+	u2, _ := st.UpsertUser("low-balance@example.com")
+	if _, err := st.ApplyBalance(u2.ID, 1_200_000, store.LedgerKindAdminAdjust, "admin:test", "测试余额"); err != nil {
+		t.Fatal(err)
+	}
+	a.chargePlatformUsage(u2.ID, 700_000, "session:low", "mock-a")
+	a.chargePlatformUsage(u2.ID, 400_000, "session:low2", "mock-b")
+	a.chargePlatformUsage(u2.ID, 100_000, "session:low3", "mock-c") // 余额已为 0，不再重复提醒
+	notes, _ := st.ListNotifications(u2.ID, 20)
+	count := 0
+	for _, n := range notes {
+		if strings.Contains(n.Text, "余额已用完") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("low-balance notifications=%d want 1: %+v", count, notes)
+	}
+}

@@ -127,7 +127,10 @@ func (a *API) chargePlatformUsage(userID, costMicro int64, refID, modelID string
 	if costMicro <= 0 || userID <= 0 {
 		return
 	}
-	_, _, _ = a.st.DebitBalance(userID, costMicro, store.LedgerKindConsume, refID, modelID)
+	charged, after, err := a.st.DebitBalance(userID, costMicro, store.LedgerKindConsume, refID, modelID)
+	if err == nil && charged > 0 && after == 0 {
+		a.notifyUser(userID, "余额已用完：平台模型扣费后余额为 ¥0.00。充值后可继续使用平台模型，或到设置页改用自带 Key。", false)
+	}
 }
 
 // recordUsage 记录一次平台模型用量；deduct 为 true 时同时从余额扣除（余额不足时不扣成负数）。

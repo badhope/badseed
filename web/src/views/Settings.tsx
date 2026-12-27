@@ -14,12 +14,13 @@ type Cmd = { id: number; title: string; content: string }
 type ModelPreset = { id: string; name: string; base_url: string; key_hint: string; note: string; models: string[] }
 
 type MineModel = { id: string; name: string; base_url: string; key_hint: string; model: string; vision: boolean; context: number }
-type PayOrder = { id: string; amount_micro: number; title: string; channel: string; status: string; created_at: number; paid_at: number; expires_at?: number; refunded_at?: number; refund_reason?: string }
+type PayOrder = { id: string; amount_micro: number; title: string; channel: string; status: string; created_at: number; paid_at: number; expires_at?: number; refunded_micro?: number; refunded_at?: number; refund_reason?: string }
+type BillingSummary = { balance_micro: number; total_credit_micro: number; total_consume_micro: number; total_refund_micro: number; recent_consume_micro: number; ledger_count: number; order_count: number; pending_count: number }
 type PayPkg = { id: string; yuan: number }
 type PayInfo = { enabled: boolean; types: string[]; packages: PayPkg[]; orders: PayOrder[]; orders_total?: number; balance_micro?: number; expires_hours?: number }
 type BalanceEntry = { id: number; delta_micro: number; balance_after_micro: number; kind: string; ref_id?: string; note?: string; created_at: number }
 const LEDGER_LABEL: Record<string, string> = { recharge: "在线充值", redeem: "兑换码充值", admin_adjust: "管理员调整", consume: "模型消耗", refund: "退款扣回" }
-const PAY_STATUS_LABEL: Record<string, string> = { pending: "待支付", paid: "已到账", closed: "已关闭", refunded: "已退款" }
+const PAY_STATUS_LABEL: Record<string, string> = { pending: "待支付", paid: "已到账", closed: "已关闭", partially_refunded: "部分退款", refunded: "已退款" }
 type CapSecret = { set: boolean; hint: string }
 type ApiToken = { id: number; name: string; prefix: string; scope: string; created_at: number; last_used_at: number }
 const TOKEN_SCOPE_LABEL: Record<string, string> = { full: "完整权限", tasks: "仅任务", read: "只读" }
@@ -113,6 +114,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [ledger, setLedger] = useState<BalanceEntry[]>([])
   const [ledgerTotal, setLedgerTotal] = useState(0)
   const [ledgerBusy, setLedgerBusy] = useState(false)
+  const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null)
   const platformModelCount = models.filter((m) => !m.mine).length
   const [hookUrl, setHookUrl] = useState("")
   const [hookMsg, setHookMsg] = useState("")
@@ -297,6 +299,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       setPay(d)
       if (d.types?.length && !d.types.includes(payCh)) setPayCh(d.types[0])
       if (d.packages?.length && !d.packages.some((p) => p.id === payPkg)) setPayPkg(d.packages[0].id)
+      try { setBillingSummary(await api<BillingSummary>("/api/billing/summary")) } catch { /* 汇总失败不影响充值 */ }
       await loadLedger(0)
     } catch {
       /* 忽略 */
@@ -972,6 +975,14 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
             <div className="card" id="billing-card">
               <h3>余额与充值</h3>
               <div className="settings-balance-line">当前余额 <b>¥{me.balance_yuan.toFixed(2)}</b><span className="small muted"> · 自带 Key 不扣余额；平台未内置模型时不产生模型费用</span></div>
+              {billingSummary && (
+                <div className="row small muted" style={{ gap: 10, margin: "0 0 8px", flexWrap: "wrap" }} aria-label="资金汇总">
+                  <span>累计入账 <b>¥{(billingSummary.total_credit_micro / 1_000_000).toFixed(2)}</b></span>
+                  <span>累计消耗 <b>¥{(billingSummary.total_consume_micro / 1_000_000).toFixed(2)}</b></span>
+                  <span>近 30 天消耗 <b>¥{(billingSummary.recent_consume_micro / 1_000_000).toFixed(2)}</b></span>
+                  {billingSummary.total_refund_micro > 0 && <span>累计退款 <b>¥{(billingSummary.total_refund_micro / 1_000_000).toFixed(2)}</b></span>}
+                </div>
+              )}
               {payMsg && <div className="small" style={{ color: "var(--ok)", marginBottom: 8 }}>{payMsg}</div>}
               {payErr && <div className="small" style={{ color: "var(--danger)", marginBottom: 8 }}>{payErr}</div>}
               {pay?.enabled ? (
@@ -998,6 +1009,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                           <span className="txt small" style={{ minWidth: 0 }}>
                             {o.title} · ¥{(o.amount_micro / 1_000_000).toFixed(2)} · {new Date(o.created_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}
                             {o.status === "pending" && o.expires_at ? <span className="muted"> · {new Date(o.expires_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })} 前有效</span> : null}
+                            {o.status === "partially_refunded" ? <span className="muted"> · 已退 ¥{((o.refunded_micro || 0) / 1_000_000).toFixed(2)} / ¥{(o.amount_micro / 1_000_000).toFixed(2)}</span> : null}
                             {o.status === "refunded" && o.refund_reason ? <span className="muted"> · {o.refund_reason}</span> : null}
                           </span>
                           {o.status === "pending" && (
@@ -1040,9 +1052,12 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                     </div>
                   ))
                 )}
-                {ledgerTotal > ledger.length && (
-                  <button className="btn ghost small" disabled={ledgerBusy} onClick={() => void loadLedger(ledger.length)}>{ledgerBusy ? "加载中…" : "加载更多"}</button>
-                )}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+                  {ledgerTotal > ledger.length ? (
+                    <button className="btn ghost small" disabled={ledgerBusy} onClick={() => void loadLedger(ledger.length)}>{ledgerBusy ? "加载中…" : "加载更多"}</button>
+                  ) : <span />}
+                  {ledgerTotal > 0 && <a className="btn ghost small" href="/api/billing/ledger?format=csv" download>导出账单 CSV</a>}
+                </div>
               </details>
             </div>
           </>)}

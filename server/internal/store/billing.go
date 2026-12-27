@@ -39,8 +39,11 @@ type LedgerQuery struct {
 	UserID int64  // >0 时只查该用户
 	Query  string // 管理员按邮箱/备注/引用搜索
 	Kind   string
+	From   int64 // >0 时只查 created_at >= From
+	To     int64 // >0 时只查 created_at <= To
 	Limit  int
 	Offset int
+	Export bool // 导出模式：忽略分页上限，最多返回 5000 条
 }
 
 func clipLedgerText(s string, n int) string {
@@ -85,10 +88,11 @@ func (s *Store) ensureColumns(table string, cols map[string]string) error {
 
 func (s *Store) migrateBilling() error {
 	if err := s.ensureColumns("pay_orders", map[string]string{
-		"expires_at":    "expires_at INTEGER NOT NULL DEFAULT 0",
-		"refunded_at":   "refunded_at INTEGER NOT NULL DEFAULT 0",
-		"refund_reason": "refund_reason TEXT NOT NULL DEFAULT ''",
-		"refunded_by":   "refunded_by INTEGER NOT NULL DEFAULT 0",
+		"expires_at":     "expires_at INTEGER NOT NULL DEFAULT 0",
+		"refunded_micro": "refunded_micro INTEGER NOT NULL DEFAULT 0",
+		"refunded_at":    "refunded_at INTEGER NOT NULL DEFAULT 0",
+		"refund_reason":  "refund_reason TEXT NOT NULL DEFAULT ''",
+		"refunded_by":    "refunded_by INTEGER NOT NULL DEFAULT 0",
 	}); err != nil {
 		return err
 	}
@@ -112,8 +116,24 @@ CREATE INDEX IF NOT EXISTS idx_balance_ledger_user ON balance_ledger(user_id, id
 CREATE INDEX IF NOT EXISTS idx_balance_ledger_created ON balance_ledger(created_at DESC);`); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS pay_refunds(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  amount_micro INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  deduct INTEGER NOT NULL DEFAULT 1,
+  operator_id INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_pay_refunds_order ON pay_refunds(order_id, id DESC);`); err != nil {
+		return err
+	}
 	// 老版本待支付订单没有过期时间：按创建时间 + 24 小时补齐，避免历史 pending 永久悬挂。
-	_, err := s.db.Exec(`UPDATE pay_orders SET expires_at=created_at+86400 WHERE expires_at=0 AND status='pending'`)
+	if _, err := s.db.Exec(`UPDATE pay_orders SET expires_at=created_at+86400 WHERE expires_at=0 AND status='pending'`); err != nil {
+		return err
+	}
+	// v1.24.0 之前只有全额退款，refunded_micro 为 0 的已退款订单按订单金额回填。
+	_, err := s.db.Exec(`UPDATE pay_orders SET refunded_micro=amount_micro WHERE status='refunded' AND refunded_micro=0`)
 	return err
 }
 
@@ -236,7 +256,11 @@ func (s *Store) ListBalanceLedger(q LedgerQuery) ([]BalanceLedgerEntry, int, err
 	if limit <= 0 {
 		limit = 20
 	}
-	if limit > 100 {
+	if q.Export {
+		if limit > 5000 {
+			limit = 5000
+		}
+	} else if limit > 100 {
 		limit = 100
 	}
 	offset := q.Offset
@@ -261,6 +285,14 @@ func (s *Store) ListBalanceLedger(q LedgerQuery) ([]BalanceLedgerEntry, int, err
 		where = append(where, "(IFNULL(u.email,'') LIKE ? OR l.note LIKE ? OR l.ref_id LIKE ?)")
 		args = append(args, like, like, like)
 	}
+	if q.From > 0 {
+		where = append(where, "l.created_at>=?")
+		args = append(args, q.From)
+	}
+	if q.To > 0 {
+		where = append(where, "l.created_at<=?")
+		args = append(args, q.To)
+	}
 	clause := strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM balance_ledger l LEFT JOIN users u ON u.id=l.user_id WHERE `+clause, args...).Scan(&total); err != nil {
@@ -282,4 +314,38 @@ FROM balance_ledger l LEFT JOIN users u ON u.id=l.user_id WHERE ` + clause + ` O
 		out = append(out, e)
 	}
 	return out, total, rows.Err()
+}
+
+type BillingSummary struct {
+	BalanceMicro       int64 `json:"balance_micro"`
+	TotalCreditMicro   int64 `json:"total_credit_micro"`
+	TotalConsumeMicro  int64 `json:"total_consume_micro"`
+	TotalRefundMicro   int64 `json:"total_refund_micro"`
+	RecentConsumeMicro int64 `json:"recent_consume_micro"` // 近 30 天模型消耗
+	LedgerCount        int   `json:"ledger_count"`
+	OrderCount         int   `json:"order_count"`
+	PendingCount       int   `json:"pending_count"`
+}
+
+// BillingSummary 汇总用户的余额、累计入账、消耗、退款与近 30 天消耗，全部来自余额账本与订单表。
+func (s *Store) BillingSummary(userID int64) (BillingSummary, error) {
+	var out BillingSummary
+	row, err := s.GetUserByID(userID)
+	if err != nil {
+		return out, err
+	}
+	out.BalanceMicro = row.BalanceMicro
+	since := time.Now().AddDate(0, 0, -30).Unix()
+	err = s.db.QueryRow(`SELECT
+  IFNULL(SUM(CASE WHEN delta_micro>0 THEN delta_micro ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN kind='consume' THEN -delta_micro ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN kind='refund' THEN -delta_micro ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN kind='consume' AND created_at>=? THEN -delta_micro ELSE 0 END),0),
+  COUNT(*)
+FROM balance_ledger WHERE user_id=?`, since, userID).Scan(&out.TotalCreditMicro, &out.TotalConsumeMicro, &out.TotalRefundMicro, &out.RecentConsumeMicro, &out.LedgerCount)
+	if err != nil {
+		return out, err
+	}
+	err = s.db.QueryRow(`SELECT COUNT(*), IFNULL(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0) FROM pay_orders WHERE user_id=?`, userID).Scan(&out.OrderCount, &out.PendingCount)
+	return out, err
 }

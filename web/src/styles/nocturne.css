@@ -68,7 +68,9 @@ a { color: var(--lime); }
 .card {
   position: relative;
   background-color: var(--paper) !important;
-  background-image: url("/nocturne-grain.svg"), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 44%, rgba(110, 85, 44, .07));
+  background-image: url("/nocturne-grain.svg"), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 44%, rgba(110, 85, 44, .07)), url("/nocturne-paper-hd.webp");
+  background-size: 180px 180px, 100% 100%, 512px 512px;
+  background-repeat: repeat, no-repeat, repeat;
   border: 1px solid var(--paper-line) !important;
   border-radius: 20px !important;
   box-shadow: var(--shadow-paper) !important;
@@ -114,16 +116,35 @@ a { color: var(--lime); }
 /* ---------- 壳层 / 主区域背景 ---------- */
 .shell { background: var(--bg); }
 .main {
-  position: relative;
+  position: relative; isolation: isolate;
   background-color: var(--bg);
   background-image:
     url("/nocturne-grain.svg"),
-    url("/nocturne-botanical.svg"),
-    radial-gradient(820px 540px at 86% -10%, rgba(200, 243, 106, .09), transparent 68%),
-    radial-gradient(900px 700px at 4% 104%, rgba(232, 98, 60, .06), transparent 62%);
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  background-position: 0 0, right -160px bottom -170px, 0 0, 0 0;
-  background-size: 180px 180px, 1080px auto, 100% 100%, 100% 100%;
+    linear-gradient(180deg, rgba(7, 17, 13, .75), rgba(7, 17, 13, .9)),
+    url("/nocturne-botanical-hd.webp"),
+    radial-gradient(820px 540px at 86% -10%, rgba(200, 243, 106, .10), transparent 68%),
+    radial-gradient(900px 700px at 4% 104%, rgba(232, 98, 60, .07), transparent 62%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-position: 0 0, center, center, 0 0, 0 0;
+  background-size: 180px 180px, 100% 100%, cover, 100% 100%, 100% 100%;
+}
+.main > :not(.living-backdrop) { position: relative; z-index: 1; }
+
+/* 动态背景：孢子、菌丝与指针物理交互（Canvas 2D，不阻挡点击） */
+.living-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; contain: strict; }
+.living-backdrop canvas { display: block; width: 100%; height: 100%; }
+.living-backdrop::before {
+  content: ""; position: absolute; inset: -18%; pointer-events: none;
+  background:
+    radial-gradient(42% 38% at 22% 32%, rgba(200, 243, 106, .085), transparent 70%),
+    radial-gradient(38% 34% at 78% 68%, rgba(243, 233, 210, .05), transparent 72%);
+  animation: nocturne-veil 30s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+@keyframes nocturne-veil {
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: .72; }
+  50% { transform: translate3d(1.2%, .8%, 0) scale(1.04); opacity: 1; }
+  100% { transform: translate3d(-.6%, 1.4%, 0) scale(1.02); opacity: .8; }
 }
 .chat, .page, .hub, .agent, .compare, .spec-page { background: transparent !important; }
 
@@ -313,10 +334,14 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
 /* ---------- 登录：暗夜种子图书馆封面 + 米色纸张登录卡 ---------- */
 .login-wrap {
   position: relative; min-height: 100dvh; padding: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(420px, .85fr);
-  background-color: #07110D; background-image: url("/nocturne-grain.svg"), url("/nocturne-botanical.svg"), radial-gradient(900px 700px at 20% 30%, rgba(200, 243, 106, .09), transparent 64%);
-  background-repeat: repeat, no-repeat, no-repeat; background-position: 0 0, left -140px bottom -220px, 0 0; background-size: 180px 180px, 1100px auto, 100% 100%;
+  isolation: isolate;
+  background-color: #07110D;
+  background-image: url("/nocturne-grain.svg"), linear-gradient(115deg, rgba(7, 17, 13, .42), rgba(7, 17, 13, .82)), url("/nocturne-botanical-hd.webp"), radial-gradient(900px 700px at 20% 30%, rgba(200, 243, 106, .10), transparent 64%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat; background-position: 0 0, center, center, 0 0; background-size: 180px 180px, 100% 100%, cover, 100% 100%;
   overflow-x: hidden; overflow-y: auto;
 }
+.login-wrap > .living-backdrop { position: absolute; inset: 0; z-index: 0; }
+.login-hero, .login-card { z-index: 1; }
 .login-hero {
   position: relative; min-height: 100dvh; padding: 42px 6vw 38px; display: flex; flex-direction: column; justify-content: space-between;
   border-right: 1px solid rgba(200, 243, 106, .12);
@@ -325,9 +350,9 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background-image: radial-gradient(circle at 34% 44%, rgba(200, 243, 106, .10), transparent 34%);
 }
-.login-hero-top { display: flex; align-items: center; gap: 12px; position: relative; z-index: 1; color: #F2F0E6; }
+.login-hero-top { display: flex; align-items: center; gap: 12px; position: relative; z-index: 2; color: #F2F0E6; }
 .login-hero-top .brand-word { font-size: 23px; }
-.login-hero-copy { position: relative; z-index: 1; margin: auto 0; max-width: 760px; }
+.login-hero-copy { position: relative; z-index: 2; margin: auto 0; max-width: 760px; }
 .login-kicker {
   display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .24em; color: rgba(200, 243, 106, .68);
   margin-bottom: 20px;
@@ -341,6 +366,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
 .login-hero-art { position: absolute; right: -110px; top: 50%; width: 520px; height: 520px; transform: translateY(-50%); opacity: .92; pointer-events: none; }
 .login-hero-foot { position: relative; z-index: 1; font-family: var(--mono); font-size: 9px; letter-spacing: .2em; color: rgba(143, 166, 151, .55); }
 .login-card {
+  position: relative; z-index: 1;
   --bg: #F0E4C9; --bg-soft: #E7D9BB; --bg-hover: #DFCFAD; --panel: #F7EEDB; --panel-2: #EFE2C6;
   --ink: #142019; --ink-2: #3B4A3F; --sub: #556558; --muted: #556558; --text: #142019;
   --line: rgba(20, 32, 25, .18); --line-soft: rgba(20, 32, 25, .10);
@@ -349,7 +375,9 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
   align-self: center; justify-self: center; width: min(440px, calc(100vw - 40px)); max-width: 440px;
   margin: 40px 24px; padding: 38px 38px 30px; color: var(--paper-ink);
   background-color: var(--paper) !important;
-  background-image: url("/nocturne-grain.svg"), linear-gradient(145deg, rgba(255, 255, 255, .34), transparent 46%, rgba(110, 85, 44, .07));
+  background-image: url("/nocturne-grain.svg"), linear-gradient(145deg, rgba(255, 255, 255, .34), transparent 46%, rgba(110, 85, 44, .07)), url("/nocturne-paper-hd.webp");
+  background-size: 180px 180px, 100% 100%, 512px 512px;
+  background-repeat: repeat, no-repeat, repeat;
   border: 1px solid rgba(20, 32, 25, .16); border-radius: 26px; box-shadow: 0 28px 70px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .55);
 }
 .login-card .login-brand { display: none; }
@@ -539,7 +567,9 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--s
   --ok: #2F6B3F; --ok-soft: rgba(47, 107, 63, .12); --danger: #B4472F; --danger-soft: rgba(180, 71, 47, .12); --warn: #9A6415; --warn-soft: rgba(154, 100, 21, .13);
   color: var(--paper-ink);
   background-color: var(--paper) !important;
-  background-image: url("/nocturne-grain.svg"), radial-gradient(circle at 97% 7%, rgba(53, 95, 43, .09), transparent 25%), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 46%, rgba(110, 85, 44, .06));
+  background-image: url("/nocturne-grain.svg"), radial-gradient(circle at 97% 7%, rgba(53, 95, 43, .09), transparent 25%), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 46%, rgba(110, 85, 44, .06)), url("/nocturne-paper-hd.webp");
+  background-size: 180px 180px, 100% 100%, 100% 100%, 512px 512px;
+  background-repeat: repeat, no-repeat, no-repeat, repeat;
   border: 1px solid rgba(20, 32, 25, .16) !important;
   box-shadow: var(--shadow-paper);
 }
@@ -877,10 +907,31 @@ th { color: var(--sub); font-family: var(--mono); font-size: 10px; letter-spacin
 @media (prefers-reduced-motion: reduce) {
   .home-inner > *, .home-garden, .page-col > .card, .brand-mark { animation: none !important; }
 }
-/* 今日花园 SVG 与细节 */
+/* 今日花园 3D 种子球与回退 SVG */
 .garden-orb-svg { display: block; width: 100%; max-width: 240px; height: auto; margin: 8px auto 2px; }
+.seed-orb-3d { position: relative; width: 100%; aspect-ratio: 1 / 1; touch-action: none; user-select: none; -webkit-user-select: none; }
+.seed-orb-3d canvas {
+  display: block; width: 100%; height: 100%; border-radius: 50%; cursor: grab; outline: none;
+  filter: drop-shadow(0 22px 34px rgba(0, 0, 0, .38)) drop-shadow(0 0 26px rgba(200, 243, 106, .12));
+}
+.seed-orb-3d canvas:active { cursor: grabbing; }
+.seed-orb-3d canvas:focus-visible { outline: 2px solid var(--lime); outline-offset: 6px; }
+.seed-orb-3d::before {
+  content: ""; position: absolute; inset: 8%; z-index: -1; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 48% 46%, rgba(200, 243, 106, .16), transparent 64%);
+  filter: blur(18px);
+}
+.garden-orb-3d { display: block; width: 100%; max-width: 240px; height: auto; aspect-ratio: 1 / 1; margin: 8px auto 2px; }
+.garden-orb-3d canvas { filter: drop-shadow(0 14px 24px rgba(0, 0, 0, .42)) drop-shadow(0 0 18px rgba(200, 243, 106, .14)); }
 .login-hero-art { width: min(520px, 42vw); height: auto; }
+.seed-orb-3d.login-hero-art { position: absolute; right: -70px; top: 56%; transform: translateY(-50%); width: min(480px, 37vw); height: auto; aspect-ratio: 1 / 1; pointer-events: auto; opacity: .96; z-index: 1; }
+.seed-orb-3d.login-hero-art::before { inset: 4%; background: radial-gradient(circle at 46% 44%, rgba(200, 243, 106, .22), transparent 62%); filter: blur(34px); }
 @media (max-width: 720px) { .login-hero-art { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .living-backdrop::before { animation: none !important; }
+  .seed-orb-3d canvas { cursor: default; }
+}
 
 /* 工作区右栏：纸张产物面板（对应概念图的论文式产物卡） */
 .agent-files {
@@ -890,7 +941,9 @@ th { color: var(--sub); font-family: var(--mono); font-size: 10px; letter-spacin
   --accent: #355F2B; --accent-soft: rgba(53, 95, 43, .13); --accent-ink: #F7EEDB;
   --ok: #2F6B3F; --ok-soft: rgba(47, 107, 63, .12); --danger: #B4472F; --danger-soft: rgba(180, 71, 47, .12); --warn: #9A6415; --warn-soft: rgba(154, 100, 21, .13);
   background-color: var(--paper) !important;
-  background-image: url("/nocturne-grain.svg"), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 46%, rgba(110, 85, 44, .06));
+  background-image: url("/nocturne-grain.svg"), linear-gradient(135deg, rgba(255, 255, 255, .30), transparent 46%, rgba(110, 85, 44, .06)), url("/nocturne-paper-hd.webp");
+  background-size: 180px 180px, 100% 100%, 512px 512px;
+  background-repeat: repeat, no-repeat, repeat;
   border-left: 1px solid rgba(20, 32, 25, .16) !important;
   color: var(--paper-ink);
   box-shadow: -14px 0 38px rgba(0, 0, 0, .22);
@@ -958,7 +1011,7 @@ th { color: var(--sub); font-family: var(--mono); font-size: 10px; letter-spacin
   background-color: var(--bg);
   background-image: url("/nocturne-grain.svg"), radial-gradient(900px 600px at 88% -10%, rgba(53, 95, 43, .10), transparent 68%);
 }
-[data-theme="light"] .main { background-image: url("/nocturne-grain.svg"), url("/nocturne-botanical.svg"), radial-gradient(900px 600px at 88% -10%, rgba(53, 95, 43, .10), transparent 68%); background-repeat: repeat, no-repeat, no-repeat; background-position: 0 0, right -160px bottom -170px, 0 0; background-size: 180px 180px, 1080px auto, 100% 100%; }
+[data-theme="light"] .main { background-image: url("/nocturne-grain.svg"), linear-gradient(180deg, rgba(243, 233, 210, .55), rgba(243, 233, 210, .86)), url("/nocturne-botanical-hd.webp"), radial-gradient(900px 600px at 88% -10%, rgba(53, 95, 43, .10), transparent 68%); background-repeat: repeat, no-repeat, no-repeat, no-repeat; background-position: 0 0, center, center, 0 0; background-size: 180px 180px, 100% 100%, cover, 100% 100%; }
 [data-theme="light"] .home-greet h1,
 [data-theme="light"] .page h2,
 [data-theme="light"] .hub-title h2,

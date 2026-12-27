@@ -167,7 +167,10 @@ async def main(update: bool) -> int:
                         viewport={"width": viewport[0], "height": viewport[1]},
                         locale="zh-CN", is_mobile=mobile, has_touch=mobile, device_scale_factor=1,
                     )
+                    # 视觉基线截图固定为 reduced-motion：Canvas 动态背景与 3D 种子球只画静态一帧，
+                    # 避免动画相位不同造成假差异；真实交互动效由 smoke / 全站巡检与单独帧差断言覆盖。
                     page = await ctx.new_page()
+                    await page.emulate_media(reduced_motion="reduce")
                     await login(page)
                     contexts[key] = (ctx, page)
                 ctx, page = contexts[key]

@@ -37,6 +37,12 @@ button.btn.ghost.danger{color:var(--danger)}
 button.btn.ghost.danger:hover{background:var(--danger-soft)}
 button.btn:disabled{opacity:.45;cursor:default}
 table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:560px}
+.table-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.table-scroll table{min-width:760px}
+.table-scroll .pay-table{min-width:1060px}
+.table-scroll .ledger-table{min-width:920px}
+.table-scroll .pay-table td.mono,.table-scroll .ledger-table td.mono{white-space:nowrap}
+.table-scroll .pay-table td:nth-child(2),.table-scroll .ledger-table td:nth-child(2){min-width:190px}
 th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
 tr:last-child td{border-bottom:0}
 th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
@@ -112,6 +118,8 @@ th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
   .login .row input{width:auto!important;flex:1 1 auto!important}
   .login .row .btn{width:auto!important;flex:none}
   .mono{word-break:break-all}
+  .table-scroll{overflow:visible}
+  .table-scroll table,.table-scroll .pay-table,.table-scroll .ledger-table{min-width:0}
   .rtable{min-width:0;width:100%}
   .rtable thead{display:none}
   .rtable,.rtable tbody,.rtable tr,.rtable td{display:block;width:100%}
@@ -241,6 +249,11 @@ async function api(path, opts={}) {
 function markTables(){
   document.querySelectorAll('#pane table').forEach(t => {
     t.classList.add('rtable');
+    if (!t.parentElement || !t.parentElement.classList.contains('table-scroll')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-scroll';
+      if (t.parentElement) { t.parentElement.insertBefore(wrap, t); wrap.appendChild(t); }
+    }
     const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
     t.querySelectorAll('tbody tr').forEach(tr => {
       [...tr.children].forEach((td,i) => {
@@ -345,11 +358,12 @@ async function issueOtp(){
   catch(e){ $('#iv_out').textContent = '失败：' + e.message; }
 }
 
-const PAY_STATUS = { pending:'待支付', paid:'已到账', closed:'已关闭', refunded:'已退款' };
+const PAY_STATUS = { pending:'待支付', paid:'已到账', closed:'已关闭', partially_refunded:'部分退款', refunded:'已退款' };
 const LEDGER_KINDS = { recharge:'在线充值', redeem:'兑换码充值', admin_adjust:'管理员调整', consume:'模型消耗', refund:'退款扣回' };
 function paySt(st){
   if(st==='paid') return '<span class="badge ok">已到账</span>';
   if(st==='pending') return '<span class="badge">待支付</span>';
+  if(st==='partially_refunded') return '<span class="badge">部分退款</span>';
   if(st==='refunded') return '<span class="badge off">已退款</span>';
   return '<span class="badge">已关闭</span>';
 }
@@ -360,13 +374,17 @@ function renderPay(p, d){
   const curQ = window._payQ || '';
   const limit = d.limit || 50, offset = d.offset || 0, total = d.total || 0;
   const rows = (d.orders||[]).map(o => {
-    const extra = o.status==='refunded' ? `<div class="small muted">${esc(o.refund_reason||'')}${o.refunded_at?' · '+ts(o.refunded_at):''}</div>` : '';
+    const refunded = o.refunded_micro || 0;
+    const extra = (o.status==='refunded' || o.status==='partially_refunded')
+      ? `<div class="small muted">${esc(o.refund_reason||'')}${o.refunded_at?' · '+ts(o.refunded_at):''}</div>` : '';
+    const refundLine = refunded > 0 ? `<div class="small muted">已退 ¥${(refunded/1000000).toFixed(2)}</div>` : '';
     let acts = '';
     if (o.status==='pending' || o.status==='closed') acts += `<button class="btn ghost" onclick="syncPay('${esc(o.id)}')">同步查单</button>`;
     if (o.status==='pending') acts += `<button class="btn ghost danger" onclick="closePay('${esc(o.id)}')">关闭</button>`;
-    if (o.status==='paid') acts += `<button class="btn ghost danger" onclick="refundPay('${esc(o.id)}',true)">退款并扣回</button><button class="btn ghost" onclick="refundPay('${esc(o.id)}',false)">仅登记退款</button>`;
+    if (o.status==='paid' || o.status==='partially_refunded') acts += `<button class="btn ghost danger" onclick="refundPay('${esc(o.id)}',true)">退款并扣回</button><button class="btn ghost" onclick="refundPay('${esc(o.id)}',false)">仅登记退款</button>`;
+    if (refunded > 0) acts += `<button class="btn ghost" onclick="showRefunds('${esc(o.id)}')">退款记录</button>`;
     return `<tr>
-      <td class="mono">${esc(o.id)}</td><td>${esc(o.email||'')}</td><td>¥${(o.amount_micro/1000000).toFixed(2)}</td>
+      <td class="mono">${esc(o.id)}</td><td>${esc(o.email||'')}</td><td>¥${(o.amount_micro/1000000).toFixed(2)}${refundLine}</td>
       <td>${esc(o.channel||'')}</td><td>${paySt(o.status)}${extra}</td><td class="mono">${esc(o.trade_no||'')}</td>
       <td>${ts(o.created_at)}</td><td><div class="row">${acts||'<span class="muted">-</span>'}</div></td>
     </tr>`;
@@ -380,7 +398,7 @@ function renderPay(p, d){
     <div class="stat"><span class="muted">订单总数</span><b>${sm.total||0}</b></div>
     <div class="stat"><span class="muted">已到账（元）</span><b>${yuan(sm.paid_micro||0)}</b><span class="small muted">${sm.paid_count||0} 笔</span></div>
     <div class="stat"><span class="muted">待支付（元）</span><b>${yuan(sm.pending_micro||0)}</b><span class="small muted">${sm.pending_count||0} 笔</span></div>
-    <div class="stat"><span class="muted">已退款（元）</span><b>${yuan(sm.refunded_micro||0)}</b><span class="small muted">${sm.refunded_count||0} 笔</span></div>
+    <div class="stat"><span class="muted">已退款（元）</span><b>${yuan(sm.refunded_micro||0)}</b><span class="small muted">全额 ${sm.refunded_count||0} 笔${sm.partially_refunded_count?` · 部分 ${sm.partially_refunded_count} 笔`:''}</span></div>
   </div>
   <div class="card" style="margin-top:12px">
     <b>充值档位</b>
@@ -402,15 +420,17 @@ function renderPay(p, d){
         <option value="pending" ${curStatus==='pending'?'selected':''}>待支付</option>
         <option value="paid" ${curStatus==='paid'?'selected':''}>已到账</option>
         <option value="closed" ${curStatus==='closed'?'selected':''}>已关闭</option>
+        <option value="partially_refunded" ${curStatus==='partially_refunded'?'selected':''}>部分退款</option>
         <option value="refunded" ${curStatus==='refunded'?'selected':''}>已退款</option>
       </select>
       <input id="pay_q" value="${esc(curQ)}" placeholder="订单号 / 网关流水 / 用户邮箱" style="flex:1;min-width:220px">
       <button class="btn" onclick="paySearch()">筛选</button>
+      <button class="btn ghost" onclick="exportPayOrders()">导出 CSV</button>
     </div>
     <div style="height:12px"></div>
-    <table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>渠道</th><th>状态</th><th>网关流水</th><th>下单时间</th><th>操作</th></tr></thead><tbody>${rows||`<tr><td colspan="8" class="muted">${curStatus||curQ?'没有匹配的订单':'还没有充值订单'}</td></tr>`}</tbody></table>
+    <table class="pay-table"><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>渠道</th><th>状态</th><th>网关流水</th><th>下单时间</th><th>操作</th></tr></thead><tbody>${rows||`<tr><td colspan="8" class="muted">${curStatus||curQ?'没有匹配的订单':'还没有充值订单'}</td></tr>`}</tbody></table>
     ${pager}
-    <div class="hint">「同步查单」会主动向支付网关确认待支付/已关闭订单是否实际已付款并入账；退款需先在支付网关完成实际退款，再回到这里登记并选择是否扣回用户余额。</div>
+    <div class="hint">「同步查单」会主动向支付网关确认待支付/已关闭订单是否实际已付款并入账；退款需先在支付网关完成实际退款，再回到这里登记（支持部分退款，可多次登记，累计不超过订单金额），并选择是否按本次退款金额扣回用户余额。</div>
   </div>`;
 }
 function paySearch(){
@@ -436,11 +456,33 @@ async function closePay(id){
   catch(e){ alert('关闭失败：' + e.message); }
 }
 async function refundPay(id, deduct){
-  const reason = prompt(deduct ? '退款原因（将同时从用户余额扣回本订单金额）' : '退款原因（仅登记退款，不扣回余额）', '');
+  const amtRaw = prompt(deduct ? '本次退款金额（元，可填部分金额；留空表示退剩余全部，将按本次金额扣回余额）' : '本次退款金额（元，可填部分金额；留空表示退剩余全部，仅登记不扣回余额）', '');
+  if (amtRaw === null) return;
+  const body = {deduct_balance:deduct};
+  if (amtRaw.trim()) {
+    const n = Number(amtRaw.trim());
+    if (!Number.isFinite(n) || n <= 0) return alert('请输入大于 0 的退款金额');
+    body.amount_yuan = n;
+  }
+  const reason = prompt('退款原因（必填备注，便于对账）', '');
   if (reason === null) return;
-  try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refund',{method:'POST',body:JSON.stringify({reason,deduct_balance:deduct})});
+  body.reason = reason.trim();
+  try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refund',{method:'POST',body:JSON.stringify(body)});
     alert('已登记退款'); renderPane(); }
   catch(e){ alert('退款失败：' + e.message); }
+}
+async function showRefunds(id){
+  try {
+    const d = await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refunds');
+    const lines = (d.refunds||[]).map((r,i) => `${i+1}. ${ts(r.created_at)}  ¥${(r.amount_micro/1000000).toFixed(2)}  ${r.deduct?'已扣回余额':'未扣回余额'}  ${r.reason||''}`);
+    alert(lines.length ? ('退款记录：\n' + lines.join('\n')) : '还没有退款记录（历史订单可能仅有订单上的退款备注）');
+  } catch(e){ alert('读取退款记录失败：' + e.message); }
+}
+function exportPayOrders(){
+  const p = new URLSearchParams({format:'csv'});
+  if (window._payStatus) p.set('status', window._payStatus);
+  if (window._payQ) p.set('q', window._payQ);
+  window.open('/api/admin/pay-orders?' + p.toString(), '_blank');
 }
 async function savePayPackages(){
   const raw = document.querySelector('#pp_yuans').value.trim();
@@ -479,9 +521,10 @@ function renderLedger(p, d){
       <select id="ld_kind" style="width:160px">${opts}</select>
       <input id="ld_q" value="${esc(curQ)}" placeholder="用户邮箱 / 备注 / 订单号 / 兑换码" style="flex:1;min-width:220px">
       <button class="btn" onclick="ledgerSearch()">筛选</button>
+      <button class="btn ghost" onclick="exportLedger()">导出 CSV</button>
     </div>
     <div style="height:12px"></div>
-    <table><thead><tr><th>时间</th><th>用户</th><th>类型</th><th>变动</th><th>变动后余额</th><th>关联</th><th>备注</th></tr></thead><tbody>${rows||`<tr><td colspan="7" class="muted">${curKind||curQ?'没有匹配的流水':'还没有资金流水'}</td></tr>`}</tbody></table>
+    <table class="ledger-table"><thead><tr><th>时间</th><th>用户</th><th>类型</th><th>变动</th><th>变动后余额</th><th>关联</th><th>备注</th></tr></thead><tbody>${rows||`<tr><td colspan="7" class="muted">${curKind||curQ?'没有匹配的流水':'还没有资金流水'}</td></tr>`}</tbody></table>
     ${pager}
   </div>`;
 }
@@ -496,6 +539,12 @@ function pageLedger(delta){
   if (delta > 0 && next >= (window._ledgerTotal||0)) return;
   window._ledgerOffset = next;
   renderPane();
+}
+function exportLedger(){
+  const p = new URLSearchParams({format:'csv'});
+  if (window._ledgerKind) p.set('kind', window._ledgerKind);
+  if (window._ledgerQ) p.set('q', window._ledgerQ);
+  window.open('/api/admin/ledger?' + p.toString(), '_blank');
 }
 
 function renderOverview(p, d){

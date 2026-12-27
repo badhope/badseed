@@ -15,20 +15,33 @@ const payOrderTTL = 24 * time.Hour
 func PayOrderTTL() time.Duration { return payOrderTTL }
 
 type PayOrder struct {
-	ID           string `json:"id"` // out_trade_no
-	UserID       int64  `json:"-"`
-	Email        string `json:"email,omitempty"`
-	AmountMicro  int64  `json:"amount_micro"`
-	Title        string `json:"title"`
-	Channel      string `json:"channel"`
-	Status       string `json:"status"` // pending | paid | closed | refunded
-	TradeNo      string `json:"trade_no"`
-	CreatedAt    int64  `json:"created_at"`
-	PaidAt       int64  `json:"paid_at"`
-	ExpiresAt    int64  `json:"expires_at"`
-	RefundedAt   int64  `json:"refunded_at,omitempty"`
-	RefundReason string `json:"refund_reason,omitempty"`
-	RefundedBy   int64  `json:"-"`
+	ID            string `json:"id"` // out_trade_no
+	UserID        int64  `json:"-"`
+	Email         string `json:"email,omitempty"`
+	AmountMicro   int64  `json:"amount_micro"`
+	Title         string `json:"title"`
+	Channel       string `json:"channel"`
+	Status        string `json:"status"` // pending | paid | closed | partially_refunded | refunded
+	TradeNo       string `json:"trade_no"`
+	CreatedAt     int64  `json:"created_at"`
+	PaidAt        int64  `json:"paid_at"`
+	ExpiresAt     int64  `json:"expires_at"`
+	RefundedMicro int64  `json:"refunded_micro,omitempty"`
+	RefundedAt    int64  `json:"refunded_at,omitempty"`
+	RefundReason  string `json:"refund_reason,omitempty"`
+	RefundedBy    int64  `json:"-"`
+}
+
+// PayRefund 记录一笔订单的退款明细；同一订单可多次部分退款，累计金额不超过订单金额。
+type PayRefund struct {
+	ID          int64  `json:"id"`
+	OrderID     string `json:"order_id"`
+	UserID      int64  `json:"user_id,omitempty"`
+	AmountMicro int64  `json:"amount_micro"`
+	Reason      string `json:"reason"`
+	Deduct      bool   `json:"deduct"`
+	OperatorID  int64  `json:"operator_id,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 type PayOrderFilter struct {
@@ -37,6 +50,7 @@ type PayOrderFilter struct {
 	Query  string
 	Limit  int
 	Offset int
+	Export bool
 }
 
 type PayOrderSummary struct {
@@ -45,6 +59,7 @@ type PayOrderSummary struct {
 	PendingCount  int   `json:"pending_count"`
 	ClosedCount   int   `json:"closed_count"`
 	RefundedCount int   `json:"refunded_count"`
+	PartialCount  int   `json:"partially_refunded_count"`
 	PaidMicro     int64 `json:"paid_micro"`
 	PendingMicro  int64 `json:"pending_micro"`
 	RefundedMicro int64 `json:"refunded_micro"`
@@ -55,8 +70,9 @@ func (s *Store) migratePay() error {
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, amount_micro INTEGER NOT NULL, title TEXT NOT NULL,
   channel TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', trade_no TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, paid_at INTEGER NOT NULL DEFAULT 0,
-  expires_at INTEGER NOT NULL DEFAULT 0, refunded_at INTEGER NOT NULL DEFAULT 0,
-  refund_reason TEXT NOT NULL DEFAULT '', refunded_by INTEGER NOT NULL DEFAULT 0);
+  expires_at INTEGER NOT NULL DEFAULT 0, refunded_micro INTEGER NOT NULL DEFAULT 0,
+  refunded_at INTEGER NOT NULL DEFAULT 0, refund_reason TEXT NOT NULL DEFAULT '',
+  refunded_by INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_pay_user ON pay_orders(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pay_created ON pay_orders(created_at DESC);`)
 	return err
@@ -74,11 +90,11 @@ func (s *Store) AddPayOrder(o PayOrder) (PayOrder, error) {
 	return o, err
 }
 
-const payOrderColumns = `id, user_id, amount_micro, title, channel, status, trade_no, created_at, paid_at, expires_at, refunded_at, refund_reason, refunded_by`
+const payOrderColumns = `id, user_id, amount_micro, title, channel, status, trade_no, created_at, paid_at, expires_at, refunded_micro, refunded_at, refund_reason, refunded_by`
 
 func scanPayOrder(sc rowScanner) (PayOrder, error) {
 	var o PayOrder
-	err := sc.Scan(&o.ID, &o.UserID, &o.AmountMicro, &o.Title, &o.Channel, &o.Status, &o.TradeNo, &o.CreatedAt, &o.PaidAt, &o.ExpiresAt, &o.RefundedAt, &o.RefundReason, &o.RefundedBy)
+	err := sc.Scan(&o.ID, &o.UserID, &o.AmountMicro, &o.Title, &o.Channel, &o.Status, &o.TradeNo, &o.CreatedAt, &o.PaidAt, &o.ExpiresAt, &o.RefundedMicro, &o.RefundedAt, &o.RefundReason, &o.RefundedBy)
 	return o, err
 }
 
@@ -166,9 +182,18 @@ func (s *Store) ClosePayOrder(id string, userID int64) (bool, error) {
 	return n > 0, nil
 }
 
-// RefundPayOrder 由管理员登记已到账订单退款：订单置为 refunded，deduct=true 时同事务扣回用户余额并写退款流水。
-// 本系统只负责站内余额与订单状态；真实支付渠道退款需管理员先在网关完成。
+// RefundPayOrder 退剩余全部金额（兼容 v1.24.0 调用方）。
 func (s *Store) RefundPayOrder(id, reason string, deduct bool, operatorID int64) (PayOrder, int64, error) {
+	return s.RefundPayOrderAmount(id, 0, reason, deduct, operatorID)
+}
+
+// RefundPayOrderAmount 由管理员登记订单退款：amountMicro=0 表示退剩余全部，否则为部分退款。
+// 同一订单可多次部分退款，累计不超过订单金额；deduct=true 时同事务扣回用户余额并写退款流水。
+// 本系统只负责站内余额/订单/退款记录；真实支付渠道退款需管理员先在网关完成。
+func (s *Store) RefundPayOrderAmount(id string, amountMicro int64, reason string, deduct bool, operatorID int64) (PayOrder, int64, error) {
+	if amountMicro < 0 {
+		return PayOrder{}, 0, errors.New("退款金额必须大于 0")
+	}
 	reason = strings.TrimSpace(reason)
 	if utf8.RuneCountInString(reason) > 200 {
 		reason = string([]rune(reason)[:200])
@@ -182,27 +207,33 @@ func (s *Store) RefundPayOrder(id, reason string, deduct bool, operatorID int64)
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	res, err := tx.Exec(`UPDATE pay_orders SET status='refunded', refunded_at=?, refund_reason=?, refunded_by=? WHERE id=? AND status='paid'`, now, reason, operatorID, id)
+	// 先更新同值字段拿到写锁，避免并发退款事务互相读到旧已退金额。
+	res, err := tx.Exec(`UPDATE pay_orders SET refunded_micro = refunded_micro WHERE id=?`, id)
 	if err != nil {
 		return PayOrder{}, 0, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		var status string
-		e := tx.QueryRow(`SELECT status FROM pay_orders WHERE id=?`, id).Scan(&status)
-		if errors.Is(e, sql.ErrNoRows) {
-			return PayOrder{}, 0, errors.New("订单不存在")
-		}
-		if e != nil {
-			return PayOrder{}, 0, e
-		}
-		if status == "refunded" {
-			return PayOrder{}, 0, errors.New("订单已经退款")
-		}
-		return PayOrder{}, 0, errors.New("只有已到账订单可以退款")
+		return PayOrder{}, 0, errors.New("订单不存在")
 	}
 	o, err := scanPayOrder(tx.QueryRow(`SELECT `+payOrderColumns+` FROM pay_orders WHERE id=?`, id))
 	if err != nil {
 		return PayOrder{}, 0, err
+	}
+	if o.Status == "refunded" {
+		return PayOrder{}, 0, errors.New("订单已经退款")
+	}
+	if o.Status != "paid" && o.Status != "partially_refunded" {
+		return PayOrder{}, 0, errors.New("只有已到账订单可以退款")
+	}
+	remaining := o.AmountMicro - o.RefundedMicro
+	if remaining <= 0 {
+		return PayOrder{}, 0, errors.New("订单已无可退金额")
+	}
+	if amountMicro == 0 {
+		amountMicro = remaining
+	}
+	if amountMicro > remaining {
+		return PayOrder{}, 0, fmt.Errorf("退款金额 ¥%.2f 超过剩余可退金额 ¥%.2f", float64(amountMicro)/1e6, float64(remaining)/1e6)
 	}
 	// 锁住用户行并读取当前余额，确定退款扣回后的余额与流水。
 	res, err = tx.Exec(`UPDATE users SET balance_micro = balance_micro WHERE id=?`, o.UserID)
@@ -218,21 +249,63 @@ func (s *Store) RefundPayOrder(id, reason string, deduct bool, operatorID int64)
 	}
 	after := balance
 	if deduct {
-		if balance < o.AmountMicro {
-			return PayOrder{}, 0, fmt.Errorf("用户当前余额 ¥%.2f 不足以扣回 ¥%.2f；如已在网关完成退款，可选择仅登记退款、不扣回余额", float64(balance)/1e6, float64(o.AmountMicro)/1e6)
+		if balance < amountMicro {
+			return PayOrder{}, 0, fmt.Errorf("用户当前余额 ¥%.2f 不足以扣回 ¥%.2f；如已在网关完成退款，可选择仅登记退款、不扣回余额", float64(balance)/1e6, float64(amountMicro)/1e6)
 		}
-		after = balance - o.AmountMicro
+		after = balance - amountMicro
 		if _, err := tx.Exec(`UPDATE users SET balance_micro=? WHERE id=?`, after, o.UserID); err != nil {
 			return PayOrder{}, 0, err
 		}
-		if err := insertLedgerTx(tx, o.UserID, -o.AmountMicro, after, LedgerKindRefund, o.ID, "退款扣回 · "+reason, now); err != nil {
+		if err := insertLedgerTx(tx, o.UserID, -amountMicro, after, LedgerKindRefund, o.ID, "退款扣回 · "+reason, now); err != nil {
 			return PayOrder{}, 0, err
 		}
+	}
+	newRefunded := o.RefundedMicro + amountMicro
+	newStatus := "partially_refunded"
+	if newRefunded >= o.AmountMicro {
+		newStatus = "refunded"
+		newRefunded = o.AmountMicro
+	}
+	if _, err := tx.Exec(`UPDATE pay_orders SET status=?, refunded_micro=?, refunded_at=?, refund_reason=?, refunded_by=? WHERE id=?`,
+		newStatus, newRefunded, now, reason, operatorID, id); err != nil {
+		return PayOrder{}, 0, err
+	}
+	deductInt := 0
+	if deduct {
+		deductInt = 1
+	}
+	if _, err := tx.Exec(`INSERT INTO pay_refunds(order_id,user_id,amount_micro,reason,deduct,operator_id,created_at) VALUES(?,?,?,?,?,?,?)`,
+		id, o.UserID, amountMicro, clipLedgerText(reason, 200), deductInt, operatorID, now); err != nil {
+		return PayOrder{}, 0, err
+	}
+	o, err = scanPayOrder(tx.QueryRow(`SELECT `+payOrderColumns+` FROM pay_orders WHERE id=?`, id))
+	if err != nil {
+		return PayOrder{}, 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return PayOrder{}, 0, err
 	}
 	return o, after, nil
+}
+
+// ListPayRefunds 返回订单的退款记录（按发生顺序）。
+func (s *Store) ListPayRefunds(orderID string) ([]PayRefund, error) {
+	rows, err := s.db.Query(`SELECT id, order_id, user_id, amount_micro, reason, deduct, operator_id, created_at FROM pay_refunds WHERE order_id=? ORDER BY id ASC`, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PayRefund{}
+	for rows.Next() {
+		var r PayRefund
+		var deduct int
+		if err := rows.Scan(&r.ID, &r.OrderID, &r.UserID, &r.AmountMicro, &r.Reason, &deduct, &r.OperatorID, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		r.Deduct = deduct != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListPayOrders(userID int64, limit int) ([]PayOrder, error) {
@@ -247,7 +320,11 @@ func (s *Store) ListPayOrdersFiltered(f PayOrderFilter) ([]PayOrder, int, error)
 	if limit <= 0 {
 		limit = 20
 	}
-	if limit > 200 {
+	if f.Export {
+		if limit > 5000 {
+			limit = 5000
+		}
+	} else if limit > 200 {
 		limit = 200
 	}
 	offset := f.Offset
@@ -275,7 +352,7 @@ func (s *Store) ListPayOrdersFiltered(f PayOrderFilter) ([]PayOrder, int, error)
 		return nil, 0, err
 	}
 	q := `SELECT o.id, o.user_id, IFNULL(u.email,''), o.amount_micro, o.title, o.channel, o.status, o.trade_no,
-  o.created_at, o.paid_at, o.expires_at, o.refunded_at, o.refund_reason, o.refunded_by
+  o.created_at, o.paid_at, o.expires_at, o.refunded_micro, o.refunded_at, o.refund_reason, o.refunded_by
 FROM pay_orders o LEFT JOIN users u ON u.id=o.user_id WHERE ` + clause + ` ORDER BY o.created_at DESC, o.rowid DESC LIMIT ? OFFSET ?`
 	rows, err := s.db.Query(q, append(args, limit, offset)...)
 	if err != nil {
@@ -286,7 +363,7 @@ FROM pay_orders o LEFT JOIN users u ON u.id=o.user_id WHERE ` + clause + ` ORDER
 	for rows.Next() {
 		var o PayOrder
 		if err := rows.Scan(&o.ID, &o.UserID, &o.Email, &o.AmountMicro, &o.Title, &o.Channel, &o.Status, &o.TradeNo,
-			&o.CreatedAt, &o.PaidAt, &o.ExpiresAt, &o.RefundedAt, &o.RefundReason, &o.RefundedBy); err != nil {
+			&o.CreatedAt, &o.PaidAt, &o.ExpiresAt, &o.RefundedMicro, &o.RefundedAt, &o.RefundReason, &o.RefundedBy); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, o)
@@ -297,13 +374,14 @@ FROM pay_orders o LEFT JOIN users u ON u.id=o.user_id WHERE ` + clause + ` ORDER
 func (s *Store) PayOrderSummary() (PayOrderSummary, error) {
 	var sm PayOrderSummary
 	err := s.db.QueryRow(`SELECT COUNT(*),
-  IFNULL(SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN status IN ('paid','partially_refunded','refunded') THEN 1 ELSE 0 END),0),
   IFNULL(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0),
   IFNULL(SUM(CASE WHEN status='closed' THEN 1 ELSE 0 END),0),
   IFNULL(SUM(CASE WHEN status='refunded' THEN 1 ELSE 0 END),0),
-  IFNULL(SUM(CASE WHEN status='paid' THEN amount_micro ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN status='partially_refunded' THEN 1 ELSE 0 END),0),
+  IFNULL(SUM(CASE WHEN status IN ('paid','partially_refunded','refunded') THEN amount_micro ELSE 0 END),0),
   IFNULL(SUM(CASE WHEN status='pending' THEN amount_micro ELSE 0 END),0),
-  IFNULL(SUM(CASE WHEN status='refunded' THEN amount_micro ELSE 0 END),0)
-FROM pay_orders`).Scan(&sm.Total, &sm.PaidCount, &sm.PendingCount, &sm.ClosedCount, &sm.RefundedCount, &sm.PaidMicro, &sm.PendingMicro, &sm.RefundedMicro)
+  IFNULL(SUM(refunded_micro),0)
+FROM pay_orders`).Scan(&sm.Total, &sm.PaidCount, &sm.PendingCount, &sm.ClosedCount, &sm.RefundedCount, &sm.PartialCount, &sm.PaidMicro, &sm.PendingMicro, &sm.RefundedMicro)
 	return sm, err
 }

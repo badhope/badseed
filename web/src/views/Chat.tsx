@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { BookOpen, FileText, MoreHorizontal, Phone, Sparkles, Wrench } from "lucide-react"
 import { copyText, downloadText } from "../utils"
 import {
@@ -18,8 +18,11 @@ import { Markdown } from "../components/Markdown"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
 import { IconClose, IconColumns, IconCopy, IconDownload, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
 import { BrandMark, SeedOrb } from "../components/Brand"
+
+const SeedOrb3D = lazy(() => import("../components/SeedOrb3D"))
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
+import { useMediaQuery } from "../hooks/useMediaQuery"
 import { RealtimeVoiceSession, type RealtimeTurn } from "../realtimeVoice"
 import { deleteCachedConversation, getCachedConversation, getCachedSessions, isOfflineFailure, readOutbox, saveCachedConversation, saveCachedSessions, writeOutbox, type OutboxItem } from "../offlineCache"
 
@@ -215,6 +218,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   onOpenAgentTask?: (sessionId: string) => void
   onOpenCompare?: () => void
 }) {
+  const wideGarden = useMediaQuery("(min-width: 1181px)")
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [title, setTitle] = useState("新对话")
   const [messages, setMessages] = useState<Msg[]>([])
@@ -2032,7 +2036,11 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
               ))}
               {sessions.length === 0 && recentSessions.length === 0 && <div className="garden-empty">这里还没有种子。种下第一句话，它会在这里发芽。</div>}
             </div>
-            <SeedOrb className="garden-orb-svg" size={250} />
+            {wideGarden ? (
+              <Suspense fallback={<SeedOrb className="garden-orb-svg" size={250} />}>
+                <SeedOrb3D className="garden-orb-3d" fallbackSize={250} />
+              </Suspense>
+            ) : <SeedOrb className="garden-orb-svg" size={250} />}
             <div className="garden-note">Seeds grow in the dark.</div>
             <div className="garden-status"><i aria-hidden="true" />{models.length > 0 ? `已接入 ${models.length} 个模型，随时可以发芽` : "还没有模型，去设置里接入自己的 Key"}</div>
           </aside>
