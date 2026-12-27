@@ -633,6 +633,9 @@
 .settings-divider{height:1px;background:var(--line-soft);margin:14px 0 12px}
 .settings-subtitle{font-size:13px;font-weight:600;margin-bottom:8px;color:var(--ink-2)}
 .settings-orders summary{cursor:pointer;margin-bottom:6px}
+.billing-row{flex-wrap:wrap}
+.billing-row .txt{flex:1 1 200px}
+.billing-actions{flex:0 0 auto;align-items:center}
 .settings-more summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
 .settings-more summary::-webkit-details-marker{display:none}
 .settings-more summary::after{content:"展开";font-size:12px;color:var(--sub);font-weight:400}
@@ -642,6 +645,9 @@
 .model-discover select{width:100%}
 .check-inline{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 @media(max-width:640px){
+  .billing-row .txt{flex-basis:calc(100% - 72px)}
+  .billing-actions{width:100%;justify-content:flex-start;gap:6px;padding-top:2px}
+  .billing-actions .btn{min-height:40px;padding:6px 12px}
   .settings-tabs{width:100%;display:grid;grid-template-columns:repeat(2,1fr)}
   .settings-tab{padding:8px 6px;text-align:center}
 }

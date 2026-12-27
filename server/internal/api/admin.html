@@ -188,7 +188,7 @@ th,td{border-bottom-color:var(--line-soft)}
   header .brand::after{display:none}
   header .who{font-size:11.5px}
   .tabs{border-radius:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
-  .tabs button{border-radius:10px}
+  .tabs button{border-radius:10px;white-space:normal;line-height:1.3;overflow:visible;text-overflow:clip}
   .card{padding:15px 13px}
   .login{margin:28px auto;padding:28px 22px 24px}
 }
@@ -230,7 +230,7 @@ function esc(v){return String(v==null?"":v).replace(/[&<>"']/g, c => ({"&":"&amp
 
 const $ = (s) => document.querySelector(s);
 let me = null, tab = 'overview';
-const TABS = [['overview','概览'],['obs','可观测'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
+const TABS = [['overview','概览'],['obs','可观测'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['ledger','资金流水'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
 
 async function api(path, opts={}) {
   const r = await fetch(path, {headers:{'Content-Type':'application/json'}, credentials:'same-origin', ...opts});
@@ -297,7 +297,8 @@ async function renderPane(){
     if (tab==='site') return renderSite(p, await api('/api/admin/site'));
     if (tab==='prices')   return renderPrices(p, await api('/api/admin/prices'));
     if (tab==='codes')    return renderCodes(p, await api('/api/admin/codes'));
-    if (tab==='pay')      return renderPay(p, await api('/api/admin/pay-orders'));
+    if (tab==='pay')      return renderPay(p, await api('/api/admin/pay-orders?status='+encodeURIComponent(window._payStatus||'')+'&q='+encodeURIComponent(window._payQ||'')+'&limit=50&offset='+(window._payOffset||0)));
+    if (tab==='ledger')   return renderLedger(p, await api('/api/admin/ledger?kind='+encodeURIComponent(window._ledgerKind||'')+'&q='+encodeURIComponent(window._ledgerQ||'')+'&limit=50&offset='+(window._ledgerOffset||0)));
     if (tab==='logs')     return renderLogs(p, await api('/api/admin/logs'));
     if (tab==='audit')    return renderAudit(p, await api('/api/admin/audit'));
   } catch(e){ p.innerHTML = `<div class="card err">${e.message}</div>`; }
@@ -344,18 +345,157 @@ async function issueOtp(){
   catch(e){ $('#iv_out').textContent = '失败：' + e.message; }
 }
 
+const PAY_STATUS = { pending:'待支付', paid:'已到账', closed:'已关闭', refunded:'已退款' };
+const LEDGER_KINDS = { recharge:'在线充值', redeem:'兑换码充值', admin_adjust:'管理员调整', consume:'模型消耗', refund:'退款扣回' };
+function paySt(st){
+  if(st==='paid') return '<span class="badge ok">已到账</span>';
+  if(st==='pending') return '<span class="badge">待支付</span>';
+  if(st==='refunded') return '<span class="badge off">已退款</span>';
+  return '<span class="badge">已关闭</span>';
+}
 function renderPay(p, d){
-  const rows = (d.orders||[]).map(o => `<tr>
-    <td class="mono">${o.id}</td><td>${o.email||''}</td><td>¥${(o.amount_micro/1000000).toFixed(2)}</td>
-    <td>${o.channel||''}</td><td>${o.status==='paid'?'<span class="badge ok">已到账</span>':'<span class="badge">待支付</span>'}</td>
-    <td class="mono">${o.trade_no||''}</td><td>${o.created_at?new Date(o.created_at*1000).toLocaleString('zh-CN',{hour12:false}):''}</td>
-  </tr>`).join('');
-  p.innerHTML = `<div class="card">
-    <b>在线充值订单</b>
-    <div class="hint">支付网关：${d.enabled ? ('<span class="badge ok">已启用</span> <span class="mono">'+d.gateway+'</span>') : '未配置（在服务器 env 填 BS_PAY_GATEWAY / BS_PAY_PID / BS_PAY_KEY 后重启即生效）'}</div>
+  window._payTotal = d.total || 0;
+  const sm = d.summary || {};
+  const curStatus = window._payStatus || '';
+  const curQ = window._payQ || '';
+  const limit = d.limit || 50, offset = d.offset || 0, total = d.total || 0;
+  const rows = (d.orders||[]).map(o => {
+    const extra = o.status==='refunded' ? `<div class="small muted">${esc(o.refund_reason||'')}${o.refunded_at?' · '+ts(o.refunded_at):''}</div>` : '';
+    let acts = '';
+    if (o.status==='pending' || o.status==='closed') acts += `<button class="btn ghost" onclick="syncPay('${esc(o.id)}')">同步查单</button>`;
+    if (o.status==='pending') acts += `<button class="btn ghost danger" onclick="closePay('${esc(o.id)}')">关闭</button>`;
+    if (o.status==='paid') acts += `<button class="btn ghost danger" onclick="refundPay('${esc(o.id)}',true)">退款并扣回</button><button class="btn ghost" onclick="refundPay('${esc(o.id)}',false)">仅登记退款</button>`;
+    return `<tr>
+      <td class="mono">${esc(o.id)}</td><td>${esc(o.email||'')}</td><td>¥${(o.amount_micro/1000000).toFixed(2)}</td>
+      <td>${esc(o.channel||'')}</td><td>${paySt(o.status)}${extra}</td><td class="mono">${esc(o.trade_no||'')}</td>
+      <td>${ts(o.created_at)}</td><td><div class="row">${acts||'<span class="muted">-</span>'}</div></td>
+    </tr>`;
+  }).join('');
+  const pkgTxt = (d.packages||[]).map(x => x.yuan).join(',');
+  const pager = total > limit ? `<div class="row" style="margin-top:10px;justify-content:space-between">
+      <span class="small muted">共 ${total} 条，当前 ${offset+1}–${Math.min(offset+limit,total)}</span>
+      <span class="row">${offset>0?`<button class="btn ghost" onclick="pagePay(-1)">上一页</button>`:''}${offset+limit<total?`<button class="btn ghost" onclick="pagePay(1)">下一页</button>`:''}</span>
+    </div>` : '';
+  p.innerHTML = `<div class="stats">
+    <div class="stat"><span class="muted">订单总数</span><b>${sm.total||0}</b></div>
+    <div class="stat"><span class="muted">已到账（元）</span><b>${yuan(sm.paid_micro||0)}</b><span class="small muted">${sm.paid_count||0} 笔</span></div>
+    <div class="stat"><span class="muted">待支付（元）</span><b>${yuan(sm.pending_micro||0)}</b><span class="small muted">${sm.pending_count||0} 笔</span></div>
+    <div class="stat"><span class="muted">已退款（元）</span><b>${yuan(sm.refunded_micro||0)}</b><span class="small muted">${sm.refunded_count||0} 笔</span></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <b>充值档位</b>
+    <div class="hint">用户在设置页可选的充值金额（整数元，1–100000，逗号分隔，最多 20 档）；保存后立即生效，不影响已创建订单。</div>
+    <div class="row" style="margin-top:10px">
+      <input id="pp_yuans" value="${esc(pkgTxt)}" placeholder="例如：10,30,50,100" style="flex:1;min-width:220px">
+      <button class="btn primary" onclick="savePayPackages()">保存档位</button>
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <div class="row" style="justify-content:space-between;align-items:flex-start">
+      <div><b>在线充值订单</b>
+        <div class="hint">支付网关：${d.enabled ? ('<span class="badge ok">已启用</span> <span class="mono">'+esc(d.gateway)+'</span>') : '未配置（在「外部服务 → 在线支付」或服务器 env 填 BS_PAY_GATEWAY / BS_PAY_PID / BS_PAY_KEY 后重启即生效）'}</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <select id="pay_st" style="width:140px">
+        <option value="" ${curStatus===''?'selected':''}>全部状态</option>
+        <option value="pending" ${curStatus==='pending'?'selected':''}>待支付</option>
+        <option value="paid" ${curStatus==='paid'?'selected':''}>已到账</option>
+        <option value="closed" ${curStatus==='closed'?'selected':''}>已关闭</option>
+        <option value="refunded" ${curStatus==='refunded'?'selected':''}>已退款</option>
+      </select>
+      <input id="pay_q" value="${esc(curQ)}" placeholder="订单号 / 网关流水 / 用户邮箱" style="flex:1;min-width:220px">
+      <button class="btn" onclick="paySearch()">筛选</button>
+    </div>
     <div style="height:12px"></div>
-    <table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>渠道</th><th>状态</th><th>网关流水</th><th>下单时间</th></tr></thead><tbody>${rows||'<tr><td colspan="7" class="muted">还没有充值订单</td></tr>'}</tbody></table>
+    <table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>渠道</th><th>状态</th><th>网关流水</th><th>下单时间</th><th>操作</th></tr></thead><tbody>${rows||`<tr><td colspan="8" class="muted">${curStatus||curQ?'没有匹配的订单':'还没有充值订单'}</td></tr>`}</tbody></table>
+    ${pager}
+    <div class="hint">「同步查单」会主动向支付网关确认待支付/已关闭订单是否实际已付款并入账；退款需先在支付网关完成实际退款，再回到这里登记并选择是否扣回用户余额。</div>
   </div>`;
+}
+function paySearch(){
+  window._payStatus = document.querySelector('#pay_st').value;
+  window._payQ = document.querySelector('#pay_q').value.trim();
+  window._payOffset = 0;
+  renderPane();
+}
+function pagePay(delta){
+  const next = Math.max(0, (window._payOffset||0) + delta*50);
+  if (delta > 0 && next >= (window._payTotal||0)) return;
+  window._payOffset = next;
+  renderPane();
+}
+async function syncPay(id){
+  try { const d = await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/sync',{method:'POST'});
+    alert(d.message || '已同步'); renderPane(); }
+  catch(e){ alert('同步失败：' + e.message); }
+}
+async function closePay(id){
+  if (!confirm('确定关闭这笔待支付订单？关闭后该订单不能再支付。')) return;
+  try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/close',{method:'POST'}); renderPane(); }
+  catch(e){ alert('关闭失败：' + e.message); }
+}
+async function refundPay(id, deduct){
+  const reason = prompt(deduct ? '退款原因（将同时从用户余额扣回本订单金额）' : '退款原因（仅登记退款，不扣回余额）', '');
+  if (reason === null) return;
+  try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refund',{method:'POST',body:JSON.stringify({reason,deduct_balance:deduct})});
+    alert('已登记退款'); renderPane(); }
+  catch(e){ alert('退款失败：' + e.message); }
+}
+async function savePayPackages(){
+  const raw = document.querySelector('#pp_yuans').value.trim();
+  const arr = raw.split(/[,，\s]+/).filter(Boolean).map(Number);
+  if (!arr.length || arr.some(x => !Number.isInteger(x) || x <= 0 || x > 100000)) return alert('请输入 1–100000 之间的整数元，用逗号分隔');
+  try { await api('/api/admin/pay-packages',{method:'PUT',body:JSON.stringify({yuans:arr})});
+    alert('充值档位已保存'); renderPane(); }
+  catch(e){ alert('保存失败：' + e.message); }
+}
+
+function renderLedger(p, d){
+  window._ledgerTotal = d.total || 0;
+  const curKind = window._ledgerKind || '';
+  const curQ = window._ledgerQ || '';
+  const limit = d.limit || 50, offset = d.offset || 0, total = d.total || 0;
+  const opts = [['','全部类型'],['recharge','在线充值'],['redeem','兑换码充值'],['admin_adjust','管理员调整'],['consume','模型消耗'],['refund','退款扣回']]
+    .map(([v,l]) => `<option value="${v}" ${curKind===v?'selected':''}>${l}</option>`).join('');
+  const rows = (d.entries||[]).map(e => {
+    const pos = e.delta_micro >= 0;
+    return `<tr>
+      <td>${ts(e.created_at)}</td><td>${esc(e.email || ('#' + e.user_id))}</td>
+      <td>${esc(LEDGER_KINDS[e.kind] || e.kind)}</td>
+      <td style="color:${pos?'var(--ok)':'var(--danger)'};font-weight:600">${pos?'+':'-'}¥${(Math.abs(e.delta_micro)/1000000).toFixed(2)}</td>
+      <td>¥${(e.balance_after_micro/1000000).toFixed(2)}</td>
+      <td class="mono">${esc(e.ref_id||'')}</td><td>${esc(e.note||'')}</td>
+    </tr>`;
+  }).join('');
+  const pager = total > limit ? `<div class="row" style="margin-top:10px;justify-content:space-between">
+      <span class="small muted">共 ${total} 条，当前 ${offset+1}–${Math.min(offset+limit,total)}</span>
+      <span class="row">${offset>0?`<button class="btn ghost" onclick="pageLedger(-1)">上一页</button>`:''}${offset+limit<total?`<button class="btn ghost" onclick="pageLedger(1)">下一页</button>`:''}</span>
+    </div>` : '';
+  p.innerHTML = `<div class="card">
+    <b>全站资金流水</b>
+    <div class="hint">每一笔余额变动（在线充值、兑换码、管理员调整、模型消耗、退款扣回）都在这里留痕，余额变动与流水在同一事务内提交。</div>
+    <div class="row" style="margin-top:12px">
+      <select id="ld_kind" style="width:160px">${opts}</select>
+      <input id="ld_q" value="${esc(curQ)}" placeholder="用户邮箱 / 备注 / 订单号 / 兑换码" style="flex:1;min-width:220px">
+      <button class="btn" onclick="ledgerSearch()">筛选</button>
+    </div>
+    <div style="height:12px"></div>
+    <table><thead><tr><th>时间</th><th>用户</th><th>类型</th><th>变动</th><th>变动后余额</th><th>关联</th><th>备注</th></tr></thead><tbody>${rows||`<tr><td colspan="7" class="muted">${curKind||curQ?'没有匹配的流水':'还没有资金流水'}</td></tr>`}</tbody></table>
+    ${pager}
+  </div>`;
+}
+function ledgerSearch(){
+  window._ledgerKind = document.querySelector('#ld_kind').value;
+  window._ledgerQ = document.querySelector('#ld_q').value.trim();
+  window._ledgerOffset = 0;
+  renderPane();
+}
+function pageLedger(delta){
+  const next = Math.max(0, (window._ledgerOffset||0) + delta*50);
+  if (delta > 0 && next >= (window._ledgerTotal||0)) return;
+  window._ledgerOffset = next;
+  renderPane();
 }
 
 function renderOverview(p, d){
@@ -696,27 +836,39 @@ async function setPrice(model){
 }
 
 function renderCodes(p, d){
+  const now = Date.now()/1000;
   p.innerHTML = `<div class="card">
-    <b>生成兑换码</b>
+    <b>生成兑换码</b><span class="muted" style="margin-left:8px">有效期留空表示永久有效，最多 3650 天</span>
     <div class="row" style="margin-top:10px">
       <input id="cd_amt" placeholder="面额（元）" style="width:120px">
       <input id="cd_cnt" placeholder="数量（≤100）" style="width:120px">
+      <input id="cd_days" placeholder="有效期（天，可空）" style="width:150px">
+      <input id="cd_note" placeholder="备注（可空）" style="flex:1;min-width:160px">
       <button class="btn primary" onclick="genCodes()">生成</button>
     </div>
   </div>
   <div class="card">
-    <table><thead><tr><th>兑换码</th><th>面额（元）</th><th>状态</th><th>使用者 ID</th><th>生成时间</th></tr></thead><tbody>
-    ${d.codes.length ? d.codes.map(c=>`<tr><td class="mono">${c.code}</td><td>${yuan(c.amount_micro)}</td>
-      <td>${c.used_by?'<span class="badge">已用</span>':'<span class="badge ok">未用</span>'}</td>
-      <td>${c.used_by||'-'}</td><td>${ts(c.created_at)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">还没有兑换码</td></tr>'}
+    <table><thead><tr><th>兑换码</th><th>面额（元）</th><th>状态</th><th>使用者 ID</th><th>备注</th><th>有效期至</th><th>生成时间</th><th>操作</th></tr></thead><tbody>
+    ${d.codes.length ? d.codes.map(c=>{
+      const expired = !c.used_by && c.expires_at && c.expires_at <= now;
+      const badge = c.used_by ? '<span class="badge">已用</span>' : (c.disabled ? '<span class="badge">已停用</span>' : (expired ? '<span class="badge">已过期</span>' : '<span class="badge ok">未用</span>'));
+      const act = c.used_by ? '<span class="muted">-</span>' : `<button class="btn sm" onclick="toggleCode(${esc(JSON.stringify(c.code))},${c.disabled?'false':'true'})">${c.disabled?'恢复':'停用'}</button>`;
+      return `<tr><td class="mono">${esc(c.code)}</td><td>${yuan(c.amount_micro)}</td><td>${badge}</td>
+      <td>${c.used_by||'-'}</td><td>${esc(c.note||'-')}</td><td>${c.expires_at?ts(c.expires_at):'永久'}</td><td>${ts(c.created_at)}</td><td>${act}</td></tr>`;
+    }).join('') : '<tr><td colspan="8" class="muted">还没有兑换码</td></tr>'}
     </tbody></table>
   </div>`;
 }
 async function genCodes(){
   const amount_yuan = parseFloat($('#cd_amt').value), count = parseInt($('#cd_cnt').value)||1;
+  const expires_days = parseInt($('#cd_days').value)||0, note = $('#cd_note').value.trim();
   if (!amount_yuan || amount_yuan<=0) return alert('请输入面额');
-  try { const d = await api('/api/admin/codes',{method:'POST',body:JSON.stringify({amount_yuan,count})});
+  try { const d = await api('/api/admin/codes',{method:'POST',body:JSON.stringify({amount_yuan,count,expires_days,note})});
     alert('已生成：\n' + d.codes.join('\n')); renderPane(); } catch(e){ alert(e.message); }
+}
+async function toggleCode(code, disabled){
+  if (!confirm(disabled ? ('停用兑换码 ' + code + '？停用后无法再被兑换。') : ('恢复兑换码 ' + code + '？'))) return;
+  try { await api('/api/admin/codes/'+encodeURIComponent(code)+'/disable',{method:'POST',body:JSON.stringify({disabled})}); renderPane(); } catch(e){ alert(e.message); }
 }
 
 function renderLogs(p, d){

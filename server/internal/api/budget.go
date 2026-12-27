@@ -122,6 +122,14 @@ func (a *API) reservePlatformQuota(u store.User, holdMicro int64) (release func(
 	return release, paying, ""
 }
 
+// chargePlatformUsage 统一走资金流水扣费：最多扣到 0，不产生负余额，并记录 consume 流水。
+func (a *API) chargePlatformUsage(userID, costMicro int64, refID, modelID string) {
+	if costMicro <= 0 || userID <= 0 {
+		return
+	}
+	_, _, _ = a.st.DebitBalance(userID, costMicro, store.LedgerKindConsume, refID, modelID)
+}
+
 // recordUsage 记录一次平台模型用量；deduct 为 true 时同时从余额扣除（余额不足时不扣成负数）。
 func (a *API) recordUsage(userID int64, sessionID, modelID, providerID, route string, pt, ct int, deduct bool) int64 {
 	cost := int64(pt+ct) * a.st.GetPrice(modelID) / 1000
@@ -129,13 +137,7 @@ func (a *API) recordUsage(userID int64, sessionID, modelID, providerID, route st
 		cost = 0
 	}
 	if deduct && cost > 0 {
-		if row, err := a.st.GetUserByID(userID); err == nil && row.BalanceMicro > 0 {
-			d := cost
-			if d > row.BalanceMicro {
-				d = row.BalanceMicro
-			}
-			_ = a.st.AddBalance(userID, -d)
-		}
+		a.chargePlatformUsage(userID, cost, sessionID, modelID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: userID, SessionID: sessionID, ModelID: modelID, ProviderID: providerID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: route})
 	_ = a.st.IncrUsage(userID)

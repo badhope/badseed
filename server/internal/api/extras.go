@@ -175,7 +175,7 @@ func (a *API) handleRegenerateMessage(w http.ResponseWriter, r *http.Request, u 
 			cost = 0
 		}
 		if paying && cost > 0 {
-			_ = a.st.AddBalance(u.ID, -cost)
+			a.chargePlatformUsage(u.ID, cost, "session:"+sess.ID, chosen.ID)
 		}
 		_ = a.st.IncrUsage(u.ID)
 	}

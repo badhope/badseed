@@ -10,21 +10,56 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"badseed.local/internal/store"
 )
 
-// 在线充值：对接「易支付」兼容网关（彩虹易支付等），签名 MD5，回调 GET/POST 表单。
-// 未配置 BS_PAY_GATEWAY / BS_PAY_PID / BS_PAY_KEY 时自动关闭，用户仍可用兑换码或管理员调余额。
+// 资金与计费模块：在线充值（易支付兼容网关）、订单、余额账本、兑换码与管理员调账。
+// 未配置 BS_PAY_GATEWAY / BS_PAY_PID / BS_PAY_KEY 时在线支付关闭，但订单查询、兑换码、账本仍可用。
 
 type payPackage struct {
 	ID   string  `json:"id"`
 	Yuan float64 `json:"yuan"`
 }
 
-var payPackages = []payPackage{{"p10", 10}, {"p30", 30}, {"p50", 50}, {"p100", 100}}
+const payPackagesSettingKey = "pay_packages"
+
+func defaultPayPackages() []payPackage {
+	return []payPackage{{"p10", 10}, {"p30", 30}, {"p50", 50}, {"p100", 100}}
+}
+
+func validPayPackageYuan(v float64) bool {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100000 {
+		return false
+	}
+	return v == math.Trunc(v)
+}
+
+// payPackages 读取管理员配置的充值档位；未配置或配置损坏时回退默认 10/30/50/100 元。
+func (a *API) payPackages() []payPackage {
+	raw := strings.TrimSpace(a.st.GetSiteSetting(payPackagesSettingKey))
+	if raw != "" {
+		var list []payPackage
+		if json.Unmarshal([]byte(raw), &list) == nil {
+			out := make([]payPackage, 0, len(list))
+			seen := map[string]bool{}
+			for _, p := range list {
+				if p.ID == "" || seen[p.ID] || !validPayPackageYuan(p.Yuan) {
+					continue
+				}
+				seen[p.ID] = true
+				out = append(out, p)
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	return defaultPayPackages()
+}
 
 func (a *API) payEnabled() bool {
 	c := a.payCfg()
@@ -78,19 +113,109 @@ func microToYuanStr(micro int64) string {
 	return fmt.Sprintf("%.2f", float64(micro)/1_000_000)
 }
 
-func yuanStrToMicro(s string) int64 {
-	var f float64
-	_, _ = fmt.Sscanf(strings.TrimSpace(s), "%f", &f)
-	return int64(math.Round(f * 1_000_000))
+// parseYuanMicro 严格解析元金额字符串为微元整数：只接受非负十进制数、最多两位小数（多余的零允许），
+// 避免原先 Sscanf("%f") 把 "10.00abc" 也当成 10 元或浮点累计误差。
+func parseYuanMicro(raw string) (int64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(s, "-") {
+		return 0, false
+	}
+	if strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	if s == "" {
+		return 0, false
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 2 {
+		return 0, false
+	}
+	wholeStr := parts[0]
+	if wholeStr == "" {
+		return 0, false
+	}
+	if len(wholeStr) > 9 {
+		return 0, false
+	}
+	var whole int64
+	for _, c := range wholeStr {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		whole = whole*10 + int64(c-'0')
+	}
+	if whole > 1_000_000 {
+		return 0, false
+	}
+	var frac int64
+	if len(parts) == 2 {
+		f := parts[1]
+		for _, c := range f {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+		}
+		for _, c := range f[minInt(2, len(f)):] {
+			if c != '0' {
+				return 0, false
+			}
+		}
+		if len(f) >= 1 {
+			frac += int64(f[0]-'0') * 100_000
+		}
+		if len(f) >= 2 {
+			frac += int64(f[1]-'0') * 10_000
+		}
+	}
+	return whole*1_000_000 + frac, true
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	v := strings.TrimSpace(r.URL.Query().Get(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func (a *API) buildPayURL(r *http.Request, o store.PayOrder) string {
+	base := a.publicBase(r)
+	pc := a.payCfg()
+	params := map[string]string{
+		"pid":          pc.PID,
+		"type":         o.Channel,
+		"out_trade_no": o.ID,
+		"notify_url":   base + "/api/pay/notify",
+		"return_url":   base + "/?out_trade_no=" + o.ID,
+		"name":         o.Title,
+		"money":        microToYuanStr(o.AmountMicro),
+		"sitename":     "Badseed",
+	}
+	params["sign"] = epaySign(params, pc.Key)
+	params["sign_type"] = "MD5"
+	q := url.Values{}
+	for k, v := range params {
+		q.Set(k, v)
+	}
+	return strings.TrimRight(pc.Gateway, "/") + "/submit.php?" + q.Encode()
 }
 
 func (a *API) handlePayInfo(w http.ResponseWriter, r *http.Request, u store.User) {
-	orders, _ := a.st.ListPayOrders(u.ID, 10)
+	_, _ = a.st.CloseExpiredPayOrders(0)
+	orders, total, _ := a.st.ListPayOrdersFiltered(store.PayOrderFilter{UserID: u.ID, Limit: 20})
+	row, _ := a.st.GetUserByID(u.ID)
 	writeJSON(w, 200, map[string]any{
-		"enabled":  a.payEnabled(),
-		"types":    a.payChannels(),
-		"packages": payPackages,
-		"orders":   orders,
+		"enabled":       a.payEnabled(),
+		"types":         a.payChannels(),
+		"packages":      a.payPackages(),
+		"orders":        orders,
+		"orders_total":  total,
+		"balance_micro": row.BalanceMicro,
+		"expires_hours": int(store.PayOrderTTL() / time.Hour),
 	})
 }
 
@@ -108,9 +233,10 @@ func (a *API) handlePayCreate(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	var pkg *payPackage
-	for i := range payPackages {
-		if payPackages[i].ID == in.PackageID {
-			pkg = &payPackages[i]
+	packages := a.payPackages()
+	for i := range packages {
+		if packages[i].ID == in.PackageID {
+			pkg = &packages[i]
 			break
 		}
 	}
@@ -130,12 +256,12 @@ func (a *API) handlePayCreate(w http.ResponseWriter, r *http.Request, u store.Us
 		writeErr(w, 400, "不支持的支付方式")
 		return
 	}
-	amountMicro := int64(pkg.Yuan * 1_000_000)
+	amountMicro := int64(math.Round(pkg.Yuan * 1_000_000))
 	order := store.PayOrder{
-		ID:          "BS" + time.Now().Format("20060102150405") + strings.ToUpper(store.NewID()[:6]),
+		ID:          "BS" + time.Now().Format("20060102150405") + strings.ToUpper(store.NewID()[:8]),
 		UserID:      u.ID,
 		AmountMicro: amountMicro,
-		Title:       fmt.Sprintf("余额充值 %.0f 元", pkg.Yuan),
+		Title:       fmt.Sprintf("余额充值 ¥%.0f", pkg.Yuan),
 		Channel:     ch,
 	}
 	saved, err := a.st.AddPayOrder(order)
@@ -143,30 +269,88 @@ func (a *API) handlePayCreate(w http.ResponseWriter, r *http.Request, u store.Us
 		writeErr(w, 500, "创建订单失败")
 		return
 	}
-	order = saved
-	base := a.publicBase(r)
-	pc := a.payCfg()
-	params := map[string]string{
-		"pid":          pc.PID,
-		"type":         ch,
-		"out_trade_no": order.ID,
-		"notify_url":   base + "/api/pay/notify",
-		"return_url":   base + "/?out_trade_no=" + order.ID,
-		"name":         order.Title,
-		"money":        microToYuanStr(amountMicro),
-		"sitename":     "Badseed",
-	}
-	params["sign"] = epaySign(params, pc.Key)
-	params["sign_type"] = "MD5"
-	q := url.Values{}
-	for k, v := range params {
-		q.Set(k, v)
-	}
-	payURL := strings.TrimRight(pc.Gateway, "/") + "/submit.php?" + q.Encode()
-	writeJSON(w, 200, map[string]any{"order": order, "pay_url": payURL})
+	writeJSON(w, 200, map[string]any{"order": saved, "pay_url": a.buildPayURL(r, saved)})
 }
 
-// creditPayOrder 幂等入账：只有把订单从 pending 改成 paid 的那一次才加余额、发通知。
+// handlePayOrderPay 为本人仍待支付且未过期的订单重新生成网关支付地址（离开支付页后可继续支付）。
+func (a *API) handlePayOrderPay(w http.ResponseWriter, r *http.Request, u store.User) {
+	if !a.payEnabled() {
+		writeErr(w, 400, "在线支付还没有开通")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	_, _ = a.st.CloseExpiredPayOrders(0)
+	o, err := a.st.GetPayOrder(u.ID, id)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	switch o.Status {
+	case "paid":
+		writeErr(w, 400, "这笔订单已经支付成功，无需重复支付")
+		return
+	case "refunded":
+		writeErr(w, 400, "这笔订单已经退款")
+		return
+	case "closed":
+		writeErr(w, 400, "这笔订单已关闭或已过期，请重新下单")
+		return
+	}
+	okCh := false
+	for _, c := range a.payChannels() {
+		if c == o.Channel {
+			okCh = true
+			break
+		}
+	}
+	if !okCh {
+		writeErr(w, 400, "原支付方式当前不可用，请重新下单")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"order": o, "pay_url": a.buildPayURL(r, o)})
+}
+
+func (a *API) handlePayOrderCancel(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	_, _ = a.st.CloseExpiredPayOrders(0)
+	o, err := a.st.GetPayOrder(u.ID, id)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	switch o.Status {
+	case "paid":
+		writeErr(w, 400, "这笔订单已支付，不能取消")
+		return
+	case "refunded":
+		writeErr(w, 400, "这笔订单已退款")
+		return
+	case "closed":
+		writeJSON(w, 200, map[string]any{"order": o})
+		return
+	}
+	changed, err := a.st.ClosePayOrder(id, u.ID)
+	if err != nil {
+		writeErr(w, 500, "取消订单失败")
+		return
+	}
+	if !changed {
+		if cur, err := a.st.GetPayOrder(u.ID, id); err == nil {
+			if cur.Status == "paid" {
+				writeErr(w, 400, "这笔订单已支付，不能取消")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"order": cur})
+			return
+		}
+		writeErr(w, 500, "取消订单失败")
+		return
+	}
+	o.Status = "closed"
+	writeJSON(w, 200, map[string]any{"order": o})
+}
+
+// creditPayOrder 幂等入账：只有把订单从待支付/已关闭改成 paid 的那一次才加余额、写流水、发通知。
 func (a *API) creditPayOrder(id, tradeNo string) bool {
 	o, changed, err := a.st.CreditPayOrder(id, tradeNo)
 	if err != nil || !changed {
@@ -190,7 +374,19 @@ func (a *API) handlePayNotify(w http.ResponseWriter, r *http.Request) {
 			params[k] = vs[0]
 		}
 	}
-	expect := epaySign(params, a.payCfg().Key)
+	pc := a.payCfg()
+	// 未配置或缺少密钥时绝不能拿空 key 验签，否则任何人都能伪造到账回调。
+	if pc.Gateway == "" || pc.PID == "" || pc.Key == "" {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("payment disabled"))
+		return
+	}
+	if pid := strings.TrimSpace(params["pid"]); pid != "" && pid != pc.PID {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("pid mismatch"))
+		return
+	}
+	expect := epaySign(params, pc.Key)
 	if !strings.EqualFold(expect, params["sign"]) {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte("sign error"))
@@ -207,13 +403,14 @@ func (a *API) handlePayNotify(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("order not found"))
 		return
 	}
-	if yuanStrToMicro(params["money"]) != o.AmountMicro {
+	paidMicro, ok := parseYuanMicro(params["money"])
+	if !ok || paidMicro != o.AmountMicro {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte("money mismatch"))
 		return
 	}
 	if !a.creditPayOrder(o.ID, params["trade_no"]) {
-		// 入账失败（例如数据库短暂繁忙）时订单仍是 pending：返回非 success 让网关按协议重试；
+		// 入账失败（例如数据库短暂繁忙）时订单仍未支付：返回非 success 让网关按协议重试；
 		// 已经由另一路回调成功入账的幂等重复回调仍回 success，避免网关做无意义重试。
 		if cur, gerr := a.st.GetPayOrder(0, o.ID); gerr != nil || cur.Status != "paid" {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -259,6 +456,7 @@ func (a *API) handlePayStatus(w http.ResponseWriter, r *http.Request, u store.Us
 		writeErr(w, 400, "缺少订单号")
 		return
 	}
+	_, _ = a.st.CloseExpiredPayOrders(0)
 	o, err := a.st.GetPayOrder(u.ID, id)
 	if err != nil {
 		writeErr(w, 404, "订单不存在")
@@ -272,10 +470,212 @@ func (a *API) handlePayStatus(w http.ResponseWriter, r *http.Request, u store.Us
 			}
 		}
 	}
+	if o.Status == "pending" && o.ExpiresAt > 0 && o.ExpiresAt <= time.Now().Unix() {
+		_, _ = a.st.ClosePayOrder(o.ID, u.ID)
+		if o2, err := a.st.GetPayOrder(u.ID, id); err == nil {
+			o = o2
+		}
+	}
 	writeJSON(w, 200, map[string]any{"order": o})
 }
 
+func (a *API) handleBillingLedger(w http.ResponseWriter, r *http.Request, u store.User) {
+	entries, total, err := a.st.ListBalanceLedger(store.LedgerQuery{
+		UserID: u.ID,
+		Kind:   r.URL.Query().Get("kind"),
+		Limit:  queryInt(r, "limit", 20),
+		Offset: queryInt(r, "offset", 0),
+	})
+	if err != nil {
+		writeErr(w, 500, "读取资金流水失败")
+		return
+	}
+	row, _ := a.st.GetUserByID(u.ID)
+	writeJSON(w, 200, map[string]any{
+		"entries": entries, "total": total,
+		"limit": queryInt(r, "limit", 20), "offset": queryInt(r, "offset", 0),
+		"balance_micro": row.BalanceMicro,
+	})
+}
+
+// ---------- 管理后台：充值订单、退款、档位与全站流水 ----------
+
 func (a *API) handleAdminPayOrders(w http.ResponseWriter, r *http.Request, u store.User) {
-	list, _ := a.st.ListAllPayOrders(100)
-	writeJSON(w, 200, map[string]any{"orders": list, "enabled": a.payEnabled(), "gateway": a.payCfg().Gateway})
+	_, _ = a.st.CloseExpiredPayOrders(0)
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	switch status {
+	case "", "pending", "paid", "closed", "refunded":
+	default:
+		status = ""
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := queryInt(r, "limit", 50)
+	offset := queryInt(r, "offset", 0)
+	list, total, err := a.st.ListPayOrdersFiltered(store.PayOrderFilter{Status: status, Query: q, Limit: limit, Offset: offset})
+	if err != nil {
+		writeErr(w, 500, "读取订单失败")
+		return
+	}
+	summary, _ := a.st.PayOrderSummary()
+	writeJSON(w, 200, map[string]any{
+		"orders": list, "total": total, "limit": limit, "offset": offset,
+		"summary": summary, "enabled": a.payEnabled(), "gateway": a.payCfg().Gateway,
+		"packages": a.payPackages(),
+	})
+}
+
+func (a *API) handleAdminSyncPayOrder(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	o, err := a.st.GetPayOrder(0, id)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if o.Status == "paid" || o.Status == "refunded" {
+		writeJSON(w, 200, map[string]any{"order": o, "gateway_paid": o.Status == "paid", "credited": false, "message": "订单已是终态，无需同步"})
+		return
+	}
+	if !a.payEnabled() {
+		writeErr(w, 400, "在线支付尚未配置，无法向网关查单")
+		return
+	}
+	gatewayPaid, tradeNo := a.queryGatewayOrder(o.ID)
+	credited := false
+	if gatewayPaid {
+		credited = a.creditPayOrder(o.ID, tradeNo)
+	}
+	cur, err := a.st.GetPayOrder(0, o.ID)
+	if err != nil {
+		writeErr(w, 500, "读取订单失败")
+		return
+	}
+	if gatewayPaid && cur.Status != "paid" {
+		writeErr(w, 500, "网关已支付但入账失败，请稍后重试")
+		return
+	}
+	a.audit(u, "同步支付订单", "pay:"+id, fmt.Sprintf("gateway_paid=%v credited=%v status=%s", gatewayPaid, credited, cur.Status))
+	msg := "网关尚未支付"
+	if cur.Status == "paid" {
+		if credited {
+			msg = "已确认到账并入账"
+		} else {
+			msg = "订单已到账"
+		}
+	} else if cur.Status == "refunded" {
+		msg = "订单已退款"
+	}
+	writeJSON(w, 200, map[string]any{"order": cur, "gateway_paid": gatewayPaid, "credited": credited, "message": msg})
+}
+
+func (a *API) handleAdminClosePayOrder(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	o, err := a.st.GetPayOrder(0, id)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if o.Status == "paid" || o.Status == "refunded" {
+		writeErr(w, 400, "已支付或已退款订单不能关闭")
+		return
+	}
+	changed, err := a.st.ClosePayOrder(id, 0)
+	if err != nil {
+		writeErr(w, 500, "关闭订单失败")
+		return
+	}
+	cur, err := a.st.GetPayOrder(0, id)
+	if err != nil {
+		writeErr(w, 500, "读取订单失败")
+		return
+	}
+	if changed {
+		a.audit(u, "关闭支付订单", "pay:"+id, "status=closed")
+	}
+	writeJSON(w, 200, map[string]any{"order": cur, "changed": changed})
+}
+
+func (a *API) handleAdminRefundPayOrder(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var in struct {
+		Reason        string `json:"reason"`
+		DeductBalance *bool  `json:"deduct_balance"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	deduct := true
+	if in.DeductBalance != nil {
+		deduct = *in.DeductBalance
+	}
+	o, balance, err := a.st.RefundPayOrder(id, in.Reason, deduct, u.ID)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if deduct {
+		a.notifyUser(o.UserID, fmt.Sprintf("订单 %s 已退款，已扣回余额 ¥%s", o.ID, microToYuanStr(o.AmountMicro)), false)
+	} else {
+		a.notifyUser(o.UserID, fmt.Sprintf("订单 %s 已登记退款（余额未扣回）", o.ID), false)
+	}
+	a.audit(u, "订单退款", "pay:"+id, fmt.Sprintf("amount_micro=%d deduct=%v reason=%s", o.AmountMicro, deduct, strings.TrimSpace(in.Reason)))
+	writeJSON(w, 200, map[string]any{"order": o, "balance_micro": balance})
+}
+
+func (a *API) handleAdminPayPackages(w http.ResponseWriter, r *http.Request, u store.User) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, 200, map[string]any{"packages": a.payPackages()})
+		return
+	}
+	var in struct {
+		Yuans []float64 `json:"yuans"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	if len(in.Yuans) == 0 || len(in.Yuans) > 20 {
+		writeErr(w, 400, "请填写 1–20 个充值档位")
+		return
+	}
+	seen := map[int64]bool{}
+	packages := make([]payPackage, 0, len(in.Yuans))
+	for _, y := range in.Yuans {
+		if !validPayPackageYuan(y) {
+			writeErr(w, 400, "每个档位必须是 1–100000 之间的整数元")
+			return
+		}
+		n := int64(y)
+		if seen[n] {
+			writeErr(w, 400, "充值档位不能重复")
+			return
+		}
+		seen[n] = true
+		packages = append(packages, payPackage{ID: fmt.Sprintf("p%d", n), Yuan: float64(n)})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].Yuan < packages[j].Yuan })
+	raw, _ := json.Marshal(packages)
+	if err := a.st.SetSiteSetting(payPackagesSettingKey, string(raw)); err != nil {
+		writeErr(w, 500, "保存充值档位失败")
+		return
+	}
+	a.audit(u, "修改充值档位", "pay-packages", string(raw))
+	writeJSON(w, 200, map[string]any{"packages": packages})
+}
+
+func (a *API) handleAdminLedger(w http.ResponseWriter, r *http.Request, u store.User) {
+	entries, total, err := a.st.ListBalanceLedger(store.LedgerQuery{
+		Query:  r.URL.Query().Get("q"),
+		Kind:   r.URL.Query().Get("kind"),
+		Limit:  queryInt(r, "limit", 50),
+		Offset: queryInt(r, "offset", 0),
+	})
+	if err != nil {
+		writeErr(w, 500, "读取资金流水失败")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"entries": entries, "total": total,
+		"limit": queryInt(r, "limit", 50), "offset": queryInt(r, "offset", 0),
+	})
 }

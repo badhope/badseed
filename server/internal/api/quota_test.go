@@ -45,7 +45,10 @@ func TestReservePlatformQuotaConcurrentLimit(t *testing.T) {
 
 func TestReservePlatformQuotaPayingAndInflightCap(t *testing.T) {
 	a, st, u := newQuotaTestAPI(t, 1)
-	if err := st.AddBalance(u.ID, 10_000_000); err != nil {
+	if err := func() error {
+		_, err := st.ApplyBalance(u.ID, 10_000_000, store.LedgerKindAdminAdjust, "test", "测试充值")
+		return err
+	}(); err != nil {
 		t.Fatalf("add balance: %v", err)
 	}
 	rel1, pay1, msg1 := a.reservePlatformQuota(u, 0)
@@ -85,7 +88,10 @@ func TestRecordUsageDeductFlag(t *testing.T) {
 	if err := st.SeedPrice("test-model", 1_000_000); err != nil {
 		t.Fatalf("seed price: %v", err)
 	}
-	if err := st.AddBalance(u.ID, 5_000_000); err != nil {
+	if err := func() error {
+		_, err := st.ApplyBalance(u.ID, 5_000_000, store.LedgerKindAdminAdjust, "test", "测试充值")
+		return err
+	}(); err != nil {
 		t.Fatalf("add balance: %v", err)
 	}
 	cost := a.recordUsageOnly(u.ID, "", "test-model", "p", "test", 1000, 0)
@@ -108,7 +114,10 @@ func TestRecordUsageDeductFlag(t *testing.T) {
 
 func TestReservePlatformQuotaBalanceHold(t *testing.T) {
 	a, st, u := newQuotaTestAPI(t, 0) // 免费额度为 0：有余额即进入按量付费
-	if err := st.AddBalance(u.ID, 1000); err != nil {
+	if err := func() error {
+		_, err := st.ApplyBalance(u.ID, 1000, store.LedgerKindAdminAdjust, "test", "测试充值")
+		return err
+	}(); err != nil {
 		t.Fatalf("add balance: %v", err)
 	}
 	rel1, pay1, msg1 := a.reservePlatformQuota(u, 500)

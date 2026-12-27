@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,22 +89,24 @@ func (a *API) handleAdminAdjustBalance(w http.ResponseWriter, r *http.Request, u
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var in struct {
 		DeltaYuan float64 `json:"delta_yuan"`
+		Reason    string  `json:"reason"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
-	delta := int64(in.DeltaYuan*1_000_000 + 0.5)
-	if in.DeltaYuan < 0 {
-		delta = int64(in.DeltaYuan*1_000_000 - 0.5)
+	delta := int64(math.Round(in.DeltaYuan * 1_000_000))
+	if delta == 0 {
+		writeErr(w, 400, "变动金额不能为 0")
+		return
 	}
-	if err := a.st.AddBalance(id, delta); err != nil {
+	after, err := a.st.AdjustBalance(id, delta, u.ID, in.Reason)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	row, _ := a.st.GetUserByID(id)
-	a.audit(u, "调整余额", "user:"+strconv.FormatInt(id, 10), "delta_yuan="+strconv.FormatFloat(in.DeltaYuan, 'f', 2, 64))
-	writeJSON(w, 200, map[string]any{"ok": true, "balance_micro": row.BalanceMicro})
+	a.audit(u, "调整余额", "user:"+strconv.FormatInt(id, 10), "delta_yuan="+strconv.FormatFloat(in.DeltaYuan, 'f', 2, 64)+" reason="+strings.TrimSpace(in.Reason))
+	writeJSON(w, 200, map[string]any{"ok": true, "balance_micro": after})
 }
 
 func asStringList(raw json.RawMessage) []string {
@@ -236,23 +239,59 @@ func (a *API) handleAdminListCodes(w http.ResponseWriter, r *http.Request, u sto
 
 func (a *API) handleAdminCreateCodes(w http.ResponseWriter, r *http.Request, u store.User) {
 	var in struct {
-		AmountYuan float64 `json:"amount_yuan"`
-		Count      int     `json:"count"`
+		AmountYuan  float64 `json:"amount_yuan"`
+		Count       int     `json:"count"`
+		ExpiresDays int     `json:"expires_days"`
+		Note        string  `json:"note"`
 	}
-	if err := readJSON(r, &in); err != nil || in.AmountYuan <= 0 {
-		writeErr(w, 400, "面额必须大于 0")
+	if err := readJSON(r, &in); err != nil || in.AmountYuan <= 0 || in.AmountYuan > 100000 {
+		writeErr(w, 400, "面额必须在 0–100000 元之间")
 		return
 	}
 	if in.Count <= 0 {
 		in.Count = 1
 	}
-	codes, err := a.st.CreateCodes(int64(in.AmountYuan*1_000_000+0.5), in.Count)
+	if in.Count > 100 {
+		writeErr(w, 400, "单次最多生成 100 个兑换码")
+		return
+	}
+	if in.ExpiresDays < 0 || in.ExpiresDays > 3650 {
+		writeErr(w, 400, "有效期必须是 0–3650 天（0 表示永久有效）")
+		return
+	}
+	var expiresAt int64
+	if in.ExpiresDays > 0 {
+		expiresAt = time.Now().Add(time.Duration(in.ExpiresDays) * 24 * time.Hour).Unix()
+	}
+	codes, err := a.st.CreateCodesWithOptions(int64(math.Round(in.AmountYuan*1_000_000)), in.Count, expiresAt, in.Note)
 	if err != nil {
 		writeErr(w, 500, "生成失败")
 		return
 	}
-	a.audit(u, "生成兑换码", "codes", fmt.Sprintf("count=%d amount_yuan=%.2f", in.Count, in.AmountYuan))
-	writeJSON(w, 200, map[string]any{"codes": codes})
+	a.audit(u, "生成兑换码", "codes", fmt.Sprintf("count=%d amount_yuan=%.2f expires_days=%d", in.Count, in.AmountYuan, in.ExpiresDays))
+	writeJSON(w, 200, map[string]any{"codes": codes, "expires_at": expiresAt})
+}
+
+func (a *API) handleAdminDisableCode(w http.ResponseWriter, r *http.Request, u store.User) {
+	code := strings.ToUpper(strings.TrimSpace(r.PathValue("code")))
+	var in struct {
+		Disabled bool `json:"disabled"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	ok, err := a.st.SetCodeDisabled(code, in.Disabled)
+	if err != nil {
+		writeErr(w, 500, "保存失败")
+		return
+	}
+	if !ok {
+		writeErr(w, 400, "兑换码不存在或已经使用")
+		return
+	}
+	a.audit(u, "停用/恢复兑换码", "code:"+code, fmt.Sprintf("disabled=%v", in.Disabled))
+	writeJSON(w, 200, map[string]any{"ok": true, "code": code, "disabled": in.Disabled})
 }
 
 func (a *API) handleAdminLogs(w http.ResponseWriter, r *http.Request, u store.User) {

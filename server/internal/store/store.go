@@ -150,6 +150,9 @@ func Open(dataDir string) (*Store, error) {
 	if err := s.migratePay(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateBilling(); err != nil {
+		return nil, err
+	}
 	if err := s.migrateExtras(); err != nil {
 		return nil, err
 	}

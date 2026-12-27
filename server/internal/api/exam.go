@@ -280,7 +280,7 @@ func (a *API) examSimpleCallOnce(u store.User, am agentModel, system, user, rout
 		return content, nil
 	}
 	if paying && cost > 0 {
-		_ = a.st.AddBalance(u.ID, -cost)
+		a.chargePlatformUsage(u.ID, cost, route, am.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: am.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: route})
 	_ = a.st.IncrUsage(u.ID)
@@ -2121,7 +2121,7 @@ func (a *API) gradeOneExamPaper(u store.User, b store.ExamBatch, p *store.ExamPa
 		cost = 0
 	}
 	if paying && cost > 0 {
-		_ = a.st.AddBalance(u.ID, -cost)
+		a.chargePlatformUsage(u.ID, cost, "exam:"+p.ID, am.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: am.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: "exam-grader"})
 	_ = a.st.IncrUsage(u.ID)
@@ -2230,7 +2230,7 @@ func (a *API) partialRegradeExamPaper(u store.User, b store.ExamBatch, p *store.
 		cost = 0
 	}
 	if paying && cost > 0 {
-		_ = a.st.AddBalance(u.ID, -cost)
+		a.chargePlatformUsage(u.ID, cost, "exam:"+p.ID, am.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: am.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: "exam-partial"})
 	_ = a.st.IncrUsage(u.ID)

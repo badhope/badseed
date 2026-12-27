@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS providers(
 CREATE TABLE IF NOT EXISTS model_prices(model_id TEXT PRIMARY KEY, price_per_k_micro INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS redemption_codes(
   code TEXT PRIMARY KEY, amount_micro INTEGER NOT NULL, used_by INTEGER NOT NULL DEFAULT 0,
-  used_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+  used_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS usage_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, session_id TEXT NOT NULL DEFAULT '',
   model_id TEXT NOT NULL DEFAULT '', provider_id TEXT NOT NULL DEFAULT '',
@@ -155,17 +156,6 @@ func (s *Store) SetRole(userID int64, role string) error {
 	}
 	_, err := s.db.Exec(`UPDATE users SET role=? WHERE id=?`, role, userID)
 	return err
-}
-
-func (s *Store) AddBalance(userID int64, deltaMicro int64) error {
-	res, err := s.db.Exec(`UPDATE users SET balance_micro = balance_micro + ? WHERE id=? AND balance_micro + ? >= 0`, deltaMicro, userID, deltaMicro)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("余额不足或用户不存在")
-	}
-	return nil
 }
 
 // ---- 通道 ----
@@ -326,15 +316,21 @@ func (s *Store) ListPrices() ([]PriceRow, error) {
 // ---- 兑换码 ----
 
 func (s *Store) CreateCodes(amountMicro int64, count int) ([]string, error) {
+	return s.CreateCodesWithOptions(amountMicro, count, 0, "")
+}
+
+// CreateCodesWithOptions 生成带有效期/备注的兑换码；expiresAt=0 表示永久有效。
+func (s *Store) CreateCodesWithOptions(amountMicro int64, count int, expiresAt int64, note string) ([]string, error) {
 	if count <= 0 || count > 100 {
 		count = 1
 	}
+	note = clipLedgerText(note, 80)
 	codes := make([]string, 0, count)
 	for i := 0; i < count; i++ {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
 		code := "BS-" + strings.ToUpper(hex.EncodeToString(b[:4])) + "-" + strings.ToUpper(hex.EncodeToString(b[4:]))
-		if _, err := s.db.Exec(`INSERT INTO redemption_codes(code, amount_micro, created_at) VALUES(?,?,?)`, code, amountMicro, time.Now().Unix()); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO redemption_codes(code, amount_micro, created_at, expires_at, note) VALUES(?,?,?,?,?)`, code, amountMicro, time.Now().Unix(), expiresAt, note); err != nil {
 			return nil, err
 		}
 		codes = append(codes, code)
@@ -348,10 +344,13 @@ type CodeRow struct {
 	UsedBy      int64  `json:"used_by"`
 	UsedAt      int64  `json:"used_at"`
 	CreatedAt   int64  `json:"created_at"`
+	ExpiresAt   int64  `json:"expires_at,omitempty"`
+	Disabled    bool   `json:"disabled"`
+	Note        string `json:"note,omitempty"`
 }
 
 func (s *Store) ListCodes() ([]CodeRow, error) {
-	rows, err := s.db.Query(`SELECT code, amount_micro, used_by, used_at, created_at FROM redemption_codes ORDER BY created_at DESC LIMIT 200`)
+	rows, err := s.db.Query(`SELECT code, amount_micro, used_by, used_at, created_at, expires_at, disabled, note FROM redemption_codes ORDER BY created_at DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
@@ -359,12 +358,29 @@ func (s *Store) ListCodes() ([]CodeRow, error) {
 	out := []CodeRow{}
 	for rows.Next() {
 		var c CodeRow
-		if err := rows.Scan(&c.Code, &c.AmountMicro, &c.UsedBy, &c.UsedAt, &c.CreatedAt); err != nil {
+		var disabled int
+		if err := rows.Scan(&c.Code, &c.AmountMicro, &c.UsedBy, &c.UsedAt, &c.CreatedAt, &c.ExpiresAt, &disabled, &c.Note); err != nil {
 			return nil, err
 		}
+		c.Disabled = disabled != 0
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// SetCodeDisabled 停用或恢复未使用的兑换码；已使用的兑换码不能修改。
+func (s *Store) SetCodeDisabled(code string, disabled bool) (bool, error) {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	v := 0
+	if disabled {
+		v = 1
+	}
+	res, err := s.db.Exec(`UPDATE redemption_codes SET disabled=? WHERE code=? AND used_by=0`, v, code)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // Redeem 在同一事务内占用兑换码并给用户入账；余额更新失败会回滚兑换码，避免码被吞而钱不到账。
@@ -375,24 +391,42 @@ func (s *Store) Redeem(userID int64, code string) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	now := time.Now().Unix()
 	var amount int64
-	err = tx.QueryRow(`UPDATE redemption_codes SET used_by=?, used_at=? WHERE code=? AND used_by=0 RETURNING amount_micro`, userID, time.Now().Unix(), code).Scan(&amount)
+	err = tx.QueryRow(`UPDATE redemption_codes SET used_by=?, used_at=? WHERE code=? AND used_by=0 AND disabled=0 AND (expires_at=0 OR expires_at>?) RETURNING amount_micro`, userID, now, code, now).Scan(&amount)
 	if errors.Is(err, sql.ErrNoRows) {
-		var one int
-		if e := tx.QueryRow(`SELECT 1 FROM redemption_codes WHERE code=?`, code).Scan(&one); errors.Is(e, sql.ErrNoRows) {
+		var usedBy, disabled int
+		var expiresAt int64
+		e := tx.QueryRow(`SELECT used_by, disabled, expires_at FROM redemption_codes WHERE code=?`, code).Scan(&usedBy, &disabled, &expiresAt)
+		if errors.Is(e, sql.ErrNoRows) {
 			return 0, errors.New("兑换码不存在")
 		}
-		return 0, errors.New("兑换码已被使用")
+		if e != nil {
+			return 0, e
+		}
+		if usedBy != 0 {
+			return 0, errors.New("兑换码已被使用")
+		}
+		if disabled != 0 {
+			return 0, errors.New("兑换码已停用")
+		}
+		if expiresAt > 0 && expiresAt <= now {
+			return 0, errors.New("兑换码已过期")
+		}
+		return 0, errors.New("兑换码暂不可用")
 	}
 	if err != nil {
 		return 0, err
 	}
-	upd, err := tx.Exec(`UPDATE users SET balance_micro = balance_micro + ? WHERE id=?`, amount, userID)
-	if err != nil {
+	var after int64
+	if err := tx.QueryRow(`UPDATE users SET balance_micro = balance_micro + ? WHERE id=? RETURNING balance_micro`, amount, userID).Scan(&after); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, errors.New("入账用户不存在")
+		}
 		return 0, err
 	}
-	if n, _ := upd.RowsAffected(); n == 0 {
-		return 0, errors.New("入账用户不存在")
+	if err := insertLedgerTx(tx, userID, amount, after, LedgerKindRedeem, code, "兑换码充值", now); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

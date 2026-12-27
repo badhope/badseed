@@ -14,9 +14,12 @@ type Cmd = { id: number; title: string; content: string }
 type ModelPreset = { id: string; name: string; base_url: string; key_hint: string; note: string; models: string[] }
 
 type MineModel = { id: string; name: string; base_url: string; key_hint: string; model: string; vision: boolean; context: number }
-type PayOrder = { id: string; amount_micro: number; title: string; channel: string; status: string; created_at: number; paid_at: number }
+type PayOrder = { id: string; amount_micro: number; title: string; channel: string; status: string; created_at: number; paid_at: number; expires_at?: number; refunded_at?: number; refund_reason?: string }
 type PayPkg = { id: string; yuan: number }
-type PayInfo = { enabled: boolean; types: string[]; packages: PayPkg[]; orders: PayOrder[] }
+type PayInfo = { enabled: boolean; types: string[]; packages: PayPkg[]; orders: PayOrder[]; orders_total?: number; balance_micro?: number; expires_hours?: number }
+type BalanceEntry = { id: number; delta_micro: number; balance_after_micro: number; kind: string; ref_id?: string; note?: string; created_at: number }
+const LEDGER_LABEL: Record<string, string> = { recharge: "在线充值", redeem: "兑换码充值", admin_adjust: "管理员调整", consume: "模型消耗", refund: "退款扣回" }
+const PAY_STATUS_LABEL: Record<string, string> = { pending: "待支付", paid: "已到账", closed: "已关闭", refunded: "已退款" }
 type CapSecret = { set: boolean; hint: string }
 type ApiToken = { id: number; name: string; prefix: string; scope: string; created_at: number; last_used_at: number }
 const TOKEN_SCOPE_LABEL: Record<string, string> = { full: "完整权限", tasks: "仅任务", read: "只读" }
@@ -107,6 +110,9 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [payMsg, setPayMsg] = useState("")
   const [payErr, setPayErr] = useState("")
   const [paying, setPaying] = useState(false)
+  const [ledger, setLedger] = useState<BalanceEntry[]>([])
+  const [ledgerTotal, setLedgerTotal] = useState(0)
+  const [ledgerBusy, setLedgerBusy] = useState(false)
   const platformModelCount = models.filter((m) => !m.mine).length
   const [hookUrl, setHookUrl] = useState("")
   const [hookMsg, setHookMsg] = useState("")
@@ -270,12 +276,28 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       setMMsg(`已选「${p.name}」，接口地址已填好；填上 API Key 后点「识别可用模型」或手动填写模型 ID。`)
     }
   }
+  async function loadLedger(offset = 0) {
+    if (isGuest) return
+    setLedgerBusy(true)
+    try {
+      const d = await api<{ entries: BalanceEntry[]; total: number }>(`/api/billing/ledger?limit=10&offset=${offset}`)
+      setLedgerTotal(d.total || 0)
+      setLedger((prev) => offset === 0 ? (d.entries || []) : [...prev, ...(d.entries || [])])
+    } catch {
+      /* 流水加载失败不影响充值区其他功能 */
+    } finally {
+      setLedgerBusy(false)
+    }
+  }
+
   async function loadPay() {
     if (isGuest) return
     try {
       const d = await api<PayInfo>("/api/pay/info")
       setPay(d)
-      if (d.types?.length && !payCh) setPayCh(d.types[0])
+      if (d.types?.length && !d.types.includes(payCh)) setPayCh(d.types[0])
+      if (d.packages?.length && !d.packages.some((p) => p.id === payPkg)) setPayPkg(d.packages[0].id)
+      await loadLedger(0)
     } catch {
       /* 忽略 */
     }
@@ -288,6 +310,10 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
         setPayMsg(`支付成功，已到账 ¥${(d.order.amount_micro / 1_000_000).toFixed(2)}`)
         setPayErr("")
         onUsage()
+      } else if (d.order.status === "closed") {
+        if (!silent) { setPayErr("订单已关闭或超过支付有效期，请重新下单"); setPayMsg("") }
+      } else if (d.order.status === "refunded") {
+        if (!silent) { setPayErr("这笔订单已经退款"); setPayMsg("") }
       } else if (!silent) {
         setPayErr("这笔订单还没有支付成功；如果已经付过款，请稍等几秒再点「刷新状态」")
         setPayMsg("")
@@ -297,6 +323,31 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     } catch (e: any) {
       if (!silent) setPayErr(e.message)
       return false
+    }
+  }
+
+  async function resumeOrder(o: PayOrder) {
+    setPayErr(""); setPayMsg(""); setPaying(true)
+    try {
+      const d = await api<{ order: PayOrder; pay_url: string }>(`/api/pay/orders/${encodeURIComponent(o.id)}/pay`, { method: "POST" })
+      window.location.href = d.pay_url
+    } catch (e: any) {
+      setPayErr(e.message || "继续支付失败，请刷新订单状态")
+      setPaying(false)
+      await loadPay()
+    }
+  }
+
+  async function cancelOrder(o: PayOrder) {
+    if (!(await uiConfirm({ title: "取消这笔充值订单？", description: `订单 ${o.id} 关闭后将不能继续支付，需要时请重新下单。`, confirmText: "取消订单", cancelText: "保留订单", danger: true }))) return
+    setPayErr(""); setPayMsg("")
+    try {
+      await api(`/api/pay/orders/${encodeURIComponent(o.id)}/cancel`, { method: "POST" })
+      setPayMsg("订单已关闭")
+      await loadPay()
+      onUsage()
+    } catch (e: any) {
+      setPayErr(e.message || "取消订单失败")
     }
   }
 
@@ -638,6 +689,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
       setMsg(`兑换成功，到账 ¥${(d.amount_micro / 1_000_000).toFixed(2)}`)
       setCode("")
       onUsage()
+      await loadPay()
     } catch (e: any) {
       setErr(e.message)
     }
@@ -936,16 +988,25 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
                   <button className="btn primary small" onClick={payNow} disabled={paying}>
                     {paying ? "正在创建订单…" : `去支付 ¥${pay.packages.find((p) => p.id === payPkg)?.yuan ?? ""}`}
                   </button>
+                  <div className="small muted" style={{ marginTop: 6 }}>待支付订单 {pay.expires_hours ?? 24} 小时内有效；离开支付页后可在下方订单里继续支付或取消。</div>
                   {pay && pay.orders.length > 0 && (
-                    <details className="settings-orders" style={{ marginTop: 12 }}>
-                      <summary className="small muted">充值订单（{pay.orders.length}）</summary>
+                    <details className="settings-orders" style={{ marginTop: 12 }} open={pay.orders.some((o) => o.status === "pending")}>
+                      <summary className="small muted">充值订单（{pay.orders_total ?? pay.orders.length}）</summary>
                       {pay.orders.map((o) => (
-                        <div className="mem-item" key={o.id}>
-                          <span className={`badge ${o.status === "paid" ? "accent" : ""}`}>{o.status === "paid" ? "已到账" : "待支付"}</span>
-                          <span className="txt small">
+                        <div className="mem-item billing-row" key={o.id} style={{ alignItems: "flex-start" }}>
+                          <span className={`badge ${o.status === "paid" ? "accent" : ""}`}>{PAY_STATUS_LABEL[o.status] || o.status}</span>
+                          <span className="txt small" style={{ minWidth: 0 }}>
                             {o.title} · ¥{(o.amount_micro / 1_000_000).toFixed(2)} · {new Date(o.created_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}
+                            {o.status === "pending" && o.expires_at ? <span className="muted"> · {new Date(o.expires_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })} 前有效</span> : null}
+                            {o.status === "refunded" && o.refund_reason ? <span className="muted"> · {o.refund_reason}</span> : null}
                           </span>
-                          {o.status !== "paid" && <button className="btn ghost small" onClick={() => void checkOrder(o.id)}>刷新状态</button>}
+                          {o.status === "pending" && (
+                            <span className="row billing-actions" style={{ gap: 4, flexWrap: "wrap" }}>
+                              <button className="btn primary small" onClick={() => void resumeOrder(o)} disabled={paying || !pay.enabled}>去支付</button>
+                              <button className="btn ghost small" onClick={() => void checkOrder(o.id)}>刷新状态</button>
+                              <button className="btn ghost small" onClick={() => void cancelOrder(o)}>取消</button>
+                            </span>
+                          )}
                         </div>
                       ))}
                     </details>
@@ -963,6 +1024,26 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               </div>
               {msg && <div className="small" style={{ color: "var(--ok)", marginTop: 8 }}>{msg}</div>}
               {err && <div className="small" style={{ color: "var(--danger)", marginTop: 8 }}>{err}</div>}
+              <details className="settings-orders" style={{ marginTop: 14 }} onToggle={(e) => { if (e.currentTarget.open && ledger.length === 0 && !ledgerBusy) void loadLedger(0) }}>
+                <summary className="small muted">资金明细（{ledgerTotal}）</summary>
+                {ledger.length === 0 ? (
+                  <div className="small muted" style={{ padding: "4px 0" }}>{ledgerBusy ? "加载中…" : "还没有资金变动记录"}</div>
+                ) : (
+                  ledger.map((it) => (
+                    <div className="mem-item billing-row" key={it.id} style={{ alignItems: "flex-start" }}>
+                      <span className="badge">{LEDGER_LABEL[it.kind] || it.kind}</span>
+                      <span className="txt small" style={{ minWidth: 0 }}>
+                        <b style={{ color: it.delta_micro >= 0 ? "var(--ok)" : "var(--danger)" }}>{it.delta_micro >= 0 ? "+" : "−"}¥{(Math.abs(it.delta_micro) / 1_000_000).toFixed(2)}</b>
+                        {it.note ? <span className="muted"> · {it.note}</span> : null}
+                        <span className="muted"> · 余额 ¥{(it.balance_after_micro / 1_000_000).toFixed(2)} · {new Date(it.created_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+                      </span>
+                    </div>
+                  ))
+                )}
+                {ledgerTotal > ledger.length && (
+                  <button className="btn ghost small" disabled={ledgerBusy} onClick={() => void loadLedger(ledger.length)}>{ledgerBusy ? "加载中…" : "加载更多"}</button>
+                )}
+              </details>
             </div>
           </>)}
         </>)}

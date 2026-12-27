@@ -700,8 +700,8 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 		}
 	}
 	if paying && cost > 0 {
-		// 余额扣不动就按 0 处理，不打断这次已经完成的回答
-		_ = a.st.AddBalance(u.ID, -cost)
+		// 余额扣不动就按 0 处理，不打断这次已经完成的回答；扣款写入 consume 流水。
+		a.chargePlatformUsage(u.ID, cost, "session:"+sess.ID, chosen.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{
 		UserID: u.ID, SessionID: sess.ID, ModelID: chosen.ID, ProviderID: provID,

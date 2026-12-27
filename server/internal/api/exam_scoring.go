@@ -85,7 +85,7 @@ func (a *API) settleExamSimpleUsage(u store.User, am agentModel, paying bool, us
 		cost = 0
 	}
 	if paying && cost > 0 {
-		_ = a.st.AddBalance(u.ID, -cost)
+		a.chargePlatformUsage(u.ID, cost, route, am.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: am.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: route})
 	_ = a.st.IncrUsage(u.ID)

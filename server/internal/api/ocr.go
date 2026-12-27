@@ -228,7 +228,7 @@ func (a *API) handleOCR(w http.ResponseWriter, r *http.Request, u store.User) {
 		cost = 0
 	} else {
 		if paying && cost > 0 {
-			_ = a.st.AddBalance(u.ID, -cost)
+			a.chargePlatformUsage(u.ID, cost, "ocr", m.ID)
 		}
 		_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: m.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: "ocr"})
 		_ = a.st.IncrUsage(u.ID)

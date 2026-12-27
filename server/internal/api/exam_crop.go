@@ -337,7 +337,7 @@ func (a *API) handleExamCropGrade(w http.ResponseWriter, r *http.Request, u stor
 		cost = 0
 	}
 	if paying && cost > 0 {
-		_ = a.st.AddBalance(u.ID, -cost)
+		a.chargePlatformUsage(u.ID, cost, "exam:"+p.ID, am.ID)
 	}
 	_ = a.st.AddUsageLog(store.UsageLog{UserID: u.ID, SessionID: "", ModelID: am.ID, ProviderID: provID, PromptTokens: pt, CompletionTokens: ct, CostMicro: cost, Route: "exam-grader-crop"})
 	_ = a.st.IncrUsage(u.ID)
