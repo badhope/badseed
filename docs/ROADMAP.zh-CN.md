@@ -224,7 +224,8 @@ Badseed 的核心链路已经完整：单二进制 Go 后端、React/PWA、对�
 | 并发缺陷 | `-race` 复现并修复 `API.obsRuntime()` 首次初始化数据竞争（统一经 `sync.Once.Do`）及测试假 SSH 服务器 PTY 关闭/window-change 竞争；复查其余 `sync.Once` 懒初始化无同类问题 |
 | 公共输入面 | 支付回调 `ParseForm` 前 64KB 上限；技能导入 1MB、插件 ZIP `maxPluginZipBytes+1MB` multipart 总大小上限；客户端事件上报与分享 OG 图 120 次/分钟限频；分享密码常数时间比较与 OG `nosniff` |
 | 旧内容清理 | 删除零调用 `SearchFiles`/`MemoryForPromptWithQuery` 旧包装；文档路由计数修正 401→400；分享 OG、`/fresh`、文档预览过期页、对比/反馈公开提示页及答题卡/讲评讲义/成绩反馈窗口统一 Nocturne 主题（打印区保留白纸） |
-| 测试稳定性 | PTY 重连测试改用输出完成标记、并行子智能体测试改用到达屏障、改试卷 40 份压测在 `-race` 下时限 180 秒；`-race` 定位的真实竞态与假失败分开处理 |
+| 测试稳定性 | PTY 重连测试改用输出完成标记、并行子智能体测试改用到达屏障、改试卷 40 份压测在 `-race` 下时限 180 秒、多模态画图断言等待最终正文追平、图片滚入视口并解码完成；`-race` 定位的真实竞态与假失败分开处理 |
+| 验收与发布 | 全量 Go 测试、`go vet`、OpenAPI check、关键包与 API 并发/资金路径 `-race`、黄金评测基线 9/9、前端 lint/tsc/build、本地 E2E 8/8 视觉 0.000% + 175 smoke + 14 多模态全过；提交 `2d43dfa` 三端同步，release `20261227-094113`（sha256 `c1fe2ebafcd99fd0347cf9f927adedf47d4eda271713108a9237c7d044374caa`），主备线上均 `1.23.3` 且公开冒烟 10/10 |
 
 ### 全站视觉焕新 Nocturne Seed（v1.23.0 已完成）
 

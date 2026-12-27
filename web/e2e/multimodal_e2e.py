@@ -123,7 +123,13 @@ def main() -> int:
         got_img = False
         try:
             img.wait_for(state="visible", timeout=25000)
-            # 图片带 loading="lazy"：先滚入视口再等待真正解码完成，避免固定 300ms 在高负载下误判。
+            # 前端 done 后会平滑追平剩余正文：先等最终句出现，避免正文还没追平就断言。
+            for _ in range(60):
+                body_text = page.locator(".messages, main").first.inner_text()
+                if "可以直接下载或继续引用。" in body_text:
+                    break
+                page.wait_for_timeout(150)
+            # 图片带 loading="lazy"：先滚入视口再等待真正解码完成。
             img.scroll_into_view_if_needed()
             for _ in range(50):
                 if img.evaluate("el => el.complete && el.naturalWidth > 0"):
