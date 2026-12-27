@@ -1,36 +1,80 @@
+import { useState } from "react";
+
 export type SeedStat = { label: string; value: string; title?: string }
 export type SeedAction = { label: string; onClick: () => void; title?: string; primary?: boolean; disabled?: boolean }
 
-/** 种子线：一条轻量上下文条，把当前对话 / 任务长出的资料、来源和下一步动作串在一起。 */
-export function SeedLine({ stats, actions, hint }: { stats: SeedStat[]; actions?: SeedAction[]; hint?: string }) {
+/**
+ * 种子线：一条轻量上下文条，把当前对话 / 任务长出的资料、来源和下一步动作串在一起。
+ * 可折叠：默认折叠时只占一行，展开后才显示统计与动作；展开状态按 storageKey 记住。
+ */
+export function SeedLine({
+  stats,
+  actions,
+  hint,
+  defaultOpen = false,
+  storageKey = "bs_seedline_open",
+}: {
+  stats: SeedStat[]
+  actions?: SeedAction[]
+  hint?: string
+  defaultOpen?: boolean
+  storageKey?: string
+}) {
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(storageKey)
+      return saved === null ? defaultOpen : saved === "1"
+    } catch { return defaultOpen }
+  })
+  const toggle = () => setOpen((prev) => {
+    const next = !prev
+    try { localStorage.setItem(storageKey, next ? "1" : "0") } catch { /* 忽略 */ }
+    return next
+  })
   if (stats.length === 0 && (!actions || actions.length === 0)) return null
+  const brief = stats.slice(0, 2).map((s) => `${s.label} ${s.value}`).join(" · ")
   return (
-    <div className="seed-line" role="region" aria-label="当前上下文">
-      <div className="seed-line-mark" aria-hidden="true"><i /></div>
-      <div className="seed-line-main">
+    <div className={`seed-line ${open ? "is-open" : "is-collapsed"}`} role="region" aria-label="当前上下文">
+      <button
+        type="button"
+        className="seed-line-toggle"
+        onClick={toggle}
+        aria-expanded={open}
+        title={open ? "收起种子线，给对话内容让出空间" : "展开种子线：查看对话统计与存为笔记、去工作区继续、分享、导出"}
+      >
+        <span className="seed-line-mark" aria-hidden="true"><i /></span>
         <span className="seed-line-title">种子线{hint ? <small>{hint}</small> : null}</span>
-        <div className="seed-line-stats">
-          {stats.map((s) => (
-            <span className="seed-chip" key={s.label + s.value} title={s.title || `${s.label}：${s.value}`}>
-              <em>{s.label}</em><b>{s.value}</b>
-            </span>
-          ))}
-        </div>
-      </div>
-      {actions && actions.length > 0 && (
-        <div className="seed-line-actions">
-          {actions.map((a) => (
-            <button
-              key={a.label}
-              type="button"
-              className={`btn small ${a.primary ? "primary" : "ghost"}`}
-              onClick={a.onClick}
-              title={a.title || a.label}
-              disabled={a.disabled}
-            >
-              {a.label}
-            </button>
-          ))}
+        {!open && brief && <span className="seed-line-brief" aria-hidden="true">{brief}</span>}
+        <span className="seed-line-toggle-label">{open ? "收起" : "展开"}</span>
+        <svg className="seed-line-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+      {open && (
+        <div className="seed-line-detail">
+          {stats.length > 0 && (
+            <div className="seed-line-stats">
+              {stats.map((s) => (
+                <span className="seed-chip" key={s.label + s.value} title={s.title || `${s.label}：${s.value}`}>
+                  <em>{s.label}</em><b>{s.value}</b>
+                </span>
+              ))}
+            </div>
+          )}
+          {actions && actions.length > 0 && (
+            <div className="seed-line-actions">
+              {actions.map((a) => (
+                <button
+                  key={a.label}
+                  type="button"
+                  className={`btn small ${a.primary ? "primary" : "ghost"}`}
+                  onClick={a.onClick}
+                  title={a.title || a.label}
+                  disabled={a.disabled}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

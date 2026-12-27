@@ -2016,6 +2016,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       {tasks.length > 0 && (
         <SeedLine
           hint="这个工作区线程的进度"
+          defaultOpen
+          storageKey="bs_agent_seedline_open"
           stats={(() => {
             const last = tasks[tasks.length - 1]
             const changed = tasks.reduce((n, t) => n + (t.changes?.length || 0), 0)

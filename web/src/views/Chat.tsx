@@ -1974,7 +1974,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           <button className="btn ghost small" onClick={() => setShareOptsOpen(false)}>取消</button>
         </div>
       )}
-      {hasMsgs && <SeedLine stats={seedStats} actions={seedActions} hint="这条对话长出的脉络" />}
+      {hasMsgs && <SeedLine stats={seedStats} actions={seedActions} hint="对话工具 · 存为笔记 / 分享 / 导出" storageKey="bs_chat_seedline_open" />}
       {toolNote && <div className="small muted tool-note"><Wrench size={13} aria-hidden="true" /> 已调用工具：{toolNote}</div>}
       {!hasMsgs ? (
         <div className="home">
