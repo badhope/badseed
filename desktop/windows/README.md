@@ -27,10 +27,10 @@ Badseed 的 Windows 轻客户端：**一个约 8 MB 的单 EXE**，使用系统�
 
 ## 下载与使用
 
-从 GitHub Releases 下载 `desktop-v1.0.0` 下的：
+从 GitHub Release [`desktop-v1.0.0`](https://github.com/badhope/badseed/releases/tag/desktop-v1.0.0) 下载：
 
-- `BadseedDesktop-windows-amd64.exe`
-- `BadseedDesktop-windows-amd64.exe.sha256`
+- [`BadseedDesktop-windows-amd64.exe`](https://github.com/badhope/badseed/releases/download/desktop-v1.0.0/BadseedDesktop-windows-amd64.exe)（8,987,648 字节，SHA-256 `ae060e3f5bb0238f7f1b788e655fac7b599c72ef39480198cc4eda119583bcb6`）
+- [`BadseedDesktop-windows-amd64.exe.sha256`](https://github.com/badhope/badseed/releases/download/desktop-v1.0.0/BadseedDesktop-windows-amd64.exe.sha256)
 
 PowerShell 校验：
 
