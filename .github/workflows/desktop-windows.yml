@@ -88,7 +88,10 @@ jobs:
           if (Test-Path $out) { Get-Content $out } else { throw 'ui-smoke report missing' }
           $j = Get-Content $out -Raw | ConvertFrom-Json
           if ($p.ExitCode -ne 0 -or -not $j.ok) { throw "ui-smoke failed (exit $($p.ExitCode)): $($j.error)" }
-          Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime)"
+          if (-not $j.window_handle) { throw 'ui-smoke: window handle missing' }
+          if (-not $j.server_saved -or -not $j.recent_saved) { throw 'ui-smoke: connect settings not persisted' }
+          if (-not $j.unread_binding) { throw 'ui-smoke: unread notification bridge failed under CSP' }
+          Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime); tray=$($j.tray_added); hotkey=$($j.hotkey_registered)"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

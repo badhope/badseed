@@ -158,7 +158,6 @@ func Run(args []string) int {
 			return 1
 		}
 		cfg = desktop.DefaultConfig()
-		cfg.HotkeyEnabled = false
 		cfg.CloseToTray = false
 		cfg.AutoCheckUpdate = false
 		mutexToUse = fmt.Sprintf(`Local\BadseedDesktop.Smoke.%d`, os.Getpid())
@@ -478,7 +477,17 @@ func (a *App) handleSmokeLoaded(raw string) {
 		return
 	}
 	a.smokeDone = true
-	if err := writeSmokeSuccess(a.smokePath, raw); err != nil {
+	extra := map[string]any{
+		"tray_added":        a.trayAdded,
+		"hotkey_registered": a.hotkeyEffective,
+		"window_handle":     a.hwnd != 0,
+		"unread_binding":    a.unreadKnown && a.unread == 1,
+	}
+	if cfg, err := desktop.LoadConfig(a.cfgPath); err == nil {
+		extra["server_saved"] = cfg.ServerURL != ""
+		extra["recent_saved"] = len(cfg.RecentServers) > 0
+	}
+	if err := writeSmokeSuccess(a.smokePath, raw, extra); err != nil {
 		a.smokeFailed = true
 	}
 	a.exitApp()

@@ -32,7 +32,9 @@ func newSmokeTestServer() *httptest.Server {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Badseed Desktop Smoke</title></head><body><div id="smoke-ready">smoke-ready</div><script>setTimeout(function(){try{if(typeof window.badseedNotifyUnread==='function'){var p=window.badseedNotifyUnread(1);if(p&&p.catch)p.catch(function(){});}}catch(e){}},120);</script></body></html>`))
+		// 模拟 Badseed 主站的严格 CSP：页面内联脚本不可执行，只有 WebView2 注入脚本与同源资源可运行。
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Badseed Desktop Smoke</title></head><body><div id="smoke-ready">smoke-ready</div></body></html>`))
 	})
 	return httptest.NewServer(mux)
 }
@@ -45,6 +47,7 @@ func smokeConnectScript(targetURL string) string {
 	return `(function () {
   var TARGET = ` + jsString(targetURL) + `;
   var submitted = false;
+  var notified = false;
   function fireLoaded(u) {
     try {
       if (typeof window.badseedSmokeLoaded === 'function') {
@@ -77,6 +80,15 @@ func smokeConnectScript(targetURL string) string {
         return;
       }
       if (document.getElementById('smoke-ready')) {
+        if (!notified && typeof window.badseedNotifyUnread === 'function') {
+          notified = true;
+          try {
+            var q = window.badseedNotifyUnread(1);
+            if (q && typeof q.catch === 'function') q.catch(function () {});
+          } catch (e) { /* 记录为未读桥接失败 */ }
+          setTimeout(tick, 160);
+          return;
+        }
         fireLoaded(location.href);
         return;
       }
@@ -118,8 +130,8 @@ func writeSmokeFailure(path, stage, msg string) {
 	})
 }
 
-func writeSmokeSuccess(path, url string) error {
-	return writeSmokeJSON(path, map[string]any{
+func writeSmokeSuccess(path, url string, extra map[string]any) error {
+	report := map[string]any{
 		"ok":               true,
 		"stage":            "connect-flow",
 		"url":              url,
@@ -128,7 +140,11 @@ func writeSmokeSuccess(path, url string) error {
 		"webview2_runtime": webView2RuntimeVersion(),
 		"bridge":           true,
 		"checked_at":       time.Now().Format(time.RFC3339),
-	})
+	}
+	for k, v := range extra {
+		report[k] = v
+	}
+	return writeSmokeJSON(path, report)
 }
 
 func smokeTimeoutSeconds() time.Duration { return 30 * time.Second }
