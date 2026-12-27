@@ -1,0 +1,102 @@
+name: Windows Desktop
+
+on:
+  push:
+    branches: [main]
+    tags: ['desktop-v*']
+  pull_request:
+    paths:
+      - 'desktop/windows/**'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-desktop:
+    name: Build & smoke test Windows EXE
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.0'
+          cache-dependency-path: desktop/windows/go.sum
+
+      - name: Install rsrc
+        run: go install github.com/akavel/rsrc@v0.10.2
+
+      - name: Unit tests
+        working-directory: desktop/windows
+        run: go test ./internal/desktop -count=1
+
+      - name: Vet (windows/amd64)
+        working-directory: desktop/windows
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+          go vet ./...
+
+      - name: Build Windows EXE
+        working-directory: desktop/windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rsrc = Join-Path (go env GOPATH) 'bin\rsrc.exe'
+          & $rsrc -arch amd64 -manifest assets/app.manifest -ico assets/badseed.ico -o cmd/badseed-desktop/rsrc_windows_amd64.syso
+          if ($LASTEXITCODE -ne 0) { throw "rsrc failed: $LASTEXITCODE" }
+          $version = (Get-Content VERSION -Raw).Trim()
+          $commit = (git rev-parse --short HEAD).Trim()
+          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X badseed.local/desktop/internal/buildinfo.Version=$version -X badseed.local/desktop/internal/buildinfo.Commit=$commit -X badseed.local/desktop/internal/buildinfo.BuiltAt=$builtAt" -o dist/BadseedDesktop-windows-amd64.exe ./cmd/badseed-desktop
+          if ($LASTEXITCODE -ne 0) { throw "go build failed: $LASTEXITCODE" }
+          $hash = (Get-FileHash dist/BadseedDesktop-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  BadseedDesktop-windows-amd64.exe" | Set-Content -Encoding ASCII -NoNewline dist/BadseedDesktop-windows-amd64.exe.sha256
+          Get-Item dist/BadseedDesktop-windows-amd64.exe | Select-Object FullName, Length
+          Get-Content dist/BadseedDesktop-windows-amd64.exe.sha256
+
+      - name: Self-check on real Windows
+        working-directory: desktop/windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'dist\BadseedDesktop-windows-amd64.exe'
+          $out = Join-Path $PWD 'dist\selfcheck.json'
+          $p = Start-Process -FilePath $exe -ArgumentList '--self-check', $out -PassThru
+          if (-not $p.WaitForExit(30000)) { try { $p.Kill() } catch {}; throw 'self-check timeout' }
+          if (Test-Path $out) { Get-Content $out } else { throw 'self-check report missing' }
+          if ($p.ExitCode -ne 0) { throw "self-check exited $($p.ExitCode)" }
+          $j = Get-Content $out -Raw | ConvertFrom-Json
+          if ($j.version -ne (Get-Content VERSION -Raw).Trim()) { throw "version mismatch: $($j.version)" }
+          if ($j.goos -ne 'windows') { throw "goos mismatch: $($j.goos)" }
+          if (-not $j.webview2_available) { throw 'WebView2 Runtime not found on Windows runner' }
+          Write-Host "WebView2 runtime: $($j.webview2_runtime)"
+
+      - name: UI smoke test (WebView2 connect flow)
+        working-directory: desktop/windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'dist\BadseedDesktop-windows-amd64.exe'
+          $out = Join-Path $PWD 'dist\ui-smoke.json'
+          $p = Start-Process -FilePath $exe -ArgumentList '--ui-smoke', $out -PassThru
+          if (-not $p.WaitForExit(90000)) { try { $p.Kill() } catch {}; throw 'ui-smoke timeout' }
+          if (Test-Path $out) { Get-Content $out } else { throw 'ui-smoke report missing' }
+          $j = Get-Content $out -Raw | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $j.ok) { throw "ui-smoke failed (exit $($p.ExitCode)): $($j.error)" }
+          Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime)"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: badseed-desktop-windows-amd64
+          path: |
+            desktop/windows/dist/BadseedDesktop-windows-amd64.exe
+            desktop/windows/dist/BadseedDesktop-windows-amd64.exe.sha256
+            desktop/windows/dist/selfcheck.json
+            desktop/windows/dist/ui-smoke.json
+          if-no-files-found: error

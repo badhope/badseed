@@ -1,0 +1,131 @@
+package desktop
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNormalizeServerURL(t *testing.T) {
+	okCases := map[string]string{
+		"bs.badhope.top":                   "https://bs.badhope.top",
+		"  https://bs.badhope.top/  ":      "https://bs.badhope.top",
+		"HTTPS://Example.COM/Badseed/":     "https://Example.COM/Badseed",
+		"localhost:8080":                   "http://localhost:8080",
+		"127.0.0.1:8080/":                  "http://127.0.0.1:8080",
+		"192.168.1.20:8000/badseed/":       "http://192.168.1.20:8000/badseed",
+		"10.0.0.8":                         "http://10.0.0.8",
+		"[::1]:8080/":                      "http://[::1]:8080",
+		"http://example.com/sub/path/":     "http://example.com/sub/path",
+		"https://example.com:8443/badseed": "https://example.com:8443/badseed",
+	}
+	for in, want := range okCases {
+		got, err := NormalizeServerURL(in)
+		if err != nil {
+			t.Fatalf("NormalizeServerURL(%q) error: %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("NormalizeServerURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	badCases := []string{
+		"", "   ", "https://bs bad.top", "ftp://example.com", "mailto:a@b.com",
+		"https://user:pass@example.com", "https://example.com/?x=1", "https://example.com/#frag",
+		"https://", "https://example.com/a/../b", "https://example.com/" + strings.Repeat("a", 2100),
+	}
+	for _, in := range badCases {
+		if got, err := NormalizeServerURL(in); err == nil {
+			t.Fatalf("NormalizeServerURL(%q) = %q, want error", in, got)
+		}
+	}
+}
+
+func TestHealthURL(t *testing.T) {
+	if got := HealthURL("https://bs.badhope.top/"); got != "https://bs.badhope.top/api/health" {
+		t.Fatalf("HealthURL = %q", got)
+	}
+	if got := HealthURL("https://example.com/badseed"); got != "https://example.com/badseed/api/health" {
+		t.Fatalf("HealthURL subpath = %q", got)
+	}
+}
+
+func TestProbeServerSuccessAndErrors(t *testing.T) {
+	client := &http.Client{Timeout: 3 * time.Second}
+	ctx := context.Background()
+
+	t.Run("success", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/health" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"name":"badseed","ok":true,"version":"1.25.2","sandbox":"bwrap"}`)
+		}))
+		defer srv.Close()
+		info, err := ProbeServer(ctx, srv.URL, client)
+		if err != nil {
+			t.Fatalf("ProbeServer: %v", err)
+		}
+		if info.Version != "1.25.2" || info.BaseURL != srv.URL || info.Sandbox != "bwrap" {
+			t.Fatalf("unexpected info: %+v", info)
+		}
+	})
+
+	t.Run("not badseed name", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"name":"other","ok":true,"version":"9.9.9"}`)
+		}))
+		defer srv.Close()
+		if _, err := ProbeServer(ctx, srv.URL, client); err == nil || !strings.Contains(err.Error(), "其他服务") {
+			t.Fatalf("unexpected err: %v", err)
+		}
+	})
+
+	t.Run("ok false", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"name":"badseed","ok":false}`)
+		}))
+		defer srv.Close()
+		if _, err := ProbeServer(ctx, srv.URL, client); err == nil || !strings.Contains(err.Error(), "ok=false") {
+			t.Fatalf("unexpected err: %v", err)
+		}
+	})
+
+	t.Run("html page", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<!doctype html><title>not json</title>`)
+		}))
+		defer srv.Close()
+		if _, err := ProbeServer(ctx, srv.URL, client); err == nil || !strings.Contains(err.Error(), "不是 Badseed") {
+			t.Fatalf("unexpected err: %v", err)
+		}
+	})
+
+	t.Run("redirect rejected", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/login", http.StatusFound)
+		}))
+		defer srv.Close()
+		if _, err := ProbeServer(ctx, srv.URL, client); err == nil || !strings.Contains(err.Error(), "跳转") {
+			t.Fatalf("unexpected err: %v", err)
+		}
+	})
+
+	t.Run("404 and 500", func(t *testing.T) {
+		for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+			}))
+			_, err := ProbeServer(ctx, srv.URL, client)
+			srv.Close()
+			if err == nil {
+				t.Fatalf("status %d: expected error", code)
+			}
+		}
+	})
+}

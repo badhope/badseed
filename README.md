@@ -40,7 +40,7 @@
 - **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成、图片生成（`/images/generations`）与实时语音对话（Realtime WebSocket）都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
 - **看上去也像一件作品**：全站换用 **Nocturne Seed（暗夜种子图书馆）** 视觉系统——深林墨绿底、暖米纸张内容面板、荧光嫩芽绿强调与植物种子/根系蚀刻，宋体编辑式标题、等宽索引与编号侧栏；登录页、对话首页、纸张回答卡、工作区、资料库、自动化、远程工作区、设置、公开协议页与移动端统一，默认「深林墨夜」并提供「晨雾纸光」备选主题。
-- **手机和电脑都当主力**：响应式布局、抽屉导航、胶囊快捷底栏、44px 触控目标、PWA 离线阅读最近对话与断网补发队列。
+- **手机和电脑都当主力**：响应式布局、抽屉导航、胶囊快捷底栏、44px 触控目标、PWA 离线阅读最近对话与断网补发队列；另有 **Badseed Desktop Windows 轻客户端**（约 8 MB 单 EXE，使用系统 WebView2，托盘常驻 / 全局热键 / 桌面通知 / 开机自启，复用同一套服务端，`desktop/windows/`）。
 - **开源自托管**：Go + SQLite 单二进制，前端静态构建，一个数据目录就能跑；适合放到自己的服务器或 NAS。
 
 ## 功能总览
@@ -56,6 +56,7 @@
 | 🧪 改试卷助手 | 整卷原图、手动画题框或 AI 框选、标准答案与评分标准模板、逐题打分与评语、复核抽屉（←/→、j/k、S、Esc 快捷键）、批量班级批改、XLSX 导出、家长分享；**题库模板 JSON 导出/导入共享**（`badseed.exam-bank/v1`，导入校验与重名后缀，导出不含账号信息）与**班级/学科跨考试成绩趋势**（平均得分率、及格率、优秀率、首末变化，按学科/班级筛选，点击柱子切换考试，v1.19.0） |
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
 | ⚙️ 设置与能力 | **Nocturne Seed 全站视觉**（支持「深林墨夜」默认主题与「晨雾纸光」浅色主题；v1.25.0 新增高清植物/纸纹贴图、可交互孢子菌丝动态背景与可拖拽 WebGL 3D 种子球）、账号、**余额与充值**（动态档位/渠道、待支付订单续付与取消/过期时间、已退款原因、部分退款进度、**资金汇总**（累计入账/消耗/近 30 天）、**资金明细流水**分页与变动后余额、账单 CSV 导出，v1.25.0）、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
+| 🪟 Windows 桌面端 | **Badseed Desktop v1.0.0**（`desktop/windows/`，GitHub Release `desktop-v1.0.0`）：约 8 MB 单 EXE + 系统 WebView2，不捆绑 Chromium、不复制前端；连接页 `/api/health` 校验与最近服务器、托盘常驻与关闭最小化、`Ctrl+Alt+B` 全局热键、未读托盘气泡通知、窗口位置记忆与单实例、开机自启、站外链接交给系统浏览器、GitHub Releases 更新检查、`--self-check` / `--ui-smoke` 自检；Windows CI 真实环境构建与连接全链路冒烟 |
 | 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`，统一 `--json` 与 0–7 退出码）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0） |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、**兑换码**（有效期/备注/停用恢复）、**支付订单**（动态充值档位、状态/邮箱/订单号筛选分页、金额笔数汇总、网关查单补入账、关闭、多次部分退款扣回/仅登记、退款记录、CSV 导出）、**资金流水**（全站五类流水与搜索分页、CSV 导出）、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 9 场景基线（`badseed-ops eval` / CI）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
@@ -144,6 +145,10 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
 `deploy/nginx.badseed.conf` 提供反向代理与安全响应头模板，部署前请将其中的 `badseed.example.com` 换成你的域名。
+
+### 方式三：Windows 桌面客户端
+
+从 GitHub Releases 下载 `BadseedDesktop-windows-amd64.exe`（标签 `desktop-v1.0.0`），校验 SHA-256 后双击运行即可，无需安装。客户端使用 Windows 自带的 WebView2，首启会显示连接页，输入官方地址或你的自托管实例地址并确认 `/api/health` 即可进入。源码、构建脚本与详细说明见 [`desktop/windows/README.md`](desktop/windows/README.md)。
 
 ### 首次使用
 
@@ -251,6 +256,7 @@ badseed/
 │  ├─ sdk/badseed/        官方 Go SDK
 │  └─ internal/           api / store / workspace / mcpclient / safehttp / search / router / exam / ...
 ├─ docs_service/         Python 文档生成服务
+├─ desktop/windows/      Windows 桌面客户端（Go + 系统 WebView2，约 8 MB 单 EXE）
 ├─ deploy/               Docker、Nginx、systemd 部署模板
 ├─ docs/                 架构、PRD、设计、前端策略、开发计划与截图
 └─ .github/              CI、Issue 模板与 PR 模板

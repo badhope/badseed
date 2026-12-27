@@ -1,0 +1,134 @@
+//go:build windows
+
+package winclient
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"badseed.local/desktop/internal/buildinfo"
+)
+
+// newSmokeTestServer 提供一个本地假 Badseed 服务，仅用于 --ui-smoke 验证
+// WebView2 初始化、连接页桥接、/api/health 探测与页面跳转全链路。
+func newSmokeTestServer() *httptest.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"badseed","ok":true,"version":"smoke-1.25.2","sandbox":"bwrap"}`))
+	})
+	mux.HandleFunc("/api/notifications", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"notifications":[],"unread":0}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Badseed Desktop Smoke</title></head><body><div id="smoke-ready">smoke-ready</div><script>setTimeout(function(){try{if(typeof window.badseedNotifyUnread==='function'){var p=window.badseedNotifyUnread(1);if(p&&p.catch)p.catch(function(){});}}catch(e){}},120);</script></body></html>`))
+	})
+	return httptest.NewServer(mux)
+}
+
+// smokeConnectScript 在 --ui-smoke 模式注入：
+// 1) 在本地连接页自动填入测试服务器并提交，走真实 badseedConnect 桥接与健康检查；
+// 2) 到达测试站后回调 badseedSmokeLoaded 通知 Go 写报告并退出；
+// 3) 若连接页返回错误则立即上报失败，避免等待超时。
+func smokeConnectScript(targetURL string) string {
+	return `(function () {
+  var TARGET = ` + jsString(targetURL) + `;
+  var submitted = false;
+  function fireLoaded(u) {
+    try {
+      if (typeof window.badseedSmokeLoaded === 'function') {
+        var p = window.badseedSmokeLoaded(String(u));
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+  function tick() {
+    try {
+      var proto = location.protocol;
+      if (proto !== 'http:' && proto !== 'https:') {
+        var input = document.getElementById('server');
+        var form = document.getElementById('connect-form');
+        var status = document.getElementById('status');
+        if (status && status.getAttribute('data-kind') === 'err') {
+          fireLoaded('error:' + (status.textContent || '连接页返回错误'));
+          return;
+        }
+        if (input && form && typeof window.badseedConnect === 'function') {
+          if (!submitted) {
+            submitted = true;
+            input.value = TARGET;
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          }
+          setTimeout(tick, 250);
+          return;
+        }
+        setTimeout(tick, 150);
+        return;
+      }
+      if (document.getElementById('smoke-ready')) {
+        fireLoaded(location.href);
+        return;
+      }
+    } catch (e) { /* 继续重试 */ }
+    setTimeout(tick, 150);
+  }
+  if (document.readyState === 'complete') setTimeout(tick, 180);
+  else window.addEventListener('load', function () { setTimeout(tick, 220); });
+})();`
+}
+
+func writeSmokeJSON(path string, report map[string]any) error {
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func writeSmokeFailure(path, stage, msg string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	_ = writeSmokeJSON(path, map[string]any{
+		"ok":               false,
+		"stage":            stage,
+		"error":            msg,
+		"version":          buildinfo.Version,
+		"commit":           buildinfo.Commit,
+		"webview2_runtime": webView2RuntimeVersion(),
+		"checked_at":       time.Now().Format(time.RFC3339),
+	})
+}
+
+func writeSmokeSuccess(path, url string) error {
+	return writeSmokeJSON(path, map[string]any{
+		"ok":               true,
+		"stage":            "connect-flow",
+		"url":              url,
+		"version":          buildinfo.Version,
+		"commit":           buildinfo.Commit,
+		"webview2_runtime": webView2RuntimeVersion(),
+		"bridge":           true,
+		"checked_at":       time.Now().Format(time.RFC3339),
+	})
+}
+
+func smokeTimeoutSeconds() time.Duration { return 30 * time.Second }

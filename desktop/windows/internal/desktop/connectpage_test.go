@@ -1,0 +1,54 @@
+package desktop
+
+import (
+	"html"
+	"strings"
+	"testing"
+)
+
+func TestConnectPageHTML(t *testing.T) {
+	raw := ConnectPageHTML(ConnectPageData{
+		Version:     "1.0.0",
+		DefaultURL:  "https://bs.badhope.top",
+		Recent:      []string{"https://bs.badhope.top", "https://self.example.com/badseed"},
+		CloseToTray: true,
+	})
+	html := html.UnescapeString(raw)
+	for _, want := range []string{
+		"Badseed Desktop", "NOCTURNE SEED", "连接到你的 Badseed", "https://bs.badhope.top",
+		"https://self.example.com/badseed", "window.badseedConnect", "__badseedConnectResult",
+		"v1.0.0", "Ctrl+Alt+B", "系统自带 WebView2", "收进托盘",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("connect page missing %q", want)
+		}
+	}
+	if strings.Contains(html, "{{.") || strings.Contains(html, "{{if") {
+		t.Fatal("connect page still contains template markers")
+	}
+}
+
+func TestConnectPageEscapesRecentURL(t *testing.T) {
+	html := ConnectPageHTML(ConnectPageData{
+		Recent: []string{`https://example.com/" onmouseover="alert(1)`},
+	})
+	if strings.Contains(html, `onmouseover="alert(1)"`) {
+		t.Fatal("recent server URL was not escaped")
+	}
+	if !strings.Contains(html, "onmouseover") {
+		t.Fatal("escaped URL content should still be present as text")
+	}
+}
+
+func TestSetBuildVersion(t *testing.T) {
+	old := buildVersion
+	defer func() { buildVersion = old }()
+	SetBuildVersion("1.2.3")
+	if got := desktopVersionForUA(); got != "1.2.3" {
+		t.Fatalf("UA version = %q", got)
+	}
+	SetBuildVersion("   ")
+	if got := desktopVersionForUA(); got != "1.2.3" {
+		t.Fatalf("blank version should not override: %q", got)
+	}
+}

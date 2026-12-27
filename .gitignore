@@ -33,3 +33,7 @@ __pycache__/
 
 # build cache
 *.tsbuildinfo
+
+# Windows desktop client build outputs
+desktop/windows/dist/
+desktop/windows/cmd/badseed-desktop/*.syso
