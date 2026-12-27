@@ -87,6 +87,25 @@ const unreadPollScript = `(function () {
   var timer = null;
   var last = -1;
   var inFlight = false;
+  var baseResolved = false;
+  var baseURL = '';
+
+  // 服务器可能部署在子路径（如 https://example.com/badseed），
+  // 因此优先向桌面端查询当前站点根地址，而不是硬编码根路径 /api/notifications。
+  async function notificationsURL() {
+    if (!baseResolved && typeof window.badseedRuntimeInfo === 'function') {
+      try {
+        var res = await window.badseedRuntimeInfo();
+        var data = res;
+        if (typeof res === 'string') { try { data = JSON.parse(res); } catch (e) { data = null; } }
+        if (data && typeof data.base_url === 'string' && data.base_url) {
+          baseURL = data.base_url.replace(/\/+$/, '');
+          baseResolved = true;
+        }
+      } catch (e) { /* 下一轮重试 */ }
+    }
+    return baseURL ? baseURL + '/api/notifications' : '/api/notifications';
+  }
 
   function report(n) {
     if (n === last) return;
@@ -102,7 +121,8 @@ const unreadPollScript = `(function () {
     if (typeof window.badseedNotifyUnread !== 'function') return;
     inFlight = true;
     try {
-      var resp = await fetch('/api/notifications', {
+      var apiURL = await notificationsURL();
+      var resp = await fetch(apiURL, {
         method: 'GET',
         credentials: 'same-origin',
         headers: { 'Accept': 'application/json' }
@@ -126,9 +146,10 @@ const unreadPollScript = `(function () {
     timer = setTimeout(async function () {
       await poll();
       schedule();
-    }, 30000);
+    }, 60000);
   }
 
+  window.__badseedDesktopPollNow = poll;
   setTimeout(async function () {
     await poll();
     schedule();

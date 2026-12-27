@@ -92,6 +92,7 @@ jobs:
           if (-not $j.server_saved -or -not $j.recent_saved) { throw 'ui-smoke: connect settings not persisted' }
           if (-not $j.unread_binding) { throw 'ui-smoke: unread notification bridge failed under CSP' }
           if (-not $j.offline_fallback) { throw 'ui-smoke: offline startup fallback failed' }
+          if ($j.url -notmatch '/badseed/$') { throw "ui-smoke: expected subpath connection, got $($j.url)" }
           Write-Host "UI smoke OK: $($j.url) on WebView2 $($j.webview2_runtime); tray=$($j.tray_added); hotkey=$($j.hotkey_registered); offlineFallback=$($j.offline_fallback)"
 
       - name: Upload artifact

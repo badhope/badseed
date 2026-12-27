@@ -17,16 +17,16 @@ import (
 // newSmokeTestServer 提供一个本地假 Badseed 服务，仅用于 --ui-smoke 验证
 // WebView2 初始化、连接页桥接、/api/health 探测与页面跳转全链路。
 func newSmokeTestServer() *httptest.Server {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+	inner := http.NewServeMux()
+	inner.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"name":"badseed","ok":true,"version":"smoke-1.25.2","sandbox":"bwrap"}`))
 	})
-	mux.HandleFunc("/api/notifications", func(w http.ResponseWriter, r *http.Request) {
+	inner.HandleFunc("/api/notifications", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"notifications":[],"unread":0}`))
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	inner.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -36,7 +36,11 @@ func newSmokeTestServer() *httptest.Server {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:")
 		_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Badseed Desktop Smoke</title></head><body><div id="smoke-ready">smoke-ready</div></body></html>`))
 	})
-	return httptest.NewServer(mux)
+	// 同时暴露在 /badseed 子路径下，让真实 Windows 冒烟覆盖子路径部署的探测与导航。
+	outer := http.NewServeMux()
+	outer.Handle("/badseed/", http.StripPrefix("/badseed", inner))
+	outer.Handle("/", inner)
+	return httptest.NewServer(outer)
 }
 
 // smokeConnectScript 在 --ui-smoke 模式注入：

@@ -24,6 +24,7 @@ var (
 	procShowWindow          = user32.NewProc("ShowWindow")
 	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
+	procIsZoomed            = user32.NewProc("IsZoomed")
 	procIsIconic            = user32.NewProc("IsIconic")
 	procGetWindowPlacement  = user32.NewProc("GetWindowPlacement")
 	procSetWindowPos        = user32.NewProc("SetWindowPos")
@@ -63,6 +64,7 @@ const (
 	wmNull      = 0x0000
 	wmDestroy   = 0x0002
 	wmClose     = 0x0010
+	wmSize      = 0x0005
 	wmSetIcon   = 0x0080
 	wmTimer     = 0x0113
 	wmHotKey    = 0x0312
@@ -82,6 +84,7 @@ const (
 	swShow         = 5
 	swRestore      = 9
 
+	swpNoMove     = 0x0002
 	swpNoZOrder   = 0x0004
 	swpNoActivate = 0x0010
 
@@ -175,6 +178,10 @@ func setWindowPos(hwnd uintptr, x, y, w, h int) {
 	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(int32(x)), uintptr(int32(y)), uintptr(int32(w)), uintptr(int32(h)), swpNoZOrder|swpNoActivate)
 }
 
+func resizeWindow(hwnd uintptr, w, h int) {
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, 0, 0, uintptr(int32(w)), uintptr(int32(h)), swpNoMove|swpNoZOrder|swpNoActivate)
+}
+
 func showWindow(hwnd uintptr, cmd int) bool {
 	r, _, _ := procShowWindow.Call(hwnd, uintptr(cmd))
 	return r != 0
@@ -182,6 +189,11 @@ func showWindow(hwnd uintptr, cmd int) bool {
 
 func isWindowVisible(hwnd uintptr) bool {
 	r, _, _ := procIsWindowVisible.Call(hwnd)
+	return r != 0
+}
+
+func isZoomed(hwnd uintptr) bool {
+	r, _, _ := procIsZoomed.Call(hwnd)
 	return r != 0
 }
 

@@ -55,7 +55,7 @@ func TestSetBuildVersion(t *testing.T) {
 
 func TestConnectPageInitialErrorAndAccessibility(t *testing.T) {
 	raw := ConnectPageHTML(ConnectPageData{
-		Version:      "1.0.1",
+		Version:      "1.0.2",
 		DefaultURL:   "https://bs.badhope.top",
 		InitialError: `无法连接 <offline>：timeout`,
 	})
@@ -71,7 +71,7 @@ func TestConnectPageInitialErrorAndAccessibility(t *testing.T) {
 	}
 	for _, want := range []string{
 		`aria-describedby="server-hint"`, `id="server-hint"`, `button:focus-visible`,
-		`min-height: 44px`, `prefers-reduced-motion`, `data.ok === false`,
+		`min-height: 44px`, `prefers-reduced-motion`, `data.ok === false`, `__badseedRetry`,
 	} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("connect page missing accessibility detail %q", want)

@@ -270,6 +270,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
     }
   }
   window.__badseedConnectResult = finish;
+  window.__badseedRetry = function () { submit(); };
 
   function submit() {
     if (busy) return;

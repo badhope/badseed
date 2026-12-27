@@ -167,3 +167,27 @@ func desktopVersionForUA() string {
 	}
 	return "1.0"
 }
+
+// ServerLabel 把服务器地址压缩成适合托盘菜单/窄区域显示的标签（host + path），
+// 超过 maxRunes 个字符时截断并加省略号。解析失败时退回原字符串裁剪。
+func ServerLabel(base string, maxRunes int) string {
+	base = strings.TrimSpace(base)
+	label := base
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		label = u.Host + strings.TrimRight(u.Path, "/")
+	}
+	if label == "" {
+		label = base
+	}
+	if maxRunes <= 0 {
+		return label
+	}
+	r := []rune(label)
+	if len(r) <= maxRunes {
+		return label
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return string(r[:maxRunes-1]) + "…"
+}

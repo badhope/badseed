@@ -129,3 +129,22 @@ func TestProbeServerSuccessAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestServerLabel(t *testing.T) {
+	cases := []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"https://bs.badhope.top/", 48, "bs.badhope.top"},
+		{"https://example.com/badseed/", 48, "example.com/badseed"},
+		{"http://192.168.1.20:8080/sub", 48, "192.168.1.20:8080/sub"},
+		{"https://very-long-host.example.com/a/very/long/path", 20, "very-long-host.exam…"},
+		{"", 48, ""},
+	}
+	for _, c := range cases {
+		if got := ServerLabel(c.in, c.max); got != c.want {
+			t.Fatalf("ServerLabel(%q,%d) = %q, want %q", c.in, c.max, got, c.want)
+		}
+	}
+}

@@ -3,7 +3,7 @@ package buildinfo
 
 // 以下变量可在构建时通过 -ldflags "-X ..." 覆盖，默认值与 VERSION 文件保持一致。
 var (
-	Version = "1.0.1"
+	Version = "1.0.2"
 	Commit  = "dev"
 	BuiltAt = "unknown"
 )

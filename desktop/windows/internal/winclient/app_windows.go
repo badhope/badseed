@@ -45,6 +45,12 @@ const (
 const (
 	nimSetVersion      = 0x00000004
 	notifyIconVersion4 = 4
+
+	// 窗口外框最小尺寸，以及触发钳制的客户区阈值（客户区更小就跳回最小外框）。
+	minWindowWidth  = 760
+	minWindowHeight = 540
+	minClientWidth  = 720
+	minClientHeight = 480
 )
 
 var (
@@ -63,11 +69,13 @@ type updateCheckResult struct {
 
 // App 是一个 Badseed Desktop 进程的全部桌面状态。
 type App struct {
-	onConnectPage bool
-	cfgPath       string
-	dataDir       string
-	iconPath      string
-	cfg           desktop.Config
+	onConnectPage   bool
+	autoRetryOnShow bool
+	quitCh          chan struct{}
+	cfgPath         string
+	dataDir         string
+	iconPath        string
+	cfg             desktop.Config
 
 	wv              webview2.WebView
 	hwnd            uintptr
@@ -167,7 +175,7 @@ func Run(args []string) int {
 		cfg.RecentServers = nil
 		mutexToUse = fmt.Sprintf(`Local\BadseedDesktop.Smoke.%d`, os.Getpid())
 		smokeSrv = newSmokeTestServer()
-		smokeURL = smokeSrv.URL
+		smokeURL = smokeSrv.URL + "/badseed"
 		defer smokeSrv.Close()
 	} else {
 		var err error
@@ -200,6 +208,7 @@ func Run(args []string) int {
 		cfg:            cfg,
 		minimizedStart: minimized,
 		onConnectPage:  strings.TrimSpace(cfg.ServerURL) == "",
+		quitCh:         make(chan struct{}),
 		taskbarCreated: registerWindowMessage("TaskbarCreated"),
 		smokePath:      smokePath,
 	}
@@ -346,6 +355,11 @@ func Run(args []string) int {
 		} else {
 			msg := fmt.Sprintf("无法连接上次的服务器 %s：%v。请检查网络或更换地址后重试。", savedServer, probeErr)
 			app.loadConnectPage(savedServer, msg, !app.minimizedStart)
+			if app.minimizedStart {
+				// 开机自启常早于网络就绪：隐藏窗口先停在错误提示；
+				// 用户稍后从托盘/热键打开窗口时自动重试一次，而不是让用户手动点连接。
+				app.autoRetryOnShow = true
+			}
 		}
 	} else {
 		app.loadConnectPage("", "", !app.minimizedStart)
@@ -358,8 +372,10 @@ func Run(args []string) int {
 	if app.cfg.AutoCheckUpdate {
 		time.AfterFunc(6*time.Second, func() { app.startUpdateCheck(false) })
 	}
+	app.startUnreadHostPoll(30 * time.Second)
 
 	app.wv.Run()
+	app.signalQuit()
 
 	// 主循环退出后的清理。
 	app.savePlacement()
@@ -439,6 +455,19 @@ func mainWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 				return 0
 			}
 			a.savePlacement()
+		case wmSize:
+			w := int(lp & 0xffff)
+			h := int((lp >> 16) & 0xffff)
+			if w > 0 && h > 0 && (w < minClientWidth || h < minClientHeight) && !isIconic(hwnd) && !isZoomed(hwnd) {
+				if w < minWindowWidth {
+					w = minWindowWidth
+				}
+				if h < minWindowHeight {
+					h = minWindowHeight
+				}
+				resizeWindow(hwnd, w, h)
+				return 0
+			}
 		case 0x0011: // WM_QUERYENDSESSION
 			a.endingSession = true
 		case 0x0016: // WM_ENDSESSION
@@ -477,6 +506,9 @@ func (a *App) setupBridge() error {
 		{"badseedNotifyUnread", func(count int) string {
 			a.handleUnread(count)
 			return ""
+		}},
+		{"badseedRuntimeInfo", func() string {
+			return jsString(map[string]any{"base_url": strings.TrimSpace(a.cfg.ServerURL)})
 		}},
 	}
 	if a.smokePath != "" {
@@ -607,6 +639,7 @@ func (a *App) loadConnectPage(defaultURL, initialError string, show bool) {
 	if a.wv == nil {
 		return
 	}
+	a.autoRetryOnShow = false
 	if strings.TrimSpace(defaultURL) == "" {
 		defaultURL = strings.TrimSpace(a.cfg.ServerURL)
 	}
@@ -649,6 +682,23 @@ func (a *App) showMainWindow() {
 	if a.wv != nil {
 		a.wv.Eval("window.focus()")
 	}
+	if a.autoRetryOnShow {
+		a.autoRetryOnShow = false
+		if a.onConnectPage && strings.TrimSpace(a.cfg.ServerURL) != "" && a.wv != nil {
+			// 等连接页脚本完成渲染后再触发 UI 的“测试并连接”，复用同一套 busy/错误反馈。
+			time.AfterFunc(350*time.Millisecond, func() {
+				if a.quitting {
+					return
+				}
+				a.wv.Dispatch(func() {
+					if a.quitting || !a.onConnectPage {
+						return
+					}
+					a.wv.Eval("window.__badseedRetry && window.__badseedRetry()")
+				})
+			})
+		}
+	}
 }
 
 func (a *App) toggleMainWindow() {
@@ -660,8 +710,20 @@ func (a *App) toggleMainWindow() {
 	a.showMainWindow()
 }
 
+func (a *App) signalQuit() {
+	if a.quitCh == nil {
+		return
+	}
+	select {
+	case <-a.quitCh:
+	default:
+		close(a.quitCh)
+	}
+}
+
 func (a *App) exitApp() {
 	a.quitting = true
+	a.signalQuit()
 	a.savePlacement()
 	_ = a.saveConfig()
 	if isWindow(a.hwnd) {
@@ -702,17 +764,19 @@ func (a *App) savePlacement() {
 }
 
 func (a *App) applySavedPlacement() {
-	if a.cfg.WindowWidth < 960 || a.cfg.WindowHeight < 640 {
+	// 与 WM_SIZE 的最小小窗口保持一致，否则用户把窗口缩到 800×560 保存后，
+	// 下次启动会悄悄回到默认尺寸。
+	if a.cfg.WindowWidth < minWindowWidth || a.cfg.WindowHeight < minWindowHeight {
 		return
 	}
 	vx, vy := smMetric(smXVirtualScreen), smMetric(smYVirtualScreen)
 	vw, vh := smMetric(smCXVirtualScreen), smMetric(smCYVirtualScreen)
 	x, y, w, h := a.cfg.WindowX, a.cfg.WindowY, a.cfg.WindowWidth, a.cfg.WindowHeight
-	if w < 960 {
-		w = 960
+	if w < minWindowWidth {
+		w = minWindowWidth
 	}
-	if h < 640 {
-		h = 640
+	if h < minWindowHeight {
+		h = minWindowHeight
 	}
 	if vw <= 0 || vh <= 0 {
 		return
@@ -723,6 +787,34 @@ func (a *App) applySavedPlacement() {
 		return
 	}
 	setWindowPos(a.hwnd, x, y, w, h)
+}
+
+// startUnreadHostPoll 由宿主每 30 秒触发一次页面轮询：Chromium 会对隐藏窗口的
+// 页面定时器做后台节流，而宿主发起的 Eval 仍会执行，保证收进托盘时通知仍及时。
+func (a *App) startUnreadHostPoll(interval time.Duration) {
+	if interval <= 0 || a.wv == nil {
+		return
+	}
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-a.quitCh:
+				return
+			case <-t.C:
+				if a.quitting {
+					return
+				}
+				a.wv.Dispatch(func() {
+					if a.quitting || a.onConnectPage || a.wv == nil {
+						return
+					}
+					a.wv.Eval("window.__badseedDesktopPollNow && window.__badseedDesktopPollNow()")
+				})
+			}
+		}
+	}()
 }
 
 func (a *App) handleUnread(count int) {
@@ -816,11 +908,16 @@ func (a *App) showTrayMenu() {
 	if len(a.cfg.RecentServers) > 0 {
 		sub := createPopupMenu()
 		if sub != 0 {
+			current := strings.TrimSpace(a.cfg.ServerURL)
 			for i, s := range a.cfg.RecentServers {
 				if i >= desktop.MaxRecentServers {
 					break
 				}
-				appendMenu(sub, mfString, uintptr(cmdRecentBase+i), s)
+				label := desktop.ServerLabel(s, 46)
+				if !a.onConnectPage && s == current {
+					label = "✓ " + label
+				}
+				appendMenu(sub, mfString, uintptr(cmdRecentBase+i), label)
 			}
 			appendMenu(menu, mfPopup, sub, "最近服务器")
 		}
@@ -872,10 +969,16 @@ func (a *App) handleMenuCommand(cmd int) {
 	case cmd >= cmdRecentBase && cmd < cmdRecentBase+desktop.MaxRecentServers:
 		idx := cmd - cmdRecentBase
 		if idx < len(a.cfg.RecentServers) {
+			target := a.cfg.RecentServers[idx]
+			if !a.onConnectPage && strings.TrimSpace(a.cfg.ServerURL) == target {
+				// 已经在当前服务器上：直接唤出窗口，不要用确认框和连接页打断当前页面。
+				a.showMainWindow()
+				return
+			}
 			if !a.confirmLeaveCurrentPage() {
 				return
 			}
-			a.showConnectPage(a.cfg.RecentServers[idx])
+			a.showConnectPage(target)
 		}
 	case cmd == cmdToggleHotkey:
 		a.toggleHotkey()
