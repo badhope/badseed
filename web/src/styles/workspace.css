@@ -106,6 +106,7 @@
 .agent-ev-state.err { color: var(--danger); }
 .agent-ev-sum { color: var(--sub); overflow-wrap: anywhere; }
 .agent-ev-out { flex: 1; min-width: 0; }
+.agent-ev-usage { margin-top: 4px; padding: 6px 9px; border-radius: 8px; background: color-mix(in srgb, var(--accent-soft) 55%, transparent); color: var(--ink-2); font-size: 11.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .agent-ev-out summary { cursor: pointer; color: var(--sub); font-size: 11.5px; }
 .agent-ev-out pre { margin: 6px 0 0; padding: 9px 10px; max-height: 200px; overflow: auto; background: var(--panel-2); border-radius: 9px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-ev.waiting, .agent-approval { background: var(--warn-soft); }
@@ -127,13 +128,14 @@
 .agent-composer .composer { max-width: 800px; margin: 0 auto; }
 .agent-composer textarea { min-height: 44px; max-height: 180px; }
 .agent-side .agent-file-list, .agent-files .agent-file-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 4px 8px 10px; }
-.agent-file { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 9px; }
+.agent-file { display: flex; align-items: center; gap: 2px; padding: 5px 4px 5px 6px; border-radius: 10px; }
 .agent-file:hover { background: var(--bg-soft); }
-.agent-file-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 4px; border: 0; background: transparent; text-align: left; }
+.agent-file-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px 4px; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .agent-file-main.on { color: var(--accent); }
-.agent-file-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-file-path { display: block; font-size: 10.5px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-file-size { font-size: 10.5px; color: var(--sub); flex: none; }
+.agent-file-top { display: flex; align-items: center; gap: 5px; min-width: 0; width: 100%; }
+.agent-file-name { flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-path { display: block; width: 100%; min-width: 0; font-size: 10.5px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-size { font-size: 10.5px; color: var(--sub); flex: none; margin-left: auto; white-space: nowrap; }
 .agent-file-dl { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; color: var(--sub); flex: none; }
 .agent-file-dl:hover { background: var(--bg-hover); color: var(--ink); }
 .agent-preview { border-top: 1px solid var(--line-soft); background: var(--panel-2); display: flex; flex-direction: column; min-height: 0; max-height: 48%; }

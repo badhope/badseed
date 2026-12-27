@@ -404,7 +404,7 @@ button.kb-link:hover { background: var(--bg-soft); }
 .compare-head > .row{flex-wrap:wrap;justify-content:flex-end}
 .compare-status{max-width:900px;margin:0 auto 10px;display:flex;flex-direction:column;gap:6px;padding:9px 12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--panel);color:var(--sub)}
 .compare-share-link{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.compare-share-link code{flex:1 1 220px;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 8px;border-radius:8px;background:var(--bg-soft);color:var(--fg)}
+.compare-share-link code{flex:1 1 220px;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 8px;border-radius:8px;background:var(--bg-soft);color:var(--ink)}
 .compare-history{max-width:900px;margin:0 auto 12px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:14px;background:var(--panel)}
 .compare-history-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .compare-history-row{display:flex;align-items:center;gap:6px;padding:7px 2px;border-top:1px dashed var(--line-soft)}

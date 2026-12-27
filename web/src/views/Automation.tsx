@@ -414,7 +414,7 @@ export function Automation({ notifSignal, tab, onTab, onRead }: { notifSignal: n
             <input className="input" style={{ flex: 1, minWidth: 220 }} placeholder="https://example.com/rss 或 https://example.com/page" value={wUrl}
               onChange={(e) => setWUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addWatch()} />
             <input className="input" style={{ width: 150 }} placeholder="备注名（可选）" value={wLabel} onChange={(e) => setWLabel(e.target.value)} />
-            <input className="input" style={{ width: 160 }} placeholder="只关心包含关键词（可选）" value={wKeyword} onChange={(e) => setWKeyword(e.target.value)} />
+            <input className="input" style={{ width: 160 }} placeholder="关键词（可选）" value={wKeyword} onChange={(e) => setWKeyword(e.target.value)} />
           </div>
           <div className="row" style={{ marginBottom: 10 }}>
             <button className={`chip ${wKind === "auto" ? "on" : ""}`} onClick={() => setWKind("auto")}>自动识别</button>

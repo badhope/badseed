@@ -1079,3 +1079,115 @@ th { color: var(--sub); font-family: var(--mono); font-size: 10px; letter-spacin
 /* 浅色主题侧栏快捷键徽标：保持墨绿底与嫩芽绿字可读 */
 [data-theme="light"] .rail-cmd-kbd { background: rgba(200, 243, 106, .10) !important; color: #C8F36A !important; border-color: rgba(200, 243, 106, .28) !important; }
 [data-theme="light"] .rail-recent-row.on .rail-recent-item { background: rgba(200, 243, 106, .13); color: #F2F0E6; }
+
+
+/* ============================================================
+   v1.25.2 全站点击巡检修复：浅色主题对比度、移动端遮挡、复选框、
+   弹窗状态徽标、工作区与改试卷细节
+   ============================================================ */
+
+/* 原生复选框 / 单选框：统一成 Nocturne 的纸面或墨夜样式 */
+:where(input[type="checkbox"], input[type="radio"]) {
+  appearance: none; -webkit-appearance: none;
+  width: 16px; height: 16px; flex: none; display: inline-grid; place-items: center;
+  margin: 0; padding: 0; vertical-align: middle; cursor: pointer;
+  border: 1.5px solid color-mix(in srgb, currentColor 55%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  transition: background .15s ease, border-color .15s ease;
+}
+:where(input[type="radio"]) { border-radius: 50%; }
+:where(input[type="checkbox"]):checked, :where(input[type="radio"]):checked {
+  background: var(--accent); border-color: var(--accent);
+}
+:where(input[type="checkbox"]):checked::after {
+  content: ""; width: 8px; height: 4px;
+  border-left: 2px solid var(--accent-ink); border-bottom: 2px solid var(--accent-ink);
+  transform: rotate(-45deg) translate(0, -1px);
+}
+:where(input[type="radio"]):checked::after {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ink);
+}
+:where(input[type="checkbox"]):focus-visible, :where(input[type="radio"]):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+
+/* 纸面弹窗：状态徽标与危险按钮与纸张卡片一致，避免嫩芽绿/浅红落在米色上发虚 */
+.dlg-content .badge, .feedback-dialog .badge {
+  background: rgba(20, 32, 25, .06); border-color: rgba(20, 32, 25, .14); color: #4F6054;
+}
+.dlg-content .badge.ok, .feedback-dialog .badge.ok,
+.dlg-content .badge.accent, .feedback-dialog .badge.accent {
+  background: rgba(47, 107, 63, .13); color: #255A32; border-color: transparent;
+}
+.dlg-content .badge.warn, .feedback-dialog .badge.warn { background: rgba(154, 100, 21, .13); color: #7C4F0E; border-color: transparent; }
+.dlg-content .badge.danger, .feedback-dialog .badge.danger { background: rgba(180, 71, 47, .12); color: #9A3825; border-color: transparent; }
+.dlg-content .btn.danger, .feedback-dialog .btn.danger { background: #B4472F !important; border-color: #B4472F !important; color: #FFF7EE !important; }
+.dlg-content .btn.danger:hover, .feedback-dialog .btn.danger:hover { background: #963522 !important; border-color: #963522 !important; }
+
+/* 纸张卡片里的任务状态徽标（工作流运行详情等） */
+.card .agent-status { background: rgba(20, 32, 25, .06); color: #4A5B4F; }
+.card .agent-status.running, .card .agent-status.done { background: rgba(47, 107, 63, .13); color: #255A32; }
+.card .agent-status.error { background: rgba(180, 71, 47, .12); color: #9A3825; }
+.card .agent-status.waiting { background: rgba(154, 100, 21, .13); color: #7C4F0E; }
+.card .agent-status.cancelled { background: rgba(20, 32, 25, .06); color: #4A5B4F; }
+
+/* 笔记列表项之间留出呼吸感 */
+.notes-list { display: flex; flex-direction: column; gap: 4px; }
+
+/* 改试卷：深色模式下纸张卡片内的题号 / 评分预设，以及暗色引导条的小标题 */
+[data-theme="dark"] .exam-card .exam-q-index { color: #2F6B4F; }
+[data-theme="dark"] .exam-card .exam-preset-pill.active { color: #244C39; }
+[data-theme="dark"] .exam-guide-step, [data-theme="dark"] .exam-guide-icon { color: #9CC9A8; }
+/* 改试卷浅色主题：顶部栏跟随晨雾纸光，不再保留深色半透明底 + 深色文字 */
+[data-theme="light"] .exam-top { background: rgba(243, 233, 210, .90) !important; border-bottom-color: rgba(20, 32, 25, .10) !important; }
+[data-theme="light"] .exam-top .btn { color: #3B4A3F; }
+[data-theme="light"] .exam-top .btn:hover { background: rgba(53, 95, 43, .10); color: #142019; }
+[data-theme="light"] .exam-subtitle { color: #4E6154; }
+[data-theme="light"] .exam-batch-sel { color: #142019; }
+
+/* 浅色主题：用户气泡、对比工具栏、页面说明与助手操作按钮 */
+[data-theme="light"] .msg.user .bubble {
+  background: linear-gradient(155deg, rgba(53, 95, 43, .16), rgba(53, 95, 43, .07));
+  border-color: rgba(53, 95, 43, .26); color: #142019 !important;
+  box-shadow: 0 8px 22px rgba(20, 32, 25, .08);
+}
+[data-theme="light"] .msg.user .msg-attach-doc { background: rgba(255, 251, 241, .70); border-color: rgba(20, 32, 25, .14); color: #3B4A3F; }
+[data-theme="light"] .compare-head {
+  background: rgba(243, 233, 210, .88); border-bottom-color: rgba(20, 32, 25, .10);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+[data-theme="light"] .compare-head .small.muted, [data-theme="light"] .compare-head .compare-hint { color: #3F5145; }
+[data-theme="light"] .compare-head .chip { background: rgba(255, 251, 241, .55); border-color: rgba(20, 32, 25, .17); color: #2A3A30; }
+[data-theme="light"] .compare-head .chip:hover { background: rgba(255, 251, 241, .92); color: #142019; }
+[data-theme="light"] .compare-head .chip.on { color: #F3E9D2 !important; background: #355F2B !important; border-color: #355F2B !important; }
+[data-theme="light"] .home-greet p,
+[data-theme="light"] .page .lead,
+[data-theme="light"] .hub-title .lead,
+[data-theme="light"] .agent-head-title .small,
+[data-theme="light"] .agent-welcome p { color: #34463A !important; }
+[data-theme="light"] .spec-card p, [data-theme="light"] .spec-card .small, [data-theme="light"] .spec-card .muted { color: #3F5145; }
+.msg.assistant .msg-actions button { color: #465A4D; }
+
+/* 移动端：共享会话的顶栏动作不溢出、对比输入区不被底部导航遮挡、所有主页面底部留出安全间距 */
+@media (max-width: 720px) {
+  .chat-top { gap: 4px; padding-left: calc(118px + env(safe-area-inset-left)) !important; padding-right: calc(8px + env(safe-area-inset-right)) !important; }
+  .chat-top .title { flex: 1; min-width: 0; font-size: 15px; }
+  .chat-top .sub, .chat-top .share-toast { display: none; }
+  .chat-top .btn .lbl { display: none; }
+  .chat-top .btn { padding: 0 7px; min-width: 34px; }
+  .shell:has(.mobile-dock) .main .page,
+  .shell:has(.mobile-dock) .main .task-center-body { padding-bottom: calc(104px + env(safe-area-inset-bottom)) !important; }
+  .shell:has(.mobile-dock) .main .hub-body:has(.compare) { padding-bottom: 0 !important; }
+  .shell:has(.mobile-dock) .main .compare { margin-bottom: calc(70px + env(safe-area-inset-bottom)); }
+  .shell:has(.mobile-dock) .main .compare .chat-bottom { padding-bottom: calc(14px + env(safe-area-inset-bottom)) !important; }
+  .compare-head > .row { flex-wrap: nowrap !important; justify-content: flex-start !important; width: 100%; max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .compare-head > .row::-webkit-scrollbar { display: none; }
+  .compare-head > .row > * { flex: none; }
+  .hub-tools:has(.compare) .hub-top .hub-title { display: none; }
+  .hub-tools:has(.compare) .hub-top { padding-top: calc(64px + env(safe-area-inset-top)); }
+  .hub-tools:has(.compare) .hub-tab:not(.on) { background: rgba(7, 17, 13, .72); color: #E6EFE7; border-color: rgba(226, 240, 222, .24); }
+  [data-theme="light"] .hub-tools:has(.compare) .hub-tab:not(.on) { background: rgba(255, 251, 241, .78); color: #2A3A30; border-color: rgba(20, 32, 25, .18); }
+  .compare-head > .row { gap: 4px !important; }
+  .compare-head > .row .chip { padding-left: 8px !important; padding-right: 8px !important; gap: 4px !important; }
+}

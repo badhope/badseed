@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Badseed 管理后台</title>
+<link rel="icon" href="data:,">
 <style>
 :root{--bg:#ffffff;--bg-soft:#f4f4f5;--panel:#ffffff;--panel-2:#fafafa;--ink:#111113;--ink-2:#3f4148;--sub:#8b8d95;--line:#e7e7e9;--line-soft:#efeff1;--accent:#2563eb;--accent-soft:#edf3ff;--danger:#e5484d;--danger-soft:#fdeeee;--ok:#12946a;--ok-soft:#e8f7f1;--warn:#c77700;--warn-soft:#fff4df;--radius:16px;--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04);
 --serif:var(--sans);--sans:"Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
@@ -200,6 +201,34 @@ th,td{border-bottom-color:var(--line-soft)}
   .card{padding:15px 13px}
   .login{margin:28px auto;padding:28px 22px 24px}
 }
+
+/* v1.25.2 管理后台：统一复选框与真实弹窗（替代原生 prompt / alert） */
+input[type="checkbox"]:not(.native){appearance:none;-webkit-appearance:none;width:16px;height:16px;flex:none;display:inline-grid;place-items:center;margin:0;padding:0;vertical-align:middle;cursor:pointer;border:1.5px solid #8EA08F;border-radius:4px;background:rgba(255,255,255,.5);transition:background .15s,border-color .15s}
+input[type="checkbox"]:not(.native):checked{background:#2F6B4F;border-color:#2F6B4F}
+input[type="checkbox"]:not(.native):checked::after{content:"";width:8px;height:4px;border-left:2px solid #F3E9D2;border-bottom:2px solid #F3E9D2;transform:rotate(-45deg) translate(0,-1px)}
+input[type="checkbox"]:not(.native):focus-visible{outline:2px solid #2F6B4F;outline-offset:2px}
+.adm-modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:18px}
+.adm-modal.hidden{display:none}
+.adm-modal-mask{position:absolute;inset:0;background:rgba(2,8,5,.68);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.adm-modal-card{position:relative;width:min(560px,100%);max-height:calc(100dvh - 36px);overflow:auto;background:#F3E9D2 url('/nocturne-grain.svg');color:#142019;border:1px solid #D9CCAE;border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.32);padding:20px 22px 18px}
+.adm-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.adm-modal-head b{font-family:var(--serif);font-size:20px;font-weight:700;color:#142019}
+.adm-modal-close{width:32px;height:32px;border:1px solid rgba(20,32,25,.14);border-radius:9px;background:rgba(255,255,255,.45);color:#31443A;font-size:18px;line-height:1;cursor:pointer}
+.adm-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.adm-field label{font-size:13px;font-weight:600;color:#31443A}
+.adm-field input{width:100%}
+.adm-check{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.55;color:#31443A;margin:2px 0 10px;cursor:pointer}
+.adm-check input{margin-top:3px!important}
+.adm-modal-err{min-height:20px;color:#B4452A;font-size:12.5px;margin:2px 0 10px}
+.adm-modal-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:6px}
+.adm-refund-list{display:flex;flex-direction:column;gap:8px}
+.adm-refund-row{padding:10px 12px;border:1px solid #DFD3B7;border-radius:12px;background:rgba(255,251,241,.55)}
+.adm-refund-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.adm-refund-reason{margin-top:5px;font-size:13px;color:#31443A;line-height:1.55}
+.adm-empty{padding:22px 12px;text-align:center;color:#556558;border:1px dashed #CFC2A4;border-radius:12px}
+.adm-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);z-index:120;padding:9px 16px;border-radius:999px;background:#142019;color:#F6F3E8;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;max-width:min(90vw,520px);text-align:center}
+.adm-toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:720px){.adm-modal{padding:12px;align-items:end}.adm-modal-card{border-radius:18px;padding:17px 15px 14px;max-height:calc(100dvh - 24px)}.adm-modal-actions .btn{flex:1 1 120px}}
 </style>
 </head>
 <body>
@@ -233,12 +262,39 @@ th,td{border-bottom-color:var(--line-soft)}
   </div>
 </div>
 
+<div id="admModal" class="adm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="admModalTitle">
+  <div class="adm-modal-mask" onclick="closeAdmModal()"></div>
+  <div class="adm-modal-card">
+    <div class="adm-modal-head"><b id="admModalTitle"></b><button type="button" class="adm-modal-close" onclick="closeAdmModal()" aria-label="关闭弹窗">×</button></div>
+    <div id="admModalBody"></div>
+  </div>
+</div>
+<div id="admToast" class="adm-toast" role="status" aria-live="polite"></div>
+
 <script>
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));}
 
 const $ = (s) => document.querySelector(s);
 let me = null, tab = 'overview';
 const TABS = [['overview','概览'],['obs','可观测'],['invite','邀请发码'],['users','用户'],['providers','模型通道'],['services','外部服务'],['prices','价目表'],['codes','兑换码'],['pay','支付订单'],['ledger','资金流水'],['logs','调用日志'],['site','站点与反馈'],['audit','审计日志']];
+
+function openAdmModal(title, html){
+  $('#admModalTitle').textContent = title;
+  $('#admModalBody').innerHTML = html;
+  $('#admModal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+function closeAdmModal(){
+  const m = $('#admModal'); if (!m) return;
+  m.classList.add('hidden'); $('#admModalBody').innerHTML = ''; document.body.style.overflow = '';
+}
+let admToastTimer = 0;
+function admToast(text){
+  const el = $('#admToast'); if (!el) return;
+  el.textContent = text || ''; el.classList.add('show');
+  clearTimeout(admToastTimer); admToastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAdmModal(); });
 
 async function api(path, opts={}) {
   const r = await fetch(path, {headers:{'Content-Type':'application/json'}, credentials:'same-origin', ...opts});
@@ -447,36 +503,70 @@ function pagePay(delta){
 }
 async function syncPay(id){
   try { const d = await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/sync',{method:'POST'});
-    alert(d.message || '已同步'); renderPane(); }
-  catch(e){ alert('同步失败：' + e.message); }
+    admToast(d.message || '已同步'); renderPane(); }
+  catch(e){ admToast('同步失败：' + e.message); }
 }
 async function closePay(id){
   if (!confirm('确定关闭这笔待支付订单？关闭后该订单不能再支付。')) return;
   try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/close',{method:'POST'}); renderPane(); }
   catch(e){ alert('关闭失败：' + e.message); }
 }
-async function refundPay(id, deduct){
-  const amtRaw = prompt(deduct ? '本次退款金额（元，可填部分金额；留空表示退剩余全部，将按本次金额扣回余额）' : '本次退款金额（元，可填部分金额；留空表示退剩余全部，仅登记不扣回余额）', '');
-  if (amtRaw === null) return;
-  const body = {deduct_balance:deduct};
-  if (amtRaw.trim()) {
-    const n = Number(amtRaw.trim());
-    if (!Number.isFinite(n) || n <= 0) return alert('请输入大于 0 的退款金额');
+function refundPay(id, deduct){
+  const title = deduct ? '退款并扣回余额' : '仅登记退款（不扣回余额）';
+  openAdmModal(title, `
+    <div class="adm-field">
+      <label for="admRefundAmount">本次退款金额（元）</label>
+      <input id="admRefundAmount" type="number" min="0" step="0.01" placeholder="留空表示退剩余全部">
+      <div class="hint">支持部分退款，可多次登记；累计退款不能超过订单金额。</div>
+    </div>
+    <div class="adm-field">
+      <label for="admRefundReason">退款原因（必填）</label>
+      <input id="admRefundReason" placeholder="例如：用户申请部分退款">
+    </div>
+    <label class="adm-check"><input id="admRefundDeduct" type="checkbox" ${deduct ? 'checked' : ''}><span>同时按本次退款金额扣回用户余额（余额不足时整笔回滚）</span></label>
+    <div id="admRefundErr" class="adm-modal-err" role="alert"></div>
+    <div class="adm-modal-actions">
+      <button type="button" class="btn" onclick="closeAdmModal()">取消</button>
+      <button type="button" class="btn primary" id="admRefundSubmit" onclick="submitRefund('${esc(id)}')">确认退款</button>
+    </div>`);
+  const inp = document.getElementById('admRefundAmount'); if (inp) setTimeout(() => inp.focus(), 30);
+}
+async function submitRefund(id){
+  const amtRaw = (document.getElementById('admRefundAmount')?.value || '').trim();
+  const reason = (document.getElementById('admRefundReason')?.value || '').trim();
+  const deduct = !!document.getElementById('admRefundDeduct')?.checked;
+  const errEl = document.getElementById('admRefundErr');
+  if (errEl) errEl.textContent = '';
+  const body = {deduct_balance: deduct, reason};
+  if (amtRaw) {
+    const n = Number(amtRaw);
+    if (!Number.isFinite(n) || n <= 0) { if (errEl) errEl.textContent = '请输入大于 0 的退款金额，或留空表示退剩余全部。'; return; }
     body.amount_yuan = n;
   }
-  const reason = prompt('退款原因（必填备注，便于对账）', '');
-  if (reason === null) return;
-  body.reason = reason.trim();
-  try { await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refund',{method:'POST',body:JSON.stringify(body)});
-    alert('已登记退款'); renderPane(); }
-  catch(e){ alert('退款失败：' + e.message); }
+  if (!reason) { if (errEl) errEl.textContent = '请填写退款原因，方便后续对账。'; return; }
+  const btn = document.getElementById('admRefundSubmit');
+  if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+  try {
+    await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refund',{method:'POST',body:JSON.stringify(body)});
+    closeAdmModal(); admToast('已登记退款'); renderPane();
+  } catch(e) {
+    if (errEl) errEl.textContent = e.message || '退款失败';
+    if (btn) { btn.disabled = false; btn.textContent = '确认退款'; }
+  }
 }
 async function showRefunds(id){
   try {
     const d = await api('/api/admin/pay-orders/'+encodeURIComponent(id)+'/refunds');
-    const lines = (d.refunds||[]).map((r,i) => `${i+1}. ${ts(r.created_at)}  ¥${(r.amount_micro/1000000).toFixed(2)}  ${r.deduct?'已扣回余额':'未扣回余额'}  ${r.reason||''}`);
-    alert(lines.length ? ('退款记录：\n' + lines.join('\n')) : '还没有退款记录（历史订单可能仅有订单上的退款备注）');
-  } catch(e){ alert('读取退款记录失败：' + e.message); }
+    const rows = d.refunds || [];
+    const html = rows.length
+      ? `<div class="adm-refund-list">` + rows.map((r,i) => `<div class="adm-refund-row">
+          <div class="adm-refund-top"><b>#${i+1} · ¥${(r.amount_micro/1000000).toFixed(2)}</b><span class="badge ${r.deduct ? 'ok' : ''}">${r.deduct ? '已扣回余额' : '未扣回余额'}</span></div>
+          <div class="small muted">${esc(ts(r.created_at))} · 订单 ${esc(id)}</div>
+          <div class="adm-refund-reason">${esc(r.reason || '未填写原因')}</div>
+        </div>`).join('') + `</div>`
+      : `<div class="adm-empty">这笔订单还没有退款记录。</div>`;
+    openAdmModal('退款记录 · ' + id, html);
+  } catch(e) { admToast('读取退款记录失败：' + e.message); }
 }
 function exportPayOrders(){
   const p = new URLSearchParams({format:'csv'});
@@ -743,9 +833,31 @@ async function setRole(id, role){
   try { await api(`/api/admin/users/${id}/role`,{method:'POST',body:JSON.stringify({role})}); renderPane(); } catch(e){ alert(e.message); }
 }
 async function adjustBal(id){
-  const v = parseFloat($('#bal_'+id).value);
-  if (!v) return alert('请输入金额，如 5 或 -2');
-  try { await api(`/api/admin/users/${id}/balance`,{method:'POST',body:JSON.stringify({delta_yuan:v})}); renderPane(); } catch(e){ alert(e.message); }
+  openAdmModal('调整用户余额', `
+    <div class="adm-field">
+      <label for="admBalDelta">变动金额（元）</label>
+      <input id="admBalDelta" placeholder="正数增加，负数扣减，例如 5 或 -2">
+      <div class="hint">调整会写入用户余额与资金流水。</div>
+    </div>
+    <div id="admBalErr" class="adm-modal-err" role="alert"></div>
+    <div class="adm-modal-actions">
+      <button type="button" class="btn" onclick="closeAdmModal()">取消</button>
+      <button type="button" class="btn primary" id="admBalSubmit" onclick="submitAdjustBal(${Number(id)})">确认调整</button>
+    </div>`);
+  const inp = document.getElementById('admBalDelta'); if (inp) setTimeout(() => inp.focus(), 30);
+}
+async function submitAdjustBal(id){
+  const v = (document.getElementById('admBalDelta')?.value || '').trim();
+  const errEl = document.getElementById('admBalErr');
+  if (!v) { if (errEl) errEl.textContent = '请输入金额，例如 5 或 -2。'; return; }
+  const btn = document.getElementById('admBalSubmit'); if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+  try {
+    await api(`/api/admin/users/${id}/balance`,{method:'POST',body:JSON.stringify({delta_yuan:v})});
+    closeAdmModal(); admToast('余额已调整'); renderPane();
+  } catch(e) {
+    if (errEl) errEl.textContent = e.message || '调整失败';
+    if (btn) { btn.disabled = false; btn.textContent = '确认调整'; }
+  }
 }
 
 function renderProviders(p, d){

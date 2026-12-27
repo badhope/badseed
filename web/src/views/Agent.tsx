@@ -376,6 +376,7 @@ const TOOL_LABEL: Record<string, string> = {
   skill: "加载技能", hook: "工作区钩子", plugin: "工作区插件", context: "上下文压缩", mcp: "MCP", recover: "断点恢复",
   websearch: "联网搜索", repomap: "代码地图", git_read: "Git 查询", git_write: "Git 操作", terminal: "后台终端",
   goal_check: "目标验收检查", prompt_guard: "提示注入防护", security: "安全防护", budget: "任务预算", model_compat: "模型兼容",
+  usage: "用量统计",
 }
 
 const CHANGE_LABEL: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除" }
@@ -404,6 +405,31 @@ function fileKind(f: WFile) {
   if (ext === "pdf") return "pdf"
   if (ext === "html" || ext === "htm") return "html"
   return f.preview ? "text" : "binary"
+}
+
+/** 内置技能目录属于工作区基础设施，不当作任务产物展示。 */
+function isBuiltinSkillPath(path: string): boolean {
+  return path === "skills" || path.startsWith("skills/") || /^projects\/[^/]+\/skills(\/|$)/.test(path)
+}
+
+/** 把后端 usage 事件里的 JSON 统计转成一行可读摘要，避免原始 JSON 直接铺在时间线上。 */
+function usageSummary(raw?: string): string | null {
+  if (!raw) return null
+  try {
+    const u = JSON.parse(raw) as Record<string, unknown>
+    const num = (k: string) => (typeof u[k] === "number" && Number.isFinite(u[k] as number) ? (u[k] as number) : 0)
+    const p = num("prompt_tokens"), c = num("completion_tokens")
+    const parts = [`输入 ${p} tokens`, `输出 ${c} tokens`, `共 ${p + c} tokens`]
+    if (num("rounds") > 0) parts.push(`${num("rounds")} 轮`)
+    const src = String(u.token_source || "")
+    if (src === "estimated") parts.push("估算用量")
+    else if (src === "mixed") parts.push("部分估算")
+    else if (src === "actual") parts.push("实际用量")
+    if (typeof u.model === "string" && u.model) parts.push(`模型 ${u.model}`)
+    return parts.join(" · ")
+  } catch {
+    return null
+  }
 }
 
 function workspaceAsset(dir: string, ref: string): string | null {
@@ -610,7 +636,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const agentDraftLoadedRef = useRef(false)
 
   const runningTask = tasks.find((t) => t.status === "queued" || t.status === "running" || t.status === "waiting")
-  const visibleFiles = files.filter((f) => f.path !== "skills" && !f.path.startsWith("skills/"))
+  const visibleFiles = files.filter((f) => !isBuiltinSkillPath(f.path))
   const previewableFiles = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith(".")))
   const busy = sending || (!!runningTask && !isolated)
   useLeaveGuard(busy, "工作区任务还在运行，刷新或关闭后需要重新发起。确定离开吗？")
@@ -1930,7 +1956,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
 
   const mentionItems = mention
     ? mention.kind === "@"
-      ? files.filter((f) => f.path.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((f) => ({ value: f.path, meta: fmtSize(f.size) }))
+      ? files.filter((f) => !f.is_dir && !isBuiltinSkillPath(f.path) && f.path.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((f) => ({ value: f.path, meta: fmtSize(f.size) }))
       : workspaceSkills.filter((name) => name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((name) => ({ value: name, meta: "工作区技能" }))
     : []
 
@@ -2240,7 +2266,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                       <div className={`agent-ev ${ev.status}`} key={ev.id}>
                         <div className="agent-ev-head">
                           <span className="agent-ev-name">{TOOL_LABEL[ev.name] || ev.name}</span>
-                          <span className="agent-ev-sum">{ev.summary}</span>
+                          {ev.name !== "usage" && <span className="agent-ev-sum">{ev.summary}</span>}
                           <span className="agent-ev-state">
                             {ev.status === "waiting" ? "等待确认" : ev.status === "approved" ? "已允许" : ev.status === "running" ? "执行中…" : ev.status === "error" ? (ev.name === "goal_check" ? "需继续" : ev.name === "prompt_guard" ? "风险提示" : "有问题") : ev.status === "denied" ? "已拒绝" : ev.status === "cancelled" ? "未执行" : "完成"}
                           </span>
@@ -2254,7 +2280,10 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                             <button className="btn small ghost" disabled={!!deciding} onClick={() => void decide(t.id, ev.id, "deny")}>拒绝</button>
                           </div>
                         )}
-                        {ev.output && ev.status !== "waiting" && <pre className="agent-ev-out">{ev.output}</pre>}
+                        {ev.output && ev.status !== "waiting" && (() => {
+                          const usage = ev.name === "usage" ? usageSummary(ev.output) : null
+                          return usage ? <div className="agent-ev-usage">{usage}</div> : <pre className="agent-ev-out">{ev.output}</pre>
+                        })()}
                       </div>
                     ))}
                     {t.status === "running" && t.live_text && (
@@ -2611,13 +2640,15 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   const kind = fileKind(f)
                   return (
                     <div className={`agent-file ${preview?.path === f.path ? "on" : ""}`} key={f.path}>
-                      <button className="agent-file-main" onClick={() => void openPreview(f)} title="在线预览（文本/HTML/图片/PDF/二进制摘要）">
-                        <span className="agent-file-name">{f.name}</span>
+                      <button className="agent-file-main" onClick={() => void openPreview(f)} title={`${f.path} · ${fmtSize(f.size)}（点击预览）`}>
+                        <span className="agent-file-top">
+                          <span className="agent-file-name">{f.name}</span>
+                          {kind === "html" && <span className="agent-file-kind">HTML</span>}
+                          {kind === "image" && <span className="agent-file-kind">图片</span>}
+                          {kind === "pdf" && <span className="agent-file-kind">PDF</span>}
+                          <span className="agent-file-size">{fmtSize(f.size)}</span>
+                        </span>
                         <span className="agent-file-path">{f.path}</span>
-                        <span className="agent-file-size">{fmtSize(f.size)}</span>
-                        {kind === "html" && <span className="agent-file-kind">HTML</span>}
-                        {kind === "image" && <span className="agent-file-kind">图片</span>}
-                        {kind === "pdf" && <span className="agent-file-kind">PDF</span>}
                       </button>
                       <button type="button" className="agent-file-preview-btn" onClick={() => void openPreview(f)} title={`在线预览 ${f.path}`} aria-label={`预览 ${f.path}`}>预览</button>
                       <a className="agent-file-dl" href={`/api/workspace/file?path=${encodeURIComponent(f.path)}&download=1`} download={f.name} title="下载"><IconDownload size={14} /></a>
