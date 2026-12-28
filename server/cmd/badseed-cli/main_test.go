@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -53,7 +55,7 @@ func TestExitCodeClassification(t *testing.T) {
 func TestCompletionScriptsIncludeCommands(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		script, ok := completionScript(shell)
-		if !ok || !strings.Contains(script, "workflow") || !strings.Contains(script, "memory") || !strings.Contains(script, "app-server") {
+		if !ok || !strings.Contains(script, "workflow") || !strings.Contains(script, "memory") || !strings.Contains(script, "app-server") || !strings.Contains(script, "acp") {
 			t.Fatalf("%s 补全脚本缺少新命令：%v", shell, ok)
 		}
 	}
@@ -67,6 +69,41 @@ func TestCLIJSONErrorFormatAndExitCode(t *testing.T) {
 	code := run([]string{"--json", "health", "--url", "http://127.0.0.1:1"})
 	if code != exitGeneral && code != exitUnavailable {
 		t.Fatalf("网络不可达退出码异常：%d", code)
+	}
+}
+
+func TestACPCliStderrOnlyErrors(t *testing.T) {
+	captureStdout := func(t *testing.T, fn func() int) (int, string) {
+		t.Helper()
+		old := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("创建管道失败：%v", err)
+		}
+		os.Stdout = w
+		code := fn()
+		_ = w.Close()
+		os.Stdout = old
+		out, _ := io.ReadAll(r)
+		_ = r.Close()
+		return code, string(out)
+	}
+
+	t.Setenv("BADSEED_TOKEN", "")
+	code, out := captureStdout(t, func() int { return run([]string{"acp"}) })
+	if code != exitAuth {
+		t.Fatalf("缺少令牌应返回 exitAuth，实际 %d", code)
+	}
+	if out != "" {
+		t.Fatalf("acp 启动失败不能向 stdout 写任何内容：%q", out)
+	}
+
+	code, out = captureStdout(t, func() int { return run([]string{"acp", "--token", "bsk_test", "--mode", "bad"}) })
+	if code != exitUsage {
+		t.Fatalf("非法模式应返回 exitUsage，实际 %d", code)
+	}
+	if out != "" {
+		t.Fatalf("acp 参数错误不能向 stdout 写任何内容：%q", out)
 	}
 }
 

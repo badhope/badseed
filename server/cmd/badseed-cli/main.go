@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"badseed.local/internal/acpserver"
 	"badseed.local/internal/appserver"
 	"badseed.local/internal/version"
 	sdk "badseed.local/sdk/badseed"
@@ -36,6 +37,8 @@ const usage = `badseed-cli — Badseed 命令行客户端
                                     创建并等待任务完成，SSE 实时显示工具步骤与结果
   tui [--model <id>] [--mode auto|confirm|plan] [--session <id>] [--project <id>] [--reasoning low|medium|high] [--goal] [--offline]
                                     启动交互式终端工作台（Codex 风格：流式对话、工具审批、/model /mode /resume 等斜杠命令）
+  acp [--project <id|名称>] [--model <id>] [--mode auto|confirm|plan] [--reasoning low|medium|high] [--goal] [--offline]
+                                    启动 ACP（Agent Client Protocol）stdio 适配器，供 Zed 等编辑器直接驱动智能体
   watch <id>                        SSE 实时订阅任务直到结束
   task <id>                         查看任务详情与事件
   resume <id> [补充要求]            按任务断点续做（失败/取消的任务自动带上续做提示词）
@@ -62,6 +65,7 @@ const usage = `badseed-cli — Badseed 命令行客户端
 示例:
   BADSEED_TOKEN=bsk_xxx badseed-cli tui
   BADSEED_TOKEN=bsk_xxx badseed-cli tui --mode confirm --reasoning high
+  BADSEED_TOKEN=bsk_xxx badseed-cli acp --project 我的项目 --mode confirm
   BADSEED_TOKEN=bsk_xxx badseed-cli run "检查项目并写一份 README" --mode plan
   badseed-cli run "修复测试失败" --mode confirm
   badseed-cli resume task_xxx
@@ -628,6 +632,39 @@ func run(raw []string) int {
 			return fail(err)
 		}
 		return 0
+	case "acp":
+		if strings.TrimSpace(o.token) == "" {
+			fmt.Fprintln(os.Stderr, "错误: 需要令牌：请先在 Badseed 网页「设置 → API 令牌」创建个人令牌，再以 BADSEED_TOKEN=bsk_xxx badseed-cli acp 启动（或传 --token）")
+			return exitAuth
+		}
+		mode := strings.ToLower(strings.TrimSpace(o.flags["mode"]))
+		if mode == "" {
+			mode = "auto"
+		}
+		if !validTUIMode(mode) {
+			fmt.Fprintln(os.Stderr, "错误: --mode 只能是 auto、confirm 或 plan")
+			return exitUsage
+		}
+		reasoning := strings.ToLower(strings.TrimSpace(o.flags["reasoning"]))
+		if reasoning != "" && !validTUIReasoning(reasoning) {
+			fmt.Fprintln(os.Stderr, "错误: --reasoning 只能是 low、medium 或 high")
+			return exitUsage
+		}
+		// ACP 的 stdout 只承载 JSON-RPC，诊断错误必须走 stderr，不能套用会写 stdout 的 --json 失败输出。
+		err := acpserver.Serve(ctx, os.Stdin, os.Stdout, c, acpserver.Options{
+			Project:   o.flags["project"],
+			Model:     o.flags["model"],
+			Mode:      mode,
+			Reasoning: reasoning,
+			Goal:      o.bools["goal"],
+			Offline:   o.bools["offline"],
+		})
+		if err != nil {
+			code, _, _, msg := classify(err)
+			fmt.Fprintln(os.Stderr, "错误:", msg)
+			return code
+		}
+		return 0
 	case "app-server":
 		if err := appserver.Serve(ctx, os.Stdin, os.Stdout, c); err != nil {
 			return fail(err)
@@ -1059,7 +1096,7 @@ func runModels(ctx context.Context, c *sdk.Client, rest []string, o opts) int {
 }
 
 func completionScript(shell string) (string, bool) {
-	cmds := "health me sessions tasks run watch task resume cancel approve workspace files cat write rm upload versions restore git workflow memory models completion app-server version"
+	cmds := "health me sessions tasks run watch task resume cancel approve workspace files cat write rm upload versions restore git workflow memory models completion acp app-server version"
 	switch shell {
 	case "bash":
 		return `# bash completion for badseed-cli
@@ -1078,7 +1115,7 @@ _badseed_cli_completions() {
     memory) sub="list search add archive restore" ;;
     models) sub="list mine" ;;
     completion) sub="bash zsh fish" ;;
-    run|watch|resume|approve|cancel|task) COMPREPLY=( $(compgen -W "--json --no-wait --model --mode --session --url --token" -- "${cur}") ); return 0 ;;
+    run|watch|resume|approve|cancel|task|acp) COMPREPLY=( $(compgen -W "--json --no-wait --model --mode --session --project --reasoning --goal --offline --url --token" -- "${cur}") ); return 0 ;;
   esac
   COMPREPLY=( $(compgen -W "${sub}" -- "${cur}") )
 }
