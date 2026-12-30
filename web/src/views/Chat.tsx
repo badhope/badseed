@@ -223,6 +223,19 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [model, setModel] = useState<string>("auto")
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
+  // 运行中排队（ZCode/Astra 对齐）：当前回答生成期间可继续输入并排队，完成后自动续发；失败/停止保留队列。
+  const [runQueue, setRunQueue] = useState<{ id: string; text: string }[]>([])
+  const runQueueRef = useRef<{ id: string; text: string }[]>([])
+  useEffect(() => { runQueueRef.current = runQueue }, [runQueue])
+  const [workPerm, setWorkPerm] = useState<"auto" | "confirm" | "plan">(() => {
+    try { const v = localStorage.getItem("bs_work_perm"); if (v === "confirm" || v === "plan" || v === "auto") return v } catch { /* 忽略 */ }
+    return "auto"
+  })
+  const [workGoal, setWorkGoal] = useState(() => {
+    try { return localStorage.getItem("bs_work_goal") === "1" } catch { return false }
+  })
+  useEffect(() => { try { localStorage.setItem("bs_work_perm", workPerm) } catch { /* 忽略 */ } }, [workPerm])
+  useEffect(() => { try { localStorage.setItem("bs_work_goal", workGoal ? "1" : "0") } catch { /* 忽略 */ } }, [workGoal])
   const [offlineReading, setOfflineReading] = useState(false)
   const uidStr = String(me.user.id)
   const [outbox, setOutbox] = useState<OutboxItem[]>([])
@@ -1421,6 +1434,44 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     }
   }
 
+  function clearDraftInput() {
+    setInput("")
+    setPolishPrev(null); setPolishNote("")
+    try { localStorage.removeItem("bs_chat_draft") } catch { /* 忽略 */ }
+  }
+
+  function queueCurrent(runMode = workMode): boolean {
+    const t = input.trim()
+    if (!t) return false
+    if (runMode || docs.length > 0 || images.length > 0) {
+      setErr("当前回答还在生成中；带附件或工作区任务请等当前回答结束或点停止后再发送。")
+      return false
+    }
+    const item = { id: "rq-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: t }
+    runQueueRef.current = [...runQueueRef.current, item]
+    setRunQueue(runQueueRef.current)
+    clearDraftInput()
+    setErr("")
+    setTimeout(() => taRef.current?.focus(), 0)
+    return true
+  }
+
+  function popQueue() {
+    const [first, ...rest] = runQueueRef.current
+    runQueueRef.current = rest
+    setRunQueue(rest)
+    return first
+  }
+
+  function flushQueueAfterDone() {
+    if (!runQueueRef.current.length) return
+    setTimeout(() => {
+      if (sendingRef.current) return
+      const next = popQueue()
+      if (next) void send(next.text)
+    }, 180)
+  }
+
   async function send(textArg?: string, preset?: { docs: { id: string; name: string }[]; images: string[] }, opts?: { outboxId?: string; outboxSessionId?: string | null; rawText?: string }) {
     const rawText = (textArg ?? input).trim()
     const parsedCmd = splitBuiltinCommand(rawText)
@@ -1436,7 +1487,12 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       setErr("画图指令暂不支持同时附带图片或文档，请先移除附件后再发送。")
       return
     }
-    if ((!text && useImages.length === 0 && useDocs.length === 0) || sending || sendingRef.current) return
+    const wantsWorkTask = (workMode || parsedCmd?.force === "code") && !!text
+    if (!text && useImages.length === 0 && useDocs.length === 0) return
+    if (sending || sendingRef.current) {
+      if (!textArg && !preset && !opts) queueCurrent(wantsWorkTask)
+      return
+    }
     if (offlineReading || (typeof navigator !== "undefined" && navigator.onLine === false)) {
       const workTask = (workMode || parsedCmd?.force === "code") && !!text
       if (text && !workTask && useImages.length === 0 && useDocs.length === 0 && !preset) {
@@ -1474,9 +1530,9 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       try {
         const d = await api<{ task: { id: string }; session_id: string }>("/api/agent/tasks", {
           method: "POST",
-          body: JSON.stringify({ message: text, model: model === "auto" ? "auto" : model, permission_mode: "auto", role: "general", ...(sessionId ? { session_id: sessionId } : {}) }),
+          body: JSON.stringify({ message: text, model: model === "auto" ? "auto" : model, permission_mode: workPerm, goal: workGoal, role: "general", ...(sessionId ? { session_id: sessionId } : {}) }),
         })
-        if (!preset) { setInput(""); setPolishPrev(null); setPolishNote(""); try { localStorage.removeItem("bs_chat_draft") } catch { /* 忽略 */ } }
+        if (!preset) clearDraftInput()
         onOpenAgentTask?.(d.session_id)
       } catch (e: any) {
         setErr(e?.message || "创建工作任务失败")
@@ -1523,6 +1579,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     const ctrl = new AbortController()
     abortRef.current = ctrl
     let finished = false
+    let completedOk = false
     try {
       for await (const ev of chatStream(
         {
@@ -1554,7 +1611,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
               body: JSON.stringify({
                 message: rv.message || text,
                 model: model === "auto" ? "auto" : model,
-                permission_mode: "auto",
+                permission_mode: workPerm,
+                goal: workGoal,
                 role: "general",
               }),
             })
@@ -1584,6 +1642,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           if (streamRef.current === stream) stream.pushContent(ev.text)
         } else if (ev.type === "done") {
           finished = true
+          completedOk = true
           lastAnswerRef.current = ev.content || ""
           const finalize = () => {
             patch(asstId, (m) => ({
@@ -1648,6 +1707,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         sendingRef.current = false
         setSending(false)
         abortRef.current = null
+        if (completedOk) flushQueueAfterDone()
       }
       onUsage()
     }
@@ -2480,6 +2540,40 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             <button className="btn small ghost" onClick={() => stopVoiceCall()}>结束语音</button>
           </div>
         )}
+        {runQueue.length > 0 && (
+          <div className="run-queue" role="status" aria-live="polite">
+            <div className="run-queue-head">
+              <span className="run-queue-title">运行中排队 · {runQueue.length}</span>
+              <span className="run-queue-hint">{sending ? "当前回答结束后自动发送" : "点发送下一条继续"}</span>
+              <div className="run-queue-actions">
+                {!sending && <button type="button" onClick={() => { const next = popQueue(); if (next) void send(next.text) }}>发送下一条</button>}
+                <button type="button" onClick={() => { runQueueRef.current = []; setRunQueue([]) }}>清空</button>
+              </div>
+            </div>
+            <div className="run-queue-list">
+              {runQueue.map((q) => (
+                <span className="run-queue-item" key={q.id} title={q.text}>
+                  <span className="run-queue-text">{q.text}</span>
+                  <button type="button" aria-label="移出排队" onClick={() => { const next = runQueueRef.current.filter((x) => x.id !== q.id); runQueueRef.current = next; setRunQueue(next) }}><IconClose size={11} /></button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {workMode && (
+          <div className="work-opts" role="group" aria-label="工作区执行选项">
+            <span className="work-opts-label">工作区执行</span>
+            {([
+              ["auto", "自动执行", "自动执行工具与写入；高风险操作仍会确认"],
+              ["confirm", "执行前确认", "每次写文件/跑命令前都要你确认"],
+              ["plan", "只读计划", "只读探索并给出计划，不修改文件"],
+            ] as const).map(([id, label, tip]) => (
+              <button key={id} type="button" className={`work-opt ${workPerm === id ? "on" : ""}`} title={tip} aria-pressed={workPerm === id} onClick={() => setWorkPerm(id)}>{label}</button>
+            ))}
+            <span className="work-opts-sep" aria-hidden="true" />
+            <button type="button" className={`work-opt ${workGoal ? "on" : ""}`} aria-pressed={workGoal} title="目标模式：围绕需要持续完成的目标先拆待办，逐步执行并验收，未通过会继续修" onClick={() => setWorkGoal((v) => !v)}>{workGoal ? "目标模式 ✓" : "目标模式"}</button>
+          </div>
+        )}
         {(images.length > 0 || docs.length > 0) && (
           <div className="attachments">
             {docs.map((d) => (
@@ -2551,6 +2645,9 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
               <button className="chip model-chip" onClick={() => setMenu(menu === "model" ? null : "model")} title={model === "auto" ? "选择模型" : `${modelName(model)} · 点击切换`} aria-label={`选择模型：${modelName(model)}`} aria-haspopup="menu" aria-expanded={menu === "model"}>
                 <span className="model-chip-name">{model === "auto" ? "自动选择" : shortModelName(model)}</span>
               </button>
+            )}
+            {sending && input.trim() && (
+              <button type="button" className="chip queue-send" onClick={() => queueCurrent()} title="当前回答结束后自动发送这条消息" aria-label="加入排队">排队</button>
             )}
             {sending ? (
               <button className="chip send stop" onClick={() => abortRef.current?.abort()} title="停止生成（Esc）" aria-label="停止生成"><span className="stop-ico" /></button>
