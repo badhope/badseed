@@ -664,3 +664,9 @@
   .chat-top-actions { gap: 2px; margin-left: auto; }
   .chat-top-actions .btn { min-width: 32px; padding: 0 6px; }
 }
+
+/* 访客登录 CTA 让出 48px 工作区顶栏，避免遮挡“对比 / 工作区”动作 */
+.guest-login-cta { top: 54px; right: 16px; height: 30px; padding: 0 12px; font-size: 12.5px; }
+@media (max-width: 720px) {
+  .guest-login-cta { top: 54px; right: 10px; height: 30px; padding: 0 11px; font-size: 12px; }
+}
