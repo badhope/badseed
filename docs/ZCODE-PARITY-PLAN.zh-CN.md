@@ -133,6 +133,7 @@
 
 ## 7. v1.42.0 一次性收口发布实收（2026-12-31）
 
+- 代码提交：`435f160`（main，功能与文档一体提交；三端 main 同步）。
 - 计划与范围：按用户要求将剩余全部 ZC 项（ZC-08/09/10/11/12/15/17/18/19/20 + P2 ZC-14/16/21/22/23）合并为一轮收口，第 0 节批次 A–E 与第 3 节全部勾选，计划书无未勾选项。
 - 测试与契约：`cd server && go test ./...` 退出码 0；`go run ./cmd/openapi` 重新生成（425 条路由，`docs/openapi.json` 1.42.0）且 `go run ./cmd/openapi -check` 通过；`cd web && npm run typecheck && npm run lint && npm run build` 全部通过（lint 0 error 0 warning）。
 - 前端构建入口：`assets/index-fuTg7ETi.js`、`assets/index-CC4oAhf7.css`。
