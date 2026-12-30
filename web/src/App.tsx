@@ -48,6 +48,22 @@ type View = "chat" | "agent" | "exam" | "checkup" | "research" | "custom" | "lib
 type LibraryTab = "files" | "artifacts" | "notes" | "memory"
 type ToolsTab = "assistants" | "specialties" | "compare" | "remote"
 type AssistantOpt = { id: string; name: string; emoji: string; description?: string; category?: string; official?: boolean }
+type Project = { id: string; name: string; dir?: string; threads?: number }
+
+/** 与 Agent 工作区共用的当前项目 Cookie（服务端在未显式传 project_id 时按它解析独立目录）。 */
+function readProjectCookie(): string {
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)bs_ws_project=([^;]+)/)
+    return m ? decodeURIComponent(m[1]) : ""
+  } catch { return "" }
+}
+function writeProjectCookie(id: string) {
+  try {
+    document.cookie = id
+      ? `bs_ws_project=${encodeURIComponent(id)}; path=/; max-age=2592000; SameSite=Lax`
+      : "bs_ws_project=; path=/; max-age=0; SameSite=Lax"
+  } catch { /* 忽略 */ }
+}
 
 const VIEW_PATHS: Record<View, string> = {
   chat: "/", agent: "/agent", exam: "/tools/specialties/exam-grader",
@@ -229,9 +245,12 @@ export default function App() {
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return localStorage.getItem("bs_rail_collapsed") === "1" } catch { return false }
   })
-  type RecentSession = { id: string; title: string; pinned?: boolean; updated_at?: number; kind?: string }
+  type RecentSession = { id: string; title: string; pinned?: boolean; updated_at?: number; kind?: string; project_id?: string }
   const [recent, setRecent] = useState<RecentSession[]>([])
   const [recentErr, setRecentErr] = useState("")
+  const [projects, setProjects] = useState<Project[]>([])
+  const [activeProjectId, setActiveProjectId] = useState(() => readProjectCookie())
+  const [projectMenu, setProjectMenu] = useState<{ id: string; top: number; right: number } | null>(null)
   const recentsSeq = useRef(0)
   const recentsCtrl = useRef<AbortController | null>(null)
   const assistantsSeq = useRef(0)
@@ -442,6 +461,83 @@ export default function App() {
     }
   }
 
+  async function loadProjects() {
+    if (!me || me.is_guest) { setProjects([]); return }
+    try {
+      const d = await api<{ projects: Project[] }>("/api/projects")
+      const list = d.projects || []
+      setProjects(list)
+      // 当前项目被删除或 Cookie 指向已不存在的项目时，自动回退主工作区。
+      if (activeProjectId && !list.some((x) => x.id === activeProjectId)) {
+        setActiveProjectId(""); writeProjectCookie("")
+      }
+    } catch { /* 项目列表失败不阻塞主界面；Agent 页会展示自己的错误提示 */ }
+  }
+
+  async function switchGlobalProject(id: string) {
+    setProjectMenu(null)
+    setActiveProjectId(id)
+    writeProjectCookie(id)
+    window.dispatchEvent(new CustomEvent("bs:project-switch", { detail: { id } }))
+  }
+
+  async function createGlobalProject() {
+    setProjectMenu(null)
+    const name = (await uiPrompt({
+      title: "新建项目",
+      description: "每个项目有独立工作目录、AGENTS.md、策略、索引、技能与产物；创建后立即切换为当前项目。",
+      placeholder: "项目名称",
+      confirmText: "创建",
+    }))?.trim()
+    if (!name) return
+    try {
+      const d = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name }) })
+      await loadProjects()
+      switchGlobalProject(d.project.id)
+      window.dispatchEvent(new Event("bs:projects-changed"))
+    } catch (e: any) {
+      await uiConfirm({ title: "新建项目失败", description: e?.message || "请稍后再试。", confirmText: "知道了" })
+    }
+  }
+
+  async function renameGlobalProject(p: Project) {
+    setProjectMenu(null)
+    const name = (await uiPrompt({
+      title: `重命名项目「${p.name}」`,
+      description: "项目目录里的文件不受影响，只更新项目显示名称。",
+      defaultValue: p.name,
+      placeholder: "新的项目名称",
+      confirmText: "保存",
+    }))?.trim()
+    if (!name || name === p.name) return
+    try {
+      await api(`/api/projects/${p.id}`, { method: "PATCH", body: JSON.stringify({ name }) })
+      await loadProjects()
+      window.dispatchEvent(new Event("bs:projects-changed"))
+    } catch (e: any) {
+      await uiConfirm({ title: "重命名失败", description: e?.message || "请稍后再试。", confirmText: "知道了" })
+    }
+  }
+
+  async function deleteGlobalProject(p: Project) {
+    setProjectMenu(null)
+    const ok = await uiConfirm({
+      title: `删除项目「${p.name}」？`,
+      description: "删除后项目目录及其中的任务会从项目列表中移除；仅能删除没有运行中任务的项目。",
+      confirmText: "删除项目",
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api(`/api/projects/${p.id}`, { method: "DELETE" })
+      if (activeProjectId === p.id) switchGlobalProject("")
+      await loadProjects()
+      window.dispatchEvent(new Event("bs:projects-changed"))
+    } catch (e: any) {
+      await uiConfirm({ title: "删除失败", description: e?.message || "请稍后再试。", confirmText: "知道了" })
+    }
+  }
+
   async function loadRecents() {
     const seq = ++recentsSeq.current
     recentsCtrl.current?.abort()
@@ -643,9 +739,26 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (me) { void loadRecents(); void loadAssistants() }
+    if (me) { void loadRecents(); void loadAssistants(); void loadProjects() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me, view])
+
+  useEffect(() => {
+    const reload = () => { void loadProjects() }
+    window.addEventListener("bs:projects-changed", reload)
+    return () => window.removeEventListener("bs:projects-changed", reload)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me])
+
+  useEffect(() => {
+    if (!projectMenu) return
+    const close = (e: MouseEvent) => {
+      const t = e.target as Element | null
+      if (!t?.closest?.(".rail-project-menu, .rail-project-more")) setProjectMenu(null)
+    }
+    document.addEventListener("click", close)
+    return () => document.removeEventListener("click", close)
+  }, [projectMenu])
 
   // 模型健康状态会随上游额度恢复/耗尽变化：定时与回到页面时刷新，避免选择器一直停留在旧状态。
   useEffect(() => {
@@ -864,6 +977,12 @@ export default function App() {
     setView("chat")
   }
 
+  // 项目上下文过滤最近对话：主工作区只显示未分组/普通对话，选中项目时显示该项目任务与普通对话。
+  const visibleRecent = activeProjectId
+    ? recent.filter((s) => !s.project_id || s.project_id === activeProjectId)
+    : recent.filter((s) => !s.project_id)
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null
+
   return (
     <div className={`shell ${railCollapsed ? "rail-collapsed" : ""} ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
       <a className="skip-link" href="#main-content">跳到主要内容</a>
@@ -894,6 +1013,51 @@ export default function App() {
           <button type="button" className="rail-close" onClick={() => closeMobileNav()} title="关闭菜单" aria-label="关闭菜单"><IconClose size={18} /></button>
         </div>
         <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><IconPlus size={17} /><span className="rail-lbl">新对话</span></button>
+        {!me.is_guest && (
+          <div className="rail-projects" aria-label="工作区项目">
+            <div className="rail-projects-head">
+              <span className="rail-group-label">项目</span>
+              <button type="button" className="rail-projects-add" onClick={() => void createGlobalProject()} title="新建项目" aria-label="新建项目"><IconPlus size={14} /></button>
+            </div>
+            <button type="button" className={`rail-project-item rail-project-main ${!activeProjectId ? "on" : ""}`} onClick={() => switchGlobalProject("")} title="主工作区（未分组）" aria-current={!activeProjectId ? "true" : undefined}>
+              <span className="rail-project-ico"><IconFolder size={14} /></span>
+              <span className="rail-project-name">主工作区</span>
+              <span className="rail-project-count">{recent.filter((s) => !s.project_id).length}</span>
+            </button>
+            {projects.map((p) => (
+              <div className={`rail-project-row ${activeProjectId === p.id ? "on" : ""}`} key={p.id}>
+                <button type="button" className="rail-project-item" onClick={() => switchGlobalProject(p.id)} title={`${p.name} · ${p.threads || 0} 个任务`} aria-current={activeProjectId === p.id ? "true" : undefined}>
+                  <span className="rail-project-ico"><IconFolder size={14} /></span>
+                  <span className="rail-project-name">{p.name}</span>
+                  {!!p.threads && <span className="rail-project-count">{p.threads}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="rail-project-more"
+                  aria-label={`管理项目：${p.name}`}
+                  title="重命名 / 删除项目"
+                  aria-haspopup="menu"
+                  aria-expanded={projectMenu?.id === p.id}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const r = e.currentTarget.getBoundingClientRect()
+                    setProjectMenu((cur) => (cur?.id === p.id ? null : { id: p.id, top: Math.min(r.bottom + 4, window.innerHeight - 100), right: Math.max(8, window.innerWidth - r.right) }))
+                  }}
+                >
+                  <MoreHorizontal size={13} />
+                </button>
+                {projectMenu?.id === p.id && (
+                  <div className="rail-project-menu" role="menu" tabIndex={-1} style={{ top: projectMenu.top, right: projectMenu.right }}>
+                    <button type="button" role="menuitem" onClick={() => void renameGlobalProject(p)}><IconPencil size={13} />重命名</button>
+                    <button type="button" role="menuitem" className="danger" onClick={() => void deleteGlobalProject(p)}><IconTrash size={13} />删除项目</button>
+                  </div>
+                )}
+              </div>
+            ))}
+            {projects.length === 0 && <div className="rail-projects-empty">还没有项目，点 + 新建独立工作目录</div>}
+            {activeProject && <div className="rail-projects-current" title={activeProject.dir || activeProject.name}>当前：{activeProject.name}</div>}
+          </div>
+        )}
         <div className="rail-group-label">功能</div>
         <nav className="rail-nav" aria-label="功能">
           <button type="button" aria-current={view === "chat" || view === "agent" ? "page" : undefined} className={`rail-btn ${view === "chat" || view === "agent" ? "on" : ""}`} onClick={() => mobileGo(() => { setChatCompare(false); setView("chat") })} title="对话 · 普通问答与工作区执行" aria-label="对话 · 普通问答与工作区执行"><IconChat size={16} /><span className="rail-lbl">对话</span></button>
@@ -920,8 +1084,8 @@ export default function App() {
                 <button type="button" onClick={() => void loadRecents()}>重试</button>
               </div>
             )}
-            {recent.length === 0 && !recentErr && <div className="rail-recent-empty">还没有对话</div>}
-            {recent.map((s) => {
+            {visibleRecent.length === 0 && !recentErr && <div className="rail-recent-empty">{activeProject ? "这个项目还没有对话" : "还没有对话"}</div>}
+            {visibleRecent.map((s) => {
               const active = view === "chat" && activeSessionId === s.id
               return (
                 <div key={s.id} className={`rail-recent-row ${active ? "on" : ""}`}>

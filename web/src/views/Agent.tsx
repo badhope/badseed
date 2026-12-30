@@ -122,6 +122,13 @@ function setWorkspaceProjectCookie(projectId: string) {
   if (projectId) document.cookie = `${WORKSPACE_PROJECT_COOKIE}=${encodeURIComponent(projectId)}; path=/; max-age=2592000; SameSite=Lax`
   else document.cookie = `${WORKSPACE_PROJECT_COOKIE}=; path=/; max-age=0; SameSite=Lax`
 }
+function readWorkspaceProjectCookie(): string {
+  if (typeof document === "undefined") return ""
+  try {
+    const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + WORKSPACE_PROJECT_COOKIE + "=([^;]+)"))
+    return m ? decodeURIComponent(m[1]) : ""
+  } catch { return "" }
+}
 
 type AgentRole = {
   id: string
@@ -738,6 +745,21 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     }
   }
 
+  // 全局侧栏切换项目：同步筛选器/目录并退出旧项目会话，避免把 A 项目状态带进 B 项目。
+  useEffect(() => {
+    const onGlobalSwitch = (e: Event) => {
+      const id = ((e as CustomEvent<{ id?: string }>).detail?.id) || ""
+      setProjectFilter(id || "__none__")
+      setActiveProjectId(id)
+      setSessionId(""); setTasks([]); statusSigRef.current = ""
+      setErr(""); setNotice("")
+      void loadProjects()
+    }
+    window.addEventListener("bs:project-switch", onGlobalSwitch)
+    return () => window.removeEventListener("bs:project-switch", onGlobalSwitch)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function createProject() {
     const name = (await uiPrompt({ title: "新建项目", description: "每个项目有独立工作目录、AGENTS.md、策略、索引、技能与产物；创建后下方项目切换器会切到新项目。并行工作树仍由「并行」开关单独控制。", placeholder: "项目名称", confirmText: "创建" }))?.trim()
     if (!name) return
@@ -750,6 +772,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       setProjectFilter(d.project.id)
       setSessionId(""); setTasks([]); statusSigRef.current = ""
       await loadSessions(sessQ, sessView, d.project.id)
+      window.dispatchEvent(new Event("bs:projects-changed"))
       setNotice(`已创建项目「${d.project.name}」，已进入项目独立工作目录`)
     } catch (e: any) { setErr(e.message || "创建项目失败") }
   }
@@ -764,6 +787,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     try {
       await api(`/api/projects/${cur.id}`, { method: "PATCH", body: JSON.stringify({ name }) })
       await Promise.all([loadProjects(), loadSessions()])
+      window.dispatchEvent(new Event("bs:projects-changed"))
       setNotice(`项目已重命名为「${name}」`)
     } catch (e: any) { setErr(e.message || "重命名项目失败") }
   }
@@ -780,6 +804,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       if (activeProjectId === cur.id) { setActiveProjectId(""); setSessionId(""); setTasks([]); statusSigRef.current = "" }
       setProjectFilter("all")
       await Promise.all([loadProjects(), loadSessions(sessQ, sessView, "all")])
+      window.dispatchEvent(new Event("bs:projects-changed"))
       setNotice(`已删除项目「${cur.name}」，其中的任务已回到未分组`)
     } catch (e: any) { setErr(e.message || "删除项目失败") }
   }
@@ -988,10 +1013,16 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
         if (seed) localStorage.removeItem("bs_agent_seed")
         if (resume) localStorage.removeItem("bs_agent_resume")
       } catch { /* 忽略 */ }
-      const [list] = await Promise.all([loadSessions(), loadProjects()])
+      const [list, projList] = await Promise.all([loadSessions(), loadProjects()])
       const wantSession = (initialSessionId || "").trim()
+      const cookieProj = readWorkspaceProjectCookie()
+      const validCookie = cookieProj && projList.some((p) => p.id === cookieProj) ? cookieProj : ""
       const firstProject = list.find((x) => x.session_id === wantSession)?.project_id || list[0]?.project_id || ""
-      if (firstProject) setActiveProjectId(firstProject)
+      if (validCookie && !wantSession) {
+        setActiveProjectId(validCookie)
+        setProjectFilter(validCookie)
+        void loadSessions("", "active", validCookie)
+      } else if (firstProject) setActiveProjectId(firstProject)
       if (wantSession) {
         setSessionId(wantSession)
         if (resume) {
