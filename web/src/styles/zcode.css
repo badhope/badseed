@@ -419,3 +419,52 @@
   .chat-mention-menu { bottom: calc(100% + 4px); }
   .work-panel-reopen { width: calc(100% - 16px); margin-top: 6px; }
 }
+
+/* ZCode 对齐：WorkPanel 进阶 Tab（产物/终端/浏览器截图，ZC-03b） */
+.work-panel-tabs { overflow-x: auto; scrollbar-width: none; }
+.work-panel-tabs::-webkit-scrollbar { display: none; }
+.work-panel-tabs button { display: inline-flex; align-items: center; gap: 4px; }
+.work-section-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px; color: var(--sub); font-size: 12px;
+}
+.work-section-head > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.work-artifact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.work-artifact-thumb {
+  display: flex; flex-direction: column; gap: 5px; padding: 0; overflow: hidden;
+  border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-soft);
+  color: var(--sub); font-size: 11px; text-align: left;
+}
+.work-artifact-thumb:hover { border-color: var(--line); }
+.work-artifact-thumb img { width: 100%; height: 112px; object-fit: cover; background: var(--panel); display: block; }
+.work-artifact-thumb span { display: block; padding: 0 7px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-artifact-file {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px;
+  background: var(--panel); color: var(--text); font-size: 12px; text-decoration: none;
+}
+.work-artifact-file:hover { background: var(--bg-soft); text-decoration: none; }
+.work-artifact-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; }
+.work-term-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.work-term-toolbar select { flex: 1; min-width: 140px; height: 32px; font-size: 12px; }
+.work-term-out {
+  margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+  border: 1px solid var(--line-soft); border-radius: 9px; background: #0f0f0f; color: #e5e5e5;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+}
+.work-preview {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  padding: 14px; background: rgba(0, 0, 0, .68);
+}
+.work-preview-inner {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; max-height: 100%;
+  padding: 10px; border-radius: 12px; background: var(--panel); color: var(--text);
+}
+.work-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--sub); }
+.work-preview-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.work-preview-head > div { display: flex; gap: 4px; flex: none; }
+.work-preview-inner img { width: 100%; max-height: calc(100vh - 140px); object-fit: contain; border-radius: 7px; background: var(--bg-soft); }
+@media (max-width: 720px) {
+  .work-artifact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-artifact-thumb img { height: 120px; }
+}

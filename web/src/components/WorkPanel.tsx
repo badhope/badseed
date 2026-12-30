@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { X, ExternalLink, RefreshCw, Check, Ban, FileText, ListTree, AlertTriangle, Clock3 } from "lucide-react"
+import { X, ExternalLink, RefreshCw, Check, Ban, FileText, ListTree, AlertTriangle, Clock3, Image as ImageIcon, Terminal as TerminalIcon, Globe, FolderOpen } from "lucide-react"
 import { api } from "../api"
 
 type WPEvent = {
@@ -72,8 +72,15 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
   const [task, setTask] = useState<WPTask | null>(null)
   const [err, setErr] = useState("")
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<"overview" | "steps" | "changes">("overview")
+  const [tab, setTab] = useState<"overview" | "steps" | "changes" | "artifacts" | "terminal" | "browser">("overview")
   const [approving, setApproving] = useState("")
+  const [wsFiles, setWsFiles] = useState<{ path: string; size?: number; is_dir?: boolean; mod_time?: number }[]>([])
+  const [wsLoading, setWsLoading] = useState(false)
+  const [previewPath, setPreviewPath] = useState("")
+  const [terminals, setTerminals] = useState<{ id: string; command?: string; running?: boolean; pty?: boolean; exit_code?: number }[]>([])
+  const [termId, setTermId] = useState("")
+  const [termOut, setTermOut] = useState("")
+  const [termErr, setTermErr] = useState("")
   const aliveRef = useRef(true)
   const tabInitRef = useRef(false)
 
@@ -108,6 +115,60 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
 
+  async function loadWorkspaceFiles() {
+    setWsLoading(true)
+    try {
+      const d = await api<{ files: { path: string; size?: number; is_dir?: boolean; mod_time?: number }[] }>("/api/workspace/files")
+      if (aliveRef.current) setWsFiles(d.files || [])
+    } catch { /* 工作区文件读取失败时保持空态 */ }
+    finally { if (aliveRef.current) setWsLoading(false) }
+  }
+
+  async function loadTerminals() {
+    try {
+      const d = await api<{ terminals?: { id: string; command?: string; running?: boolean; pty?: boolean; exit_code?: number }[] }>("/api/workspace/runtime")
+      if (!aliveRef.current) return
+      const list = d.terminals || []
+      setTerminals(list)
+      setTermId((cur) => cur || list[0]?.id || "")
+      if (!list.length) setTermOut("")
+    } catch { /* ignore */ }
+  }
+
+  async function loadTerminalOutput(id: string) {
+    if (!id) { setTermOut(""); return }
+    const t = terminals.find((x) => x.id === id)
+    if (t?.pty) { setTermOut(""); return }
+    try {
+      const d = await api<{ output: string }>(`/api/workspace/terminals/output?id=${encodeURIComponent(id)}&offset=-1`)
+      if (!aliveRef.current) return
+      setTermOut(d.output || "")
+      setTermErr("")
+    } catch (e: any) {
+      if (aliveRef.current) setTermErr(e?.message || "读取终端输出失败")
+    }
+  }
+
+  useEffect(() => {
+    if (tab === "artifacts" || tab === "browser") {
+      if (!wsFiles.length && !wsLoading) void loadWorkspaceFiles()
+    }
+    if (tab === "terminal") {
+      void loadTerminals().then(() => { /* 输出由下方 effect 拉取 */ })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
+
+  useEffect(() => {
+    if (tab !== "terminal" || !termId) return
+    void loadTerminalOutput(termId)
+    const iv = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadTerminalOutput(termId)
+    }, 2000)
+    return () => window.clearInterval(iv)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, termId, terminals.length])
+
   async function decide(ev: WPEvent, decision: "allow" | "deny") {
     if (!task) return
     setApproving(String(ev.id))
@@ -129,6 +190,16 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
   const events = task?.events || []
   const changes = task?.changes || []
   const changesDetails = changes
+  const isImagePath = (p: string) => /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(p)
+  const isDeliverable = (p: string) => /\.(png|jpe?g|webp|gif|svg|bmp|pdf|md|txt|csv|json|xlsx|xls|docx|doc|pptx|ppt|html?)$/i.test(p)
+  const artifactPaths = new Set(changes.map((c) => c.path))
+  const artifactFiles = wsFiles
+    .filter((f) => !f.is_dir && isDeliverable(f.path) && !f.path.startsWith("skills/") && !f.path.startsWith("projects/") && !f.path.startsWith(".badseed/") && !f.path.startsWith("browser-output/"))
+    .sort((a, b) => (Number(artifactPaths.has(b.path)) - Number(artifactPaths.has(a.path))) || ((b.mod_time || 0) - (a.mod_time || 0)))
+    .slice(0, 40)
+  const browserShots = wsFiles
+    .filter((f) => !f.is_dir && isImagePath(f.path) && /^browser-output\//.test(f.path))
+    .sort((a, b) => (b.mod_time || 0) - (a.mod_time || 0))
   const summaryText = task?.status === "done" ? task.result : task?.status === "error" ? task.error : task?.live_text
   const permLabel = task?.permission_mode === "confirm" ? "执行前确认" : task?.permission_mode === "plan" ? "只读计划" : "自动执行"
 
@@ -150,6 +221,9 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
         <button type="button" role="tab" aria-selected={tab === "overview"} className={tab === "overview" ? "on" : ""} onClick={() => setTab("overview")}>概览</button>
         <button type="button" role="tab" aria-selected={tab === "steps"} className={tab === "steps" ? "on" : ""} onClick={() => setTab("steps")}>步骤 {events.length ? `· ${events.length}` : ""}</button>
         <button type="button" role="tab" aria-selected={tab === "changes"} className={tab === "changes" ? "on" : ""} onClick={() => setTab("changes")}>改动 {changes.length ? `· ${changes.length}` : ""}</button>
+        <button type="button" role="tab" aria-selected={tab === "artifacts"} className={tab === "artifacts" ? "on" : ""} onClick={() => setTab("artifacts")}><ImageIcon size={12} aria-hidden="true" /> 产物</button>
+        <button type="button" role="tab" aria-selected={tab === "terminal"} className={tab === "terminal" ? "on" : ""} onClick={() => setTab("terminal")}><TerminalIcon size={12} aria-hidden="true" /> 终端</button>
+        <button type="button" role="tab" aria-selected={tab === "browser"} className={tab === "browser" ? "on" : ""} onClick={() => setTab("browser")}><Globe size={12} aria-hidden="true" /> 浏览器</button>
       </div>
 
       {err && <div className="work-panel-err" role="alert"><AlertTriangle size={13} /> {err}</div>}
@@ -232,7 +306,99 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
             )}
           </div>
         )}
+
+        {tab === "artifacts" && (
+          <div className="work-artifacts">
+            <div className="work-section-head">
+              <span><FolderOpen size={13} /> 工作区产物与交付文件 {wsLoading ? "· 读取中…" : ""}</span>
+              <button type="button" className="btn small ghost" onClick={() => void loadWorkspaceFiles()}>刷新</button>
+            </div>
+            {!wsLoading && artifactFiles.length === 0 && (
+              <div className="work-panel-empty">还没有产物文件。任务写入的文档、图片或报告会出现在这里；也可以在完整工作区查看全部文件。</div>
+            )}
+            <div className="work-artifact-grid">
+              {artifactFiles.map((f) => isImagePath(f.path) ? (
+                <button type="button" className="work-artifact-thumb" key={f.path} onClick={() => setPreviewPath(f.path)} title={f.path}>
+                  <img src={`/api/workspace/file?path=${encodeURIComponent(f.path)}`} alt={f.path} loading="lazy" />
+                  <span>{f.path.split("/").pop()}</span>
+                </button>
+              ) : (
+                <a className="work-artifact-file" key={f.path} href={`/api/workspace/file?path=${encodeURIComponent(f.path)}`} target="_blank" rel="noreferrer" title={`打开 ${f.path}`}>
+                  <FileText size={14} aria-hidden="true" />
+                  <span className="work-artifact-name">{f.path}</span>
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+            <div className="work-panel-actions">
+              <button type="button" className="btn small" onClick={() => onOpenAgent(sessionId)}><ExternalLink size={13} /> 在完整工作区查看全部文件</button>
+            </div>
+          </div>
+        )}
+
+        {tab === "terminal" && (
+          <div className="work-terminal">
+            <div className="work-section-head">
+              <span><TerminalIcon size={13} /> 工作区终端输出</span>
+              <button type="button" className="btn small ghost" onClick={() => { void loadTerminals(); if (termId) void loadTerminalOutput(termId) }}>刷新</button>
+            </div>
+            {terminals.length === 0 && <div className="work-panel-empty">还没有终端记录。智能体运行命令后，这里会显示最近的终端输出；交互式终端请在完整工作区打开。</div>}
+            {terminals.length > 0 && (
+              <div className="work-term-toolbar">
+                <select className="input" value={termId} onChange={(e) => setTermId(e.target.value)} aria-label="选择终端">
+                  {terminals.map((t) => <option key={t.id} value={t.id}>{t.id}{t.command ? ` · ${t.command.slice(0, 28)}` : ""}{t.running ? " · 运行中" : ""}</option>)}
+                </select>
+                {terminals.find((t) => t.id === termId)?.pty && <span className="small muted">交互式 PTY 请在完整工作区操作</span>}
+              </div>
+            )}
+            {termErr && <div className="work-panel-err" role="alert"><AlertTriangle size={13} /> {termErr}</div>}
+            {termOut && <pre className="work-term-out">{termOut}</pre>}
+            {termId && !termOut && !termErr && !terminals.find((t) => t.id === termId)?.pty && <div className="work-panel-empty">这个终端暂时没有输出。</div>}
+            <div className="work-panel-actions">
+              <button type="button" className="btn small" onClick={() => onOpenAgent(sessionId)}><ExternalLink size={13} /> 打开完整终端</button>
+            </div>
+          </div>
+        )}
+
+        {tab === "browser" && (
+          <div className="work-browser">
+            <div className="work-section-head">
+              <span><Globe size={13} /> 浏览器验收截图（Playwright MCP）</span>
+              <button type="button" className="btn small ghost" onClick={() => void loadWorkspaceFiles()}>刷新</button>
+            </div>
+            {!wsLoading && browserShots.length === 0 && (
+              <div className="work-panel-empty">还没有浏览器截图。智能体使用内置 Playwright 浏览器打开网页、点击并截图后，图片会保存在 <code>browser-output/</code>，这里会自动列出。</div>
+            )}
+            <div className="work-artifact-grid">
+              {browserShots.map((f) => (
+                <button type="button" className="work-artifact-thumb" key={f.path} onClick={() => setPreviewPath(f.path)} title={f.path}>
+                  <img src={`/api/workspace/file?path=${encodeURIComponent(f.path)}`} alt={f.path} loading="lazy" />
+                  <span>{f.path.replace(/^browser-output\//, "").split("/").pop()}</span>
+                </button>
+              ))}
+            </div>
+            {browserShots.length > 0 && (
+              <div className="work-panel-actions">
+                <button type="button" className="btn small" onClick={() => onOpenAgent(sessionId)}><ExternalLink size={13} /> 在完整工作区预览</button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
+      {previewPath && (
+        <div className="work-preview" role="dialog" aria-modal="true" aria-label="图片预览">
+          <div className="work-preview-inner">
+            <div className="work-preview-head">
+              <span title={previewPath}>{previewPath}</span>
+              <div>
+                <a className="btn small ghost" href={`/api/workspace/file?path=${encodeURIComponent(previewPath)}`} target="_blank" rel="noreferrer"><ExternalLink size={12} /> 原图</a>
+                <button type="button" className="btn small ghost" onClick={() => setPreviewPath("")}>关闭</button>
+              </div>
+            </div>
+            <img src={`/api/workspace/file?path=${encodeURIComponent(previewPath)}`} alt={previewPath} />
+          </div>
+        </div>
+      )}
     </aside>
   )
 }
