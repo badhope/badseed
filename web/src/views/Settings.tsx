@@ -58,10 +58,17 @@ function modelHost(base: string) {
 
 function settingsTabFromUrl(): "account" | "models" | "prefs" | "support" {
   if (typeof window === "undefined") return "account"
-  const t = new URLSearchParams(window.location.search).get("tab")
-  if (t === "cap" || t === "models") return "models"
-  if (t === "prefs") return "prefs"
-  if (t === "support") return "support"
+  // ZCode 对齐：每个设置分区有独立 URL（/settings/account|models|prefs|support），旧 ?tab= 深链继续兼容。
+  const seg = window.location.pathname.replace(/\/+$/, "").split("/")[2] || ""
+  if (seg === "models" || seg === "cap") return "models"
+  if (seg === "prefs") return "prefs"
+  if (seg === "support") return "support"
+  if (seg === "account" || seg === "") {
+    const t = new URLSearchParams(window.location.search).get("tab")
+    if (t === "cap" || t === "models") return "models"
+    if (t === "prefs") return "prefs"
+    if (t === "support") return "support"
+  }
   return "account"
 }
 
@@ -171,7 +178,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [tokenMsg, setTokenMsg] = useState("")
   // 设置分区与地址栏同步：刷新/前进后退能回到同一个分区，从别处跳到本页也能立即切过去
   useEffect(() => {
-    const onPop = () => { if (window.location.pathname === "/settings") setSettingsTab(settingsTabFromUrl()) }
+    const onPop = () => { if (window.location.pathname.startsWith("/settings")) setSettingsTab(settingsTabFromUrl()) }
     window.addEventListener("popstate", onPop)
     return () => window.removeEventListener("popstate", onPop)
   }, [])
@@ -231,8 +238,9 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     catch (e: any) { setTokenErr(e.message || "删除令牌失败") }
   }
   useEffect(() => {
-    // 支持 /settings?tab=cap 深链直接定位到「模型与能力」
-    if (new URLSearchParams(window.location.search).get("tab") !== "cap") return
+    // 支持 /settings/models 与旧 /settings?tab=cap 深链直接定位到「模型与能力」
+    const isModelsPath = window.location.pathname.replace(/\/+$/, "").endsWith("/settings/models")
+    if (!isModelsPath && new URLSearchParams(window.location.search).get("tab") !== "cap") return
     setSettingsTab("models")
     const t = setTimeout(() => {
       document.getElementById("capabilities-card")?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -768,7 +776,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
           ] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={settingsTab === id} className={`settings-tab ${settingsTab === id ? "on" : ""}`} onClick={() => {
               setSettingsTab(id)
-              const target = id === "account" ? "/settings" : "/settings?tab=" + id
+              const target = "/settings/" + id
               if (window.location.pathname + window.location.search !== target) {
                 try { window.history.pushState({ view: "settings" }, "", target) } catch { /* 忽略 */ }
               }

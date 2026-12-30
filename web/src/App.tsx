@@ -63,6 +63,7 @@ function viewFromLocation(): View {
   for (const [v, path] of Object.entries(VIEW_PATHS) as [View, string][]) {
     if (p === path) return v
   }
+  if (p === "/settings" || p.startsWith("/settings/")) return "settings"
   if (new URLSearchParams(window.location.search).has("out_trade_no")) return "settings"
   // 旧专项地址等未注册路径不再静默落回对话页，而是明确提示页面已迁移/不存在。
   return p === "/" ? "chat" : "notfound"
@@ -173,9 +174,9 @@ export default function App() {
     setViewAnimated(v)
   }
 
-  /** 直接打开设置的「模型与能力」分区（对话页无模型时的「去添加模型」走这里）。 */
+  /** 直接打开设置的「模型与能力」独立页面（对话页无模型时的「去添加模型」走这里）。 */
   function openCapSettings() {
-    try { window.history.pushState({ view: "settings" }, "", "/settings?tab=cap") } catch { /* 忽略 */ }
+    try { window.history.pushState({ view: "settings" }, "", "/settings/models") } catch { /* 忽略 */ }
     setViewAnimated("settings")
     setRecentMenu(null)
   }

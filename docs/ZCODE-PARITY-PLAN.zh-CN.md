@@ -1,0 +1,119 @@
+# Badseed × ZCode 全量对标计划与自主待办队列
+
+> 目标：以 ZCode 为唯一前端与交互参照，把 ZCode 已有的核心体验逐模块学过来、搬进 Badseed 的真实页面与接口，并保持 Badseed 已有且 ZCode 没有的能力（自托管、BYOK、资料库/记忆、专项工具、工作流、远程工作区、多模型对比、计费后台、离线队列、Windows 客户端等）。
+> 原则：**只比 ZCode 多，不比 ZCode 少；学做法不复制代码；不堆边缘业务；每项都必须落真实页面/API、真实浏览器截图验收、上线可见。**
+> 自主推进：后续无需用户反复回复“继续”，直接按本文件「自主执行队列」从 P0 未勾选项依次取任务；完成一项立即勾选并写清版本、提交、发布目录与验收结果。
+
+## 1. 参考基线（已真实克隆核对）
+
+| 项 | 值 |
+| --- | --- |
+| 参考仓库 | `zai-org/ZCode`（Apache-2.0） |
+| 本地克隆 | `/home/user/refs/ZCode`（`git log -1`: `82a618d4 chore: sync ZCode source v4.2.0`） |
+| 前端体积口径 | `packages/ui/src` 共 **219 个目录、2265 个文件**；其中 `settings/` 225、`project-sidebar/` 95、`app-shell/` 72、`plugin-ui/` 73、`browser-use/` 31、`mentions/` 24、`workspace-file-tree/` 22、`workspace-file-search/` 6、`git-graph/` 6、`remote/` 4 + `remote-connection/` 12、`shortcuts/` 9、`image-preview-editor/` 11、`selection-comment/` 11、`voice-input/` 11、`terminal/` 8、`command-center/` 2 |
+| ZCode 后端/多端参考 | `packages/` 66 个目录；`apps/zcode-cli/packages` 33 个包（core/runtime/tool/subagent/workflow/plugin/skills/mcp/compact/context/memory/permission 等）；`packages/ui/src/browser-use` + `zcode-cua` 插件；`remote`/`desktop`/`android`/CLI/TUI |
+| Badseed 当前 | `web/src` 约 67 个文件（React 18 + TS + Vite 5，无路由库/CSS 框架）；后端 `server/internal` 24 个领域包；`desktop/windows` 轻客户端；当前版本 v1.31.0 |
+
+> 说明：Badseed 的文件数远少于 ZCode（单文件承载多个弹窗/分区），所以对照以「组件职责与交互闭环」为准，不以文件数复制。此前已按目录逐项核对 ZCode 的 `app-shell`、`project-sidebar`、`settings`、`command-center`、`v4` 等核心交互；本文件把剩余差距全部显式排入可执行队列。
+
+## 2. 能力覆盖矩阵（ZCode → Badseed）
+
+图例：✅ 已具备且体验达标；🟡 部分具备/有差距；❌ 尚未具备；🚀 Badseed 超出 ZCode 的能力。
+
+| 模块 | ZCode 参考 | Badseed 现状（v1.31.0） | 差距与处理 | 状态 |
+| --- | --- | --- | --- | --- |
+| 设计令牌/中性主题 | `DESIGN.md` 中性浅色/深色 | v1.29.0 ZCode Neutral 浅色默认 + 中性深色，删除 Nocturne 全套素材与 3D/粒子 | 已完成对齐 | ✅ |
+| 应用壳与一级侧栏 | `app-shell/WorkspaceShellLayout.tsx`、折叠侧栏、brand | `App.tsx` rail（新对话/功能/最近对话/命令/反馈/账户），可折叠、移动端抽屉 | 一级结构已对齐；缺项目分组与全局项目切换（见 ZC-01） | 🟡 |
+| 项目/工作区侧栏 | `project-sidebar/`（95 文件：项目创建/编辑/删除、归档管理、分组任务、信任确认、hover 卡） | 项目 API `/api/projects` + `Agent.tsx` 内项目切换/新建/重命名/删除/移动会话；全局侧栏不显示项目 | 提取全局侧栏项目区与新建/切换入口 | 🟡 ZC-01 |
+| 对话空态 | `ConversationDraftEmptyState.tsx` | 品牌标 + “有什么可以帮你？”+ composer + 建议卡 | 已对齐，保留 Badseed 建议刷新 | ✅ |
+| 对话输入区/工具栏 | `ConversationComposer`、`chat-input-toolbar`、`composer-toolbar-layout`、`composer-edit-mode` | 附件（图/文档）、资料库、助手、语音/实时语音、听写、联网、工作区、对比、润色、模型选择、斜杠指令、编辑重发、分支、重答/版本 | 缺运行中排队（已完成 v1.30.0）；缺 `@` 工作区文件提及、引用选区回复、图片编辑；composer 移动端密度继续收敛 | 🟡 ZC-04/05 |
+| 运行中排队 | `ConversationQueuePanel` | v1.30.0 `.run-queue`：排队/自动续发/失败保留/发送下一条/清空 | 已完成；后续可选：排队消息编辑与排序拖拽 | ✅ |
+| 工作区执行模式 | 权限模式、Goal（`Goal 目标模式`） | v1.30.0 Chat 内执行选项条：自动/确认/只读计划 + 目标模式，持久化并传 `permission_mode`/`goal` | 已完成；Agent 页原有模式/目标继续保留 | ✅ |
+| 消息操作 | 编辑、重试、分支、复制、分享、导出 | 编辑重发、重答保留旧版本、分支对话、复制、分享、导出、存笔记、多版本切换 | 已对齐；可补「引用回复/选区评论」（ZC-05） | ✅/🟡 |
+| 命令中心 | `command-center/CommandCenterDialog.tsx` + 搜索历史 | `CommandPalette.tsx`（Ctrl/⌘+K 搜会话/消息/笔记/资料 + 全站操作 + 键盘导航） | 缺搜索历史、快捷命令自定义、快捷键帮助面板 | 🟡 ZC-05 |
+| 设置中心 | `settings/` 225 文件 + `settings-search/` + 左侧分区与独立页面 | `Settings.tsx` 四分区（账户/模型/偏好/帮助），v1.31.0 起独立 URL `/settings/account|models|prefs|support`，支持旧 `?tab=cap`；单页内容较长 | 下一步：左侧独立设置目录 + 设置项搜索 + 子分区拆分；缺浏览器/电脑控制/命令设置 UI | 🟡 ZC-02 |
+| 右侧工作面板/侧栏 | `app-shell/SidePane*`（72 文件：文件/tab 概览、计划详情、子智能体目录、工作流运行/产物、终端、浏览器标签、选区侧聊） | `Agent.tsx` 内有文件/产物/终端/LSP/Git/预览抽屉；Chat 开启工作区后直接切到 Agent 任务线程 | 缺统一的 Chat 右侧/全屏工作面板、Chat 内联任务时间线与产物预览 | ❌ ZC-03 |
+| 文件树/文件搜索 | `workspace-file-tree/` 22、`workspace-file-search/` 6 | Agent 工作区文件列表、代码索引搜索、`@` 文件提及（Agent 输入区） | Chat composer 缺 `@` 提及；文件树搜索/过滤与键盘导航可继续对标 | 🟡 ZC-04 |
+| 终端/后台命令 | `terminal/` 8、`app-shell/AnimatedTerminalPanel`、`BackgroundBashOutputSidePane` | Agent 页 PTY 终端、远程工作区 PTY、任务事件列表 | 终端已具备；缺侧栏式后台 bash 输出面板与一键查看产物 | 🟡 ZC-06 |
+| 浏览器/电脑控制 | `browser-use/` 31、`cua-permission`、playwright MCP、桌面浏览器标签 | 后端内置官方 Playwright MCP（`mcp__browser__*`，导航/点击/输入/截图落盘），环境有浏览器可用状态字段 | 后端已有；缺独立浏览器侧栏/Tab、权限弹窗与实时截图预览；电脑控制（CUA）未做 | 🟡 ZC-07（P2） |
+| Git/分支/工作树 | `GitPane/`、`git-graph/`、`git-branch-switcher/`、`managed-worktrees/` | 仓库状态/分支/提交/远程同步/分支对比/PR 草稿/变更复核/独立工作树合并丢弃（Agent 页） | 功能齐全；缺提交图（git graph）、分支切换器快捷入口与工作树独立管理页 | 🟡 ZC-08 |
+| 子智能体协作 | `SubagentDirectorySidePane`、`SubagentSessionSidePane` | 后端三路并行 read 子任务 + 并行写子任务 + 任务事件持久化；Agent 任务事件展示 | 缺子智能体目录侧栏与单独会话/日志查看 | 🟡 ZC-09 |
+| 自动化/工作流 | `AutomationEditView`、`workflow-timeline/`、`workflow-graph/`、`WorkflowRunSidePane` | Automation 五页签（提醒/简报/监控/工作流/通知）、DAG 编辑器、运行详情/重跑/导出、模板库 | Badseed 能力接近超集；补工作流运行侧栏与图形化运行时间线 | 🟡 ZC-10 |
+| 插件/技能/市场 | `plugin-ui/` 73、`settings` 市场源管理、`plugin-api` | 助手/技能/Python 事件插件/Agent Plugins 1.0 目录源与校验/权限清单/配置表单/MCP Server | 市场管理 UI 可向 ZCode 学习（搜索、来源管理、安装/升级差异确认、导出导入） | 🟡 ZC-11 |
+| 远程/移动远控 | `remote/`、`remote-connection/`、`remote-connection-flow`、`mobile-ui` | 远程工作区（SSH/Docker/WSL/PTY/文件同步/端口预览）+ 移动纯对话、抽屉、底栏 | 缺类似 ZCode Remote 的手机端二维码/设备配对与远程电脑状态页；移动端工作区面板改全屏抽屉继续打磨 | 🟡 ZC-12 |
+| 移动端对话 | `mobile-ui` + ZCode Remote（选择电脑/任务首页/新任务检查） | 390px 下纯对话、汉堡抽屉、输入区附件/工具折叠；页面底栏 4 项 | 已大幅对齐；继续：工具区更紧凑、任务运行态用全屏抽屉、底部安全区与键盘避让回归 | 🟡 ZC-13 |
+| 图片/附件预览编辑 | `attachment-preview/`、`image-preview-editor/` | 图片上传/预览/资料库文件预览/下载/大文本截断/二进制 hex | 缺图片裁剪/旋转/标注编辑器；附件预览器可统一 | ❌ ZC-14（P2） |
+| 语音输入 | `voice-input/` 11 | 单次听写 + 连续语音对话 + 实时语音（低延迟可打断） | 已超出 ZCode 常见能力 | 🚀 |
+| 快捷键/新手引导 | `shortcuts/` 9、`onboarding/`、`new-tab-launcher` | 快捷键提示、Ctrl/⌘+K 命令面板、Chat 建议卡、引导步骤 1-3 | 缺独立「键盘快捷键」帮助弹窗与设置页可自定义快捷键 | 🟡 ZC-15 |
+| 模型/Provider 能力 | `provider/`、`provider-node/`、模型能力与自动路由 | BYOK OpenAI 兼容模型、7 家平台预设、自动/快速/深度/看图路由、模型能力标签、语音/图像/搜索/实时语音配置、逐项自检 | 已对齐并更偏国内模型；补自动路由可视化说明与设置搜索 | ✅/🟡 |
+| 会话/历史/归档 | ProjectSidebar 归档管理、会话列表 | 会话搜索/置顶/标签/归档/管理全部对话/分支/历史搜索 | 缺归档管理独立页与项目维度分组（并入 ZC-01） | 🟡 ZC-01 |
+| 分享/反馈/通知 | `web-share/`、`share-ui/`、`feedback/`、`global-notice` | 会话只读分享/密码/撤回、对比 72h 分享、笔记分享、反馈弹窗、站内通知中心、PWA 更新提示 | 已对齐；补分享访问统计/有效期展示（低优先级） | ✅ |
+| 设置各子功能 | 浏览器设置、电脑控制、Commands、外部 Agent 导入、快捷键、数据目录、动态工作流 | 账户安全/密码/TOTP/API 令牌/通知推送/数据导出/余额流水/模型与能力/偏好与提醒/帮助反馈 | 缺 Commands 管理页、快捷键设置、浏览器/CUA 设置、外部 Agent 导入 | 🟡 ZC-02/15 |
+| CLI/TUI/IDE 协议 | `zcode-cli`、TUI、ACP、app-server | `badseed-cli run/watch/tui/acp/app-server`、Go SDK、ACP v0.20.0、stdio JSON-RPC | 已对齐/超出；缺 VSCode 扩展壳（ZCode 也依赖外部编辑器，P2 可按需） | 🚀/🟡 |
+| 桌面端 | `packages/desktop` Electron、Android | `desktop/windows` WebView2 轻客户端（单 EXE、托盘/热键/未读/自启/离线重试） | Windows 已可用；Linux/macOS 桌面与 Android 未做（P2，按需） | 🟡 ZC-16（P2） |
+| 审批/权限/安全沙箱 | `request-security-edition`、`cua-permission`、permission 包 | bwrap 严格沙箱、cgroup 资源限制、网络白名单代理、命令 AST 预检、审批/计划模式、提示注入隔离、审计 | 超出 ZCode 常见本地能力；浏览器/CUA 权限需接入现有审批 | 🚀 |
+| 观测/评测/备份/计费 | telemetry、eval | OTel/Prometheus、慢请求、黄金评测 9 场景、备份告警、余额账本/订单/退款/兑换码/CSV/管理后台 | 超出 ZCode 常见能力 | 🚀 |
+| 资料库/笔记/记忆/专项工具/多模型对比/在线画布 | 无直接对应 | 资料库四页签、笔记、记忆治理、改试卷/项目体检/资料调研/自定义专项、多模型对比 | 超出 ZCode 范围，持续保留优势 | 🚀 |
+
+## 3. 自主执行队列（Backlog）
+
+> 规则：按 P0 → P1 → P2 顺序推进；每项独立可验收、独立发布；不依赖用户重复确认。完成一项把 `[ ]` 改为 `[x]`，并在该项后追加版本、提交、线上验收证据。
+
+### P0：核心界面与工作流对齐（优先做完）
+
+- [x] **ZC-01a 中性主题与首页/登录/后台重构** — v1.29.0（提交 `fa49272`，线上 1.29.0，入口 `index-B15PiTTw.js` + `index-DlYg-wi1.css`）
+- [x] **ZC-01b 运行中排队 + 工作区执行模式/Goal** — v1.30.0（提交 `4686b5e`，线上 1.30.0，入口 `index-NUoWMPRV.js`）
+- [x] **ZC-02a 设置独立 URL 子页面**（`/settings/account|models|prefs|support`、旧 `?tab=cap` 兼容）— v1.31.0（本版）
+- [ ] **ZC-01 全局项目/工作区侧栏**：在左侧 rail 增加「项目/工作区」区，列出 `/api/projects`（主工作区 + 项目名/线程数），支持一键当前项目切换（写 `bs_ws_project` cookie + 同步 Agent/新任务）、新建项目、重命名/删除、按当前项目过滤最近对话，并显示“主工作区/项目目录”；桌面与移动端抽屉均生效。
+  - 验收：真实浏览器新建项目→切项目→新建对话/任务落在对应目录→刷新保持；移动端无溢出；截图存证。
+- [ ] **ZC-02b 设置中心 ZCode 式独立页布局 + 设置搜索**：左侧（移动端顶部/折叠）设置目录，右侧只显示当前分区；支持按关键词搜索设置项并跳转（账户、模型、语音、图像、搜索、偏好、令牌、通知、数据导出、余额、帮助等）；拆分「模型与能力」的子页签为独立可深链 URL；增加 Commands（快捷指令）管理与快捷键设置入口。
+  - 验收：搜索“语音/余额/令牌/主题”可直达并高亮；刷新/前进后退保持分区；移动端 390 无横向滚动。
+- [ ] **ZC-03 Chat 统一工作面板/任务侧栏**：对话内执行工作区任务时不再整页跳走，右侧（移动端全屏抽屉）出现工作面板：概览（目标/权限模式/状态/用量）、步骤计划与工具时间线、文件变更/复核、产物/图片预览、终端（可折叠）、浏览器截图（有 Playwright MCP 输出时）。保留「在工作区打开」按钮跳到完整 Agent 页。
+  - 验收：Chat 发起 `/code` 任务能看到实时步骤与产物；移动端主界面仍只保留对话，面板只在抽屉中打开；任务完成可预览/下载产物。
+- [ ] **ZC-04 Chat `@` 工作区文件/技能提及**：复用 Agent 已有 `@` 文件提及与 `$` 技能调用数据接口，在 Chat 工作区模式与普通对话中支持 `@` 弹层筛选工作区文件/技能，插入为路径/技能引用并传给后端上下文；支持键盘上下选择与 Esc 关闭。
+  - 验收：输入 `@` 出现候选、选中插入、发送后后端收到引用；空结果/加载失败有中文提示。
+- [ ] **ZC-05 选区引用/消息快捷操作增强**：对话回答选中文本后浮出「引用回复 / 复制 / 解释 / 存为笔记」；引用内容作为灰色引用块填入 composer；Command Center 增加搜索历史（本地最近 8 条，可清空）与「快捷键帮助」弹窗。
+  - 验收：选中回答文本可引用并发送；搜索历史刷新后保留；快捷键弹窗列出 Ctrl/⌘+K、/、Esc、Ctrl/⌘+Shift+O 等。
+- [ ] **ZC-06 移动端纯对话与全屏抽屉精修**：按 ZCode Remote 检查 390×844 的任务首页/会话页；工具条默认折叠到「+」面板，代码/终端/文件/步骤只放全屏抽屉；输入区不被底栏/键盘遮挡；所有页面 0 横向溢出。
+  - 验收：390×844 真实设备模拟逐页截图（对话、任务、工作区、设置、自动化、资料库、工具、移动抽屉、运行中任务）。
+
+### P1：工作区/自动化/生态补齐
+
+- [ ] **ZC-07 浏览器侧栏与 CUA 权限**：利用现有 Playwright MCP 输出在 Agent/Chat 侧栏显示浏览器会话 Tab（实时截图、步骤、可接管/停止）；新增浏览器权限确认弹窗与站点白名单；CUA 桌面控制作为 P2 安全评估后接入同一审批。
+- [ ] **ZC-08 Git 提交图与工作树管理**：Agent 仓库面板增加提交图（graph/log 分页）与分支切换悬浮入口；新增独立「工作树」列表（状态/合并/丢弃/移除/在主工作区打开）；不新增破坏性默认操作，写操作继续确认。
+- [ ] **ZC-09 子智能体目录侧栏**：任务详情展示并行子智能体列表（角色/状态/轮数/token），点击查看子任务事件或结果；复用现有任务事件持久化。
+- [ ] **ZC-10 工作流运行侧栏/时间线**：工作流运行详情增加图形化阶段时间线、每步状态/耗时/重试/跳过/审批与产物卡片；支持在侧栏对比两次运行。
+- [ ] **ZC-11 插件/技能市场管理 UI 对齐**：搜索、来源管理、安装/升级差异确认、权限清单可视化、导出/导入与 MCP 状态；复用现有 Agent Plugins 1.0 后端。
+- [ ] **ZC-12 远程连接/移动远控**：面板显示连接健康/延迟/当前目录；生成移动端扫码绑定二维码（短期令牌+绑定审批）；移动端选择电脑→任务首页→远程会话三段式流程。
+- [ ] **ZC-15 快捷键中心**：独立快捷键帮助 + 可选自定义（command palette、新对话、搜索、切换侧栏、停止生成、发送、排队等），冲突检测与恢复默认。
+- [ ] **ZC-17 设置 Commands 管理**：快捷指令 CRUD、排序、启用/禁用、示例与变量；在 composer `/` 菜单实时读取。
+- [ ] **ZC-18 图片附件预览编辑器**：上传/资料库图片支持旋转、裁剪、标注（矩形/箭头/文字）并可重新保存为附件；不引入重型库优先 Canvas 原生实现或轻量生态。
+- [ ] **ZC-19 文件树/搜索侧栏**：按目录折叠、键盘导航、文件名/内容搜索、过滤内置技能目录；复用现有 `/api/workspace/files` 与代码索引。
+- [ ] **ZC-20 会话归档管理与项目分组**：归档页按项目/时间分组、批量恢复/删除、标签筛选；与 ZC-01 项目侧栏共享数据。
+
+### P2：多端与长期能力
+
+- [ ] **ZC-14 Linux/macOS 桌面与 Android**：优先评估复用现有 Web/PWA + 轻量壳（Tauri/Electron 仅当必要），Windows 客户端已有能力保持不退化；Android 先评估 PWA 安装即可满足，不强行堆原生。
+- [ ] **ZC-16 VSCode 扩展壳**：复用已有 `badseed-cli acp` 与 `badseed-cli app-server`，提供轻量扩展连接/会话/审批，不复制 Agent runtime。
+- [ ] **ZC-21 外部 Agent 导入/同步**：评估导入 ZCode/Codex/Claude 风格 AGENTS.md、skills、commands 配置为 Badseed 项目配置。
+- [ ] **ZC-22 浏览器/Computer Use 深度能力**：在权限、审计、沙箱严格边界下支持点击流回放、下载管理、多标签隔离；默认关闭、显式开启。
+- [ ] **ZC-23 主题/密度/无障碍收口**：深浅主题对比度、reduced-motion、键盘全导航、ARIA 与移动端触控热区逐页审计。
+
+## 4. Badseed 已有优势（不能因学 ZCode 丢掉）
+
+自托管单二进制 + bwrap/cgroup 严格沙箱 + BYOK 国产模型/自动路由；资料库/笔记/记忆治理/专项工具（改试卷/项目体检/资料调研/自定义插件）；多模型对比/保存分享/成本粗估；自动化五页签 + DAG 工作流/模板/重跑；远程工作区 SSH/Docker/WSL/PTY；离线缓存与待发队列；余额账本/订单/退款/兑换码/后台管理；OTel/Prometheus/评测/备份告警；Windows 轻客户端、CLI TUI、ACP 与 stdio app-server。
+
+## 5. 验收与发布 SOP（每项必做）
+
+1. 改前读本文件与相关代码，确认不与现有能力重复造轮子；优先复用已有 API/组件/生态库。
+2. `cd web && npm run typecheck && npm run lint && npm run build`；后端/契约变更加 `go test ./...` 与 `go run ./cmd/openapi -check`。
+3. 本地真实浏览器验证（桌面 1440×900 + 移动 390×844）：点击主流程、检查 console pageerror/4xx/5xx、无横向溢出，截图存 `/tmp` 验收。
+4. 版本号同步：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json`、`docs/openapi.json`（重新生成）、`README.md`、`docs/CHANGELOG.zh-CN.md`、本文件勾选。
+5. 提交并三端推送 `origin`(GitHub)/`gitee`/`gitcode` main。
+6. 部署：`rm -f /tmp/bs2ssh.sock && DEPLOY_HOST=root@115.159.196.200 DEPLOY_DIR=/opt/badseed-v2 bash deploy/deploy.sh`（注意 `astra-trial-sh` 无写权限，必须 root + 清理 ControlMaster）。
+7. 线上回读：`bs.badhope.top` 与 `dev.badhope.top` `/api/health` 版本一致、入口 JS/CSS 哈希与本地 `web/dist` 一致、线上真实截图验收；更新 `memory-hub/projects/badseed.md`。
+
+## 6. 当前进度
+
+- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书。
+- 下一步自动执行：**ZC-01 全局项目/工作区侧栏**，然后 **ZC-02b 设置独立页布局与搜索**，然后 **ZC-03 Chat 统一工作面板**。

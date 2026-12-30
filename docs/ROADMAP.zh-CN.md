@@ -3,7 +3,7 @@
 更新时间：2026-12-28
 基线版本：`v1.28.0`
 范围：先补全 Badseed 本体能力；**远程连接 / SSH 工作区后置到 M9，本轮不做**。  
-对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量。当前对标差距与分阶段路线以 `docs/CODEX-PARITY-PLAN.zh-CN.md` 为准。
+对标：Codex CLI、ZCode、OpenCode、Claude Code、ChatGPT / 豆包个人助手；按“轻量个人 AI 工作台”定位取舍，不照搬大项目体量。当前对标差距与分阶段路线以 `docs/CODEX-PARITY-PLAN.zh-CN.md` 与 `docs/ZCODE-PARITY-PLAN.zh-CN.md` 为准。
 
 ## 进展记录
 
