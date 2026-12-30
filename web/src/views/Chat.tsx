@@ -225,6 +225,13 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const [workPanel, setWorkPanel] = useState<{ sessionId: string; prompt: string; open: boolean } | null>(null)
+  const [mention, setMention] = useState<{ kind: "@" | "$"; q: string } | null>(null)
+  const [mentionIdx, setMentionIdx] = useState(0)
+  const [mentionFiles, setMentionFiles] = useState<{ path: string; size: number }[]>([])
+  const [mentionSkills, setMentionSkills] = useState<string[]>([])
+  const [mentionErr, setMentionErr] = useState("")
+  const mentionLoadedRef = useRef(false)
+  const mentionLoadingRef = useRef(false)
   // 运行中排队（ZCode/Astra 对齐）：当前回答生成期间可继续输入并排队，完成后自动续发；失败/停止保留队列。
   const [runQueue, setRunQueue] = useState<{ id: string; text: string }[]>([])
   const runQueueRef = useRef<{ id: string; text: string }[]>([])
@@ -341,6 +348,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [selMode, setSelMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [toolConfirms, setToolConfirms] = useState<{ id: number; name: string; summary: string; status: "pending" | "done" | "rejected" }[]>([])
+  const [selQuote, setSelQuote] = useState<{ text: string; x: number; y: number } | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const [commands, setCommands] = useState<{ id: number; title: string; content: string }[]>([])
   const [sharedId, setSharedId] = useState<string | null>(null)
@@ -1717,6 +1725,19 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (mention) {
+      if (mentionItems.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault()
+        setMentionIdx((i) => (e.key === "ArrowDown" ? (i + 1) % mentionItems.length : (i - 1 + mentionItems.length) % mentionItems.length))
+        return
+      }
+      if (mentionItems.length > 0 && (e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+        e.preventDefault()
+        insertMention(mentionItems[Math.min(mentionIdx, mentionItems.length - 1)].value)
+        return
+      }
+      if (e.key === "Escape") { setMention(null); return }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       send()
@@ -1724,12 +1745,84 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     if (e.key === "Escape") setMenu(null)
   }
 
+  function captureSelection() {
+    try {
+      const sel = window.getSelection()
+      const text = sel?.toString().trim() || ""
+      if (!text || text.length < 2) { setSelQuote(null); return }
+      const node = sel?.anchorNode
+      const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement
+      if (!el?.closest(".msg")) { setSelQuote(null); return }
+      const range = sel?.rangeCount ? sel.getRangeAt(0) : null
+      const rect = range?.getBoundingClientRect()
+      if (!rect) return
+      setSelQuote({
+        text: text.slice(0, 1200),
+        x: Math.max(8, Math.min(window.innerWidth - 190, rect.left + rect.width / 2 - 78)),
+        y: Math.max(8, rect.top - 42),
+      })
+    } catch { setSelQuote(null) }
+  }
+
+  function quoteSelection() {
+    if (!selQuote) return
+    const quoted = selQuote.text.split(/\r?\n/).map((line) => "> " + line).join("\n")
+    setInput((prev) => (prev.trim() ? `${quoted}\n\n${prev}` : `${quoted}\n\n`))
+    setSelQuote(null)
+    try { window.getSelection()?.removeAllRanges() } catch { /* 忽略 */ }
+    setTimeout(() => { taRef.current?.focus(); autosize() }, 0)
+  }
+
   function onInputChange(v: string) {
     setInput(v)
     if (polishPrev !== null && v !== input) { setPolishPrev(null); setPolishNote("") }
     const isBuiltin = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译|image|img|画图|绘图|生成图片)\s/i.test(v)
     setMenu(v.startsWith("/") && !isBuiltin ? "slash" : null)
+    const mm = v.match(/(?:^|\s)([@$])([^\s@$]*)$/)
+    if (mm) {
+      setMention({ kind: mm[1] as "@" | "$", q: mm[2] })
+      setMentionIdx(0)
+      void loadMentionData()
+    } else setMention(null)
     setTimeout(autosize, 0)
+  }
+
+  async function loadMentionData() {
+    if (mentionLoadedRef.current || mentionLoadingRef.current) return
+    mentionLoadingRef.current = true
+    try {
+      const d = await api<{ files: { path: string; is_dir?: boolean; size?: number }[] }>("/api/workspace/files")
+      const all = d.files || []
+      const skills = Array.from(new Set(all.map((f) => {
+        const m = f.path.match(/^skills\/([^/]+)\/SKILL\.md$/)
+        return m ? m[1] : ""
+      }).filter(Boolean))).sort()
+      const files = all
+        .filter((f) => !f.is_dir && f.path !== "skills" && !f.path.startsWith("skills/") && !/^projects\/[^/]+\/skills(\/|$)/.test(f.path))
+        .map((f) => ({ path: f.path, size: f.size || 0 }))
+      setMentionFiles(files)
+      setMentionSkills(skills)
+      setMentionErr("")
+      mentionLoadedRef.current = true
+    } catch (e: any) {
+      setMentionErr(e?.message || "读取工作区文件失败；登录后可使用 @ 引用")
+    } finally {
+      mentionLoadingRef.current = false
+    }
+  }
+
+  const mentionItems = mention
+    ? mention.kind === "@"
+      ? mentionFiles.filter((f) => f.path.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((f) => ({ value: f.path, meta: f.size >= 1024 ? `${(f.size / 1024).toFixed(1)} KB` : `${f.size} B` }))
+      : mentionSkills.filter((name) => name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8).map((name) => ({ value: name, meta: "工作区技能" }))
+    : []
+
+  function insertMention(value: string) {
+    if (!mention) return
+    const token = mention.kind === "@" ? "@" + value : "$" + value
+    setInput((prev) => prev.replace(/(?:^|\s)?[@$][^\s@$]*$/, (m) => (m.startsWith(" ") ? " " : "") + token + " "))
+    setMention(null); setMentionIdx(0)
+    setTimeout(() => { taRef.current?.focus(); autosize() }, 0)
   }
 
   function insertSlash(prefix: string) {
@@ -2036,6 +2129,12 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       )}
       {hasMsgs && <SeedLine stats={seedStats} actions={seedActions} hint="对话工具 · 存为笔记 / 分享 / 导出" storageKey="bs_chat_seedline_open" />}
       {toolNote && <div className="small muted tool-note"><Wrench size={13} aria-hidden="true" /> 已调用工具：{toolNote}</div>}
+      {selQuote && (
+        <div className="sel-quote-bar" role="toolbar" aria-label="选中文本操作" style={{ left: selQuote.x, top: selQuote.y }}>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={quoteSelection} title="把选中的文字作为引用放入输入框">引用回复</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { void copyText(selQuote.text); setSelQuote(null); try { window.getSelection()?.removeAllRanges() } catch { /* 忽略 */ } }}>复制</button>
+        </div>
+      )}
       {workPanel && !workPanel.open && (
         <div className="work-panel-reopen" role="status">
           <span>工作区任务已提交：{workPanel.prompt.slice(0, 36)}{workPanel.prompt.length > 36 ? "…" : ""}</span>
@@ -2094,14 +2193,15 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                 {onOpenWorkspaceTemplate && <button type="button" className="home-template" onClick={() => onOpenWorkspaceTemplate(CHECKUP_TEMPLATE)} title="带着项目体检模板进入工作区，由智能体检查当前项目并产出报告"><IconTerminal size={14} /> 项目体检</button>}
               </div>
             )}
-            <div className="home-keys">Enter 发送 · Shift+Enter 换行 · Ctrl/⌘ K 搜索 · Ctrl/⌘ Shift O 新对话 · / 聚焦输入</div>
+            <div className="home-keys">Enter 发送 · Shift+Enter 换行 · @ 引用文件 · $ 调用技能 · Ctrl/⌘ K 搜索 · / 快捷指令</div>
             {err && <div className="error-bar" role="alert">{err}</div>}
           </div>
 
         </div>
       ) : (
         <>
-          <div className="chat-scroll" ref={scrollRef} onScroll={onChatScroll}>
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- 选中回答文本后弹出引用/复制工具条 */}
+          <div className="chat-scroll" role="log" aria-label="对话消息" ref={scrollRef} onScroll={() => { onChatScroll(); setSelQuote(null) }} onMouseUp={captureSelection}>
             <div className="chat-col">
               {hiddenMessageCount > 0 && (
                 <div className="chat-window-more">
@@ -2614,12 +2714,36 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             <button type="button" onClick={undoPolish} title="恢复润色前的文字">撤销</button>
           </div>
         )}
+        {mention && (
+          <div className="chat-mention-menu" role="listbox" aria-label={mention.kind === "@" ? "引用工作区文件" : "调用工作区技能"}>
+            <div className="chat-mention-head">{mention.kind === "@" ? "@ 引用工作区文件作为上下文" : "$ 调用工作区技能"}<span>↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+            {mentionItems.map((it, i) => (
+              <button
+                key={it.value}
+                type="button"
+                role="option"
+                aria-selected={i === Math.min(mentionIdx, mentionItems.length - 1)}
+                className={`chat-mention-item ${i === Math.min(mentionIdx, mentionItems.length - 1) ? "on" : ""}`}
+                onMouseDown={(e) => { e.preventDefault(); insertMention(it.value) }}
+                onMouseEnter={() => setMentionIdx(i)}
+              >
+                <b>{mention.kind === "@" ? "@" + it.value : "$" + it.value}</b>
+                <span>{it.meta}</span>
+              </button>
+            ))}
+            {mentionItems.length === 0 && (
+              <div className="chat-mention-empty">
+                {mentionErr || (mention.kind === "@" ? "没有匹配的工作区文件；登录并打开工作区后可引用文件" : "没有匹配的工作区技能")}
+              </div>
+            )}
+          </div>
+        )}
         <textarea
           ref={taRef}
           value={input}
           aria-label="输入消息"
           placeholder={workMode ? "描述要在工作区完成的任务，智能体会读写文件并交付结果…" : "给 Badseed 发消息…"}
-          title="Enter 发送 · Shift+Enter 换行 · Ctrl/⌘+K 搜索历史 · Ctrl/⌘+Shift+O 新对话 · / 聚焦输入 · Esc 关闭或停止生成"
+          title="Enter 发送 · Shift+Enter 换行 · @ 引用工作区文件 · $ 调用技能 · Ctrl/⌘+K 搜索历史 · / 快捷指令 · Esc 关闭或停止生成"
           rows={1}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={onKeyDown}

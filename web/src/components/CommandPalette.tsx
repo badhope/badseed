@@ -45,6 +45,13 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
   })
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const [history, setHistory] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("bs_cmd_history") || "[]")
+      return Array.isArray(raw) ? raw.filter((x) => typeof x === "string").slice(0, 8) : []
+    } catch { return [] }
+  })
+  const [showHelp, setShowHelp] = useState(false)
 
   useFocusTrap(open, dialogRef, { initialSelector: "input", onEscape: onClose })
 
@@ -52,6 +59,7 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
     if (!open) return
     setQuery("")
     setActive(0)
+    setShowHelp(false)
     setRemote({ sessions: [], notes: [], files: [], messages: [], loading: false })
     const t = window.setTimeout(() => inputRef.current?.focus(), 0)
     return () => window.clearTimeout(t)
@@ -133,8 +141,22 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
 
   if (!open || typeof document === "undefined") return null
 
+  function rememberQuery() {
+    const v = q.trim()
+    if (!v) return
+    const next = [v, ...history.filter((x) => x !== v)].slice(0, 8)
+    setHistory(next)
+    try { localStorage.setItem("bs_cmd_history", JSON.stringify(next)) } catch { /* 忽略 */ }
+  }
+
+  function clearHistory() {
+    setHistory([])
+    try { localStorage.removeItem("bs_cmd_history") } catch { /* 忽略 */ }
+  }
+
   function choose(it: PaletteItem | undefined) {
     if (!it) return
+    rememberQuery()
     onClose()
     // 等面板关闭与焦点归还后再执行导航/动作，避免抢焦点或卸载冲突
     window.setTimeout(() => it!.run(), 0)
@@ -165,8 +187,40 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
             aria-activedescendant={items[active] ? "cmd-item-" + active : undefined}
             autoComplete="off"
           />
+          <button type="button" className="cmd-close" onClick={() => setShowHelp((v) => !v)} aria-label="查看快捷键" title="查看快捷键">{showHelp ? "返回" : "快捷键"}</button>
           <button type="button" className="cmd-close" onClick={onClose} aria-label="关闭命令面板">Esc</button>
         </div>
+        {!showHelp && !q && history.length > 0 && (
+          <div className="cmd-history" aria-label="最近搜索">
+            <span className="cmd-history-title">最近搜索</span>
+            <div className="cmd-history-list">
+              {history.map((h) => (
+                <button key={h} type="button" className="cmd-history-chip" onClick={() => setQuery(h)} title={`搜索：${h}`}>{h}</button>
+              ))}
+              <button type="button" className="cmd-history-clear" onClick={clearHistory}>清除</button>
+            </div>
+          </div>
+        )}
+        {showHelp ? (
+          <div className="cmd-shortcuts" aria-label="键盘快捷键">
+            <div className="cmd-shortcuts-title">键盘快捷键</div>
+            {[
+              ["Ctrl / ⌘ + K", "打开搜索与命令面板"],
+              ["Ctrl / ⌘ + Shift + O", "新建对话"],
+              ["/", "聚焦输入框 / 打开快捷指令"],
+              ["@", "引用工作区文件（工作区任务支持）"],
+              ["$", "调用工作区技能"],
+              ["Enter", "发送消息；面板中打开选中项"],
+              ["Shift + Enter", "输入框内换行"],
+              ["↑ / ↓", "在搜索或提及面板中选择"],
+              ["Esc", "关闭面板 / 停止生成 / 取消引用"],
+            ].map(([k, d]) => (
+              <div className="cmd-shortcut-row" key={k}><kbd>{k}</kbd><span>{d}</span></div>
+            ))}
+            <button type="button" className="btn small" onClick={() => setShowHelp(false)}>返回搜索</button>
+          </div>
+        ) : (
+        <>
         <div className="cmd-list" id="cmd-palette-list" role="listbox" aria-label="命令与搜索结果">
           {items.length === 0 && (
             <div className="cmd-empty">
@@ -202,6 +256,8 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
           })}
           {q && remote.loading && <div className="cmd-loading small muted">正在搜索对话、笔记和资料…</div>}
         </div>
+        </>
+        )}
         <div className="cmd-foot" aria-hidden="true">
           <span><ArrowUp size={12} /><ArrowDown size={12} /> 选择</span>
           <span><CornerDownLeft size={12} /> 打开</span>
