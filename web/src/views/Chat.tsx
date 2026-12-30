@@ -15,6 +15,7 @@ import {
 } from "../api"
 import { createSmoothStream, type SmoothStream } from "../smoothStream"
 import { Markdown } from "../components/Markdown"
+import { WorkPanel } from "../components/WorkPanel"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
 import { IconClose, IconColumns, IconCopy, IconDownload, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
 import { BrandMark } from "../components/Brand"
@@ -223,6 +224,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [model, setModel] = useState<string>("auto")
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
+  const [workPanel, setWorkPanel] = useState<{ sessionId: string; prompt: string; open: boolean } | null>(null)
   // 运行中排队（ZCode/Astra 对齐）：当前回答生成期间可继续输入并排队，完成后自动续发；失败/停止保留队列。
   const [runQueue, setRunQueue] = useState<{ id: string; text: string }[]>([])
   const runQueueRef = useRef<{ id: string; text: string }[]>([])
@@ -1533,7 +1535,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           body: JSON.stringify({ message: text, model: model === "auto" ? "auto" : model, permission_mode: workPerm, goal: workGoal, role: "general", ...(sessionId ? { session_id: sessionId } : {}) }),
         })
         if (!preset) clearDraftInput()
-        onOpenAgentTask?.(d.session_id)
+        notifySessionsChanged()
+        setWorkPanel({ sessionId: d.session_id, prompt: text, open: true })
       } catch (e: any) {
         setErr(e?.message || "创建工作任务失败")
       } finally {
@@ -1618,7 +1621,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             })
             setMessages((prev) => prev.filter((m) => m.id !== asstId && m.id !== userMsg.id))
             notifySessionsChanged()
-            onOpenAgentTask?.(d.session_id)
+            setWorkPanel({ sessionId: d.session_id, prompt: rv.message || text, open: true })
           } catch (e: any) {
             setErr(e?.message || "转交工作区执行失败，请稍后重试。")
           }
@@ -2033,6 +2036,20 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       )}
       {hasMsgs && <SeedLine stats={seedStats} actions={seedActions} hint="对话工具 · 存为笔记 / 分享 / 导出" storageKey="bs_chat_seedline_open" />}
       {toolNote && <div className="small muted tool-note"><Wrench size={13} aria-hidden="true" /> 已调用工具：{toolNote}</div>}
+      {workPanel && !workPanel.open && (
+        <div className="work-panel-reopen" role="status">
+          <span>工作区任务已提交：{workPanel.prompt.slice(0, 36)}{workPanel.prompt.length > 36 ? "…" : ""}</span>
+          <button type="button" className="btn small" onClick={() => setWorkPanel({ ...workPanel, open: true })}>查看进度</button>
+        </div>
+      )}
+      {workPanel?.open && (
+        <WorkPanel
+          sessionId={workPanel.sessionId}
+          prompt={workPanel.prompt}
+          onClose={() => setWorkPanel((cur) => (cur ? { ...cur, open: false } : cur))}
+          onOpenAgent={(sid) => { setWorkPanel(null); onOpenAgentTask?.(sid) }}
+        />
+      )}
       {!hasMsgs ? (
         <div className="home">
           <div className="home-inner">

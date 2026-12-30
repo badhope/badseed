@@ -222,3 +222,130 @@
   .settings-layout .settings-tab { min-height: 38px; justify-content: center; text-align: center; border: 0; }
   .settings-layout .settings-tab.on { border: 1px solid var(--line-soft); }
 }
+
+/* ZCode 对齐：Chat 内嵌工作区任务面板（ZC-03） */
+.work-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 85;
+  width: min(440px, 100vw); display: flex; flex-direction: column;
+  background: var(--panel); border-left: 1px solid var(--line);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, .08); color: var(--text);
+}
+.work-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 13px 14px 13px 16px; border-bottom: 1px solid var(--line);
+}
+.work-panel-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; }
+.work-panel-title b { font-weight: 650; color: var(--ink-2); white-space: nowrap; }
+.work-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sub); flex: none; }
+.work-status-dot.running, .work-status-dot.queued { background: var(--spec-accent); animation: work-pulse 1.4s ease-in-out infinite; }
+.work-status-dot.waiting { background: var(--warn); }
+.work-status-dot.done { background: var(--ok); }
+.work-status-dot.error { background: var(--danger); }
+@keyframes work-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.work-status-pill {
+  padding: 2px 7px; border-radius: 999px; background: var(--bg-soft); color: var(--sub); font-size: 11px; white-space: nowrap;
+}
+.work-status-pill.running, .work-status-pill.queued { color: var(--spec-accent); background: color-mix(in srgb, var(--spec-accent) 12%, transparent); }
+.work-status-pill.waiting { color: var(--warn-ink); background: var(--warn-soft); }
+.work-status-pill.done { color: var(--ok); background: var(--ok-soft); }
+.work-status-pill.error { color: var(--danger); background: var(--danger-soft); }
+.work-panel-head-ops { display: flex; align-items: center; gap: 2px; }
+.work-panel-icon {
+  display: grid; place-items: center; width: 28px; height: 28px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--sub);
+}
+.work-panel-icon:hover { background: var(--bg-soft); color: var(--text); }
+.work-panel-tabs {
+  display: flex; gap: 3px; padding: 8px 14px; border-bottom: 1px solid var(--line-soft);
+}
+.work-panel-tabs button {
+  height: 30px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--sub); font-size: 12.5px; white-space: nowrap;
+}
+.work-panel-tabs button:hover { background: var(--bg-soft); color: var(--text); }
+.work-panel-tabs button.on { background: var(--bg-soft); color: var(--text); font-weight: 600; }
+.work-panel-err {
+  display: flex; align-items: center; gap: 6px; margin: 10px 14px 0; padding: 8px 10px;
+  border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 12px;
+}
+.work-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); }
+.work-panel-empty {
+  display: flex; align-items: flex-start; gap: 8px; padding: 18px 4px;
+  color: var(--sub); font-size: 12.5px; line-height: 1.6;
+}
+.work-panel-prompt {
+  padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px;
+  background: var(--bg-soft); color: var(--ink); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.work-meta-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0;
+}
+.work-meta-grid > span {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border: 1px solid var(--line-soft); border-radius: 9px; font-size: 12.5px; color: var(--text);
+}
+.work-meta-grid small { color: var(--sub); font-size: 10.5px; }
+.work-running-note { display: flex; align-items: center; gap: 8px; padding: 10px 2px; color: var(--sub); font-size: 12.5px; }
+.work-summary {
+  margin-top: 10px; padding: 11px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel);
+}
+.work-summary.err { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--danger-soft); }
+.work-summary-title { margin-bottom: 5px; color: var(--sub); font-size: 11px; font-weight: 600; }
+.work-summary-text { color: var(--ink); font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.work-summary.err .work-summary-text { color: var(--danger); }
+.work-wait-note {
+  margin-top: 10px; padding: 9px 11px; border-radius: 9px;
+  background: var(--warn-soft); color: var(--warn-ink); font-size: 12px; line-height: 1.5;
+}
+.work-panel-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.work-timeline { display: flex; flex-direction: column; gap: 0; }
+.work-step { position: relative; display: flex; gap: 10px; padding-bottom: 14px; }
+.work-step::before {
+  content: ""; position: absolute; left: 4px; top: 12px; bottom: 0; width: 1px; background: var(--line-soft);
+}
+.work-step:last-child::before { display: none; }
+.work-step-dot {
+  position: relative; z-index: 1; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%;
+  background: var(--sub); flex: none; box-shadow: 0 0 0 3px var(--panel);
+}
+.work-step-dot.done { background: var(--ok); }
+.work-step-dot.running { background: var(--spec-accent); }
+.work-step-dot.waiting { background: var(--warn); }
+.work-step-dot.error, .work-step-dot.denied { background: var(--danger); }
+.work-step-main { flex: 1; min-width: 0; }
+.work-step-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.work-step-top b { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.work-step-status {
+  padding: 1px 6px; border-radius: 999px; background: var(--bg-soft); color: var(--sub); font-size: 10.5px;
+}
+.work-step-status.done { color: var(--ok); background: var(--ok-soft); }
+.work-step-status.running { color: var(--spec-accent); background: color-mix(in srgb, var(--spec-accent) 12%, transparent); }
+.work-step-status.waiting { color: var(--warn-ink); background: var(--warn-soft); }
+.work-step-status.error, .work-step-status.denied { color: var(--danger); background: var(--danger-soft); }
+.work-step-top time { margin-left: auto; color: var(--sub); font-size: 10.5px; }
+.work-step-summary { margin-top: 3px; color: var(--sub); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.work-step-approval { margin-top: 5px; color: var(--sub); font-size: 11.5px; line-height: 1.5; }
+.work-step-ops { display: flex; gap: 6px; margin-top: 7px; }
+.work-changes { display: flex; flex-direction: column; gap: 6px; }
+.work-change-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel); font-size: 12px;
+}
+.work-change-ico { display: grid; place-items: center; color: var(--sub); flex: none; }
+.work-change-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
+.work-change-status { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; background: var(--bg-soft); color: var(--sub); }
+.work-change-status.added { color: var(--ok); background: var(--ok-soft); }
+.work-change-status.deleted { color: var(--danger); background: var(--danger-soft); }
+.work-change-status.modified { color: var(--spec-accent); background: color-mix(in srgb, var(--spec-accent) 12%, transparent); }
+.work-panel-reopen {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: min(760px, calc(100% - 24px)); margin: 8px auto 0; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  color: var(--sub); font-size: 12.5px;
+}
+.work-panel-reopen span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) {
+  .work-panel { width: 100%; border-left: 0; box-shadow: none; }
+  .work-panel-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .work-meta-grid { grid-template-columns: 1fr 1fr; }
+}
