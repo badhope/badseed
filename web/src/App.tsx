@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import { flushSync } from "react-dom"
-import { ChevronDown, Megaphone, MessageCirclePlus, MoreHorizontal, PanelLeft, Server } from "lucide-react"
+import { ArrowLeft, ChevronDown, ChevronsUpDown, Megaphone, MessageCirclePlus, Monitor, MoreHorizontal, PanelLeft, Server } from "lucide-react"
 import { api, type AutoModelInfo, type Me, type Model } from "./api"
 import { Login } from "./views/Login"
 import { Chat } from "./views/Chat"
@@ -241,7 +241,14 @@ export default function App() {
   const [site, setSite] = useState<{ announcement: string; maintenance: boolean; maintenance_message: string; registration_open?: boolean; mail_ready?: boolean } | null>(null)
   const [annHidden, setAnnHidden] = useState(false)
   const [showLogin, setShowLogin] = useState(() => { try { return new URLSearchParams(window.location.search).get("login") === "1" } catch { return false } })
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(() => {
+    try {
+      // ZCode 移动远控：手机首屏是任务首页（全屏任务/项目列表），点新对话或任务才进入聊天页。
+      if (window.innerWidth > 720) return false
+      if (new URLSearchParams(window.location.search).get("s")) return false
+      return viewFromLocation() === "chat"
+    } catch { return false }
+  })
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return localStorage.getItem("bs_rail_collapsed") === "1" } catch { return false }
@@ -266,7 +273,7 @@ export default function App() {
   const railRef = useRef<HTMLElement | null>(null)
   const firstViewRef = useRef(true)
   usePrefetchViews()
-  useFocusTrap(mobileNavOpen, railRef, { initialSelector: ".rail-close", onEscape: closeMobileNav })
+  useFocusTrap(mobileNavOpen, railRef, { initialSelector: ".rail-btn.new", onEscape: closeMobileNav })
 
   // 页面标题随模块 / 当前会话同步：浏览器标签、收藏、分享和读屏都能知道当前在哪。
   useEffect(() => {
@@ -1012,9 +1019,12 @@ export default function App() {
           发现新版本，点此刷新
         </button>
       )}
-      <button type="button" className="mobile-nav-btn" onClick={openMobileNav} aria-label="打开菜单" title="菜单"><PanelLeft size={18} aria-hidden="true" /><span className="mobile-nav-word">Badseed</span></button>
-      <div className="mobile-nav-mask" onClick={() => closeMobileNav()} aria-hidden="true" />
       <aside className="rail" aria-label="主导航" ref={railRef} tabIndex={-1}>
+        <button type="button" className="mobile-home-device" onClick={() => setProjectsCollapsed(false)} title="当前工作台：本机 · Badseed" aria-label="当前工作台：本机 · Badseed">
+          <Monitor size={16} aria-hidden="true" />
+          <span className="mobile-home-device-name">本机 · Badseed 工作台</span>
+          <ChevronsUpDown size={14} aria-hidden="true" />
+        </button>
         <div className="rail-head">
           <div className="brand" title="Badseed" aria-label="Badseed">
             <BrandMark size={30} className="brand-mark" />
@@ -1173,17 +1183,15 @@ export default function App() {
           <button type="button" className="rail-settings-btn" onClick={() => { setAccountMenuOpen(false); mobileGo(() => setView("settings")) }} title="设置" aria-label="设置"><IconGear size={16} /></button>
         </div>
       </aside>
-      {view !== "chat" && view !== "agent" && view !== "settings" && (
-        <nav className="mobile-dock" aria-label="快捷导航">
-          <button type="button" onClick={() => mobileGo(() => setView("chat"))} aria-label="底部导航：对话"><IconChat size={18} aria-hidden="true" /><span>对话</span></button>
-          <button type="button" className={view === "library" ? "on" : ""} onClick={() => mobileGo(() => setView("library"))} aria-label="底部导航：资料库"><IconFolder size={18} aria-hidden="true" /><span>资料库</span></button>
-          <button type="button" className={view === "automation" ? "on" : ""} onClick={() => mobileGo(() => { setAutoTab(unread > 0 ? "notifs" : "reminders"); setView("automation") })} aria-label="底部导航：自动化"><IconBell size={18} aria-hidden="true" /><span>自动化</span></button>
-          <button type="button" onClick={() => mobileGo(() => setView("settings"))} aria-label="底部导航：我的"><IconGear size={18} aria-hidden="true" /><span>我的</span></button>
-        </nav>
-      )}
       <main className="main" id="main-content" tabIndex={-1}>
+        {view !== "chat" && view !== "agent" && (
+          <div className="mobile-page-bar">
+            <button type="button" onClick={() => openMobileNav()} aria-label="返回任务列表" title="返回任务列表"><ArrowLeft size={19} aria-hidden="true" /></button>
+            <span className="mobile-page-bar-title">{{ tasks: "任务", library: "资料库", automation: "自动化", tools: "工具", exam: "改试卷助手", checkup: "项目体检", research: "资料研究", custom: "专项工具", settings: "设置", help: "帮助与关于", notfound: "页面不存在" }[view] || "Badseed"}</span>
+          </div>
+        )}
         <div className="chat-main-wrap" style={{ display: view === "chat" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
-          <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} recentSessions={recent} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} />
+          <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} recentSessions={recent} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} onOpenMobileHome={openMobileNav} projectName={activeProject?.name || "主工作区"} />
           {chatCompare && (
             <div className="chat-compare-pane">
               <div className="chat-compare-head">

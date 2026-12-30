@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { BookOpen, FileText, MoreHorizontal, Phone, Sparkles, Wrench } from "lucide-react"
+import { ArrowLeft, BookOpen, FileText, Moon, MoreHorizontal, Phone, Sparkles, Sun, Wrench } from "lucide-react"
 import { copyText, downloadText } from "../utils"
 import {
   api,
@@ -17,7 +17,7 @@ import { createSmoothStream, type SmoothStream } from "../smoothStream"
 import { Markdown } from "../components/Markdown"
 import { WorkPanel } from "../components/WorkPanel"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
-import { IconClose, IconColumns, IconCopy, IconDownload, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
+import { IconClose, IconColumns, IconCopy, IconDownload, IconFolder, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
 import { BrandMark } from "../components/Brand"
 
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
@@ -210,7 +210,7 @@ function zcodeGreeting(hour: number): string {
   return "夜深啦，别忘了照顾好自己哦"
 }
 
-export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assistant, assistants = [], onSelectAssistant, onOpenSettings, onOpenCompare, onOpenWorkspaceTemplate, onOpenAgentTask }: {
+export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assistant, assistants = [], onSelectAssistant, onOpenSettings, onOpenCompare, onOpenWorkspaceTemplate, onOpenAgentTask, onOpenMobileHome, projectName }: {
   me: Me
   models: Model[]
   autoInfo?: AutoModelInfo | null
@@ -225,6 +225,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   onOpenSettings?: () => void
   onOpenAgentTask?: (sessionId: string) => void
   onOpenCompare?: () => void
+  onOpenMobileHome?: () => void
+  projectName?: string
 }) {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [title, setTitle] = useState("新对话")
@@ -422,6 +424,14 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [editingMsg, setEditingMsg] = useState<string | null>(null)
   const [editMsgText, setEditMsgText] = useState("")
   const [editBusy, setEditBusy] = useState(false)
+  const [chatTheme, setChatTheme] = useState<"light" | "dark">(() => {
+    try { return document.documentElement.dataset.theme === "dark" ? "dark" : "light" } catch { return "light" }
+  })
+  function toggleChatTheme() {
+    const next = chatTheme === "dark" ? "light" : "dark"
+    try { document.documentElement.dataset.theme = next; localStorage.setItem("bs_theme", next) } catch { /* 忽略 */ }
+    setChatTheme(next)
+  }
 
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -2096,6 +2106,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     >
       {dragOver && <div className="drop-hint">松手即可上传图片或文档</div>}
       <div className="chat-top">
+        <button type="button" className="chat-top-back" onClick={() => onOpenMobileHome?.()} title="返回任务列表" aria-label="返回任务列表"><ArrowLeft size={19} aria-hidden="true" /></button>
         <button className="btn ghost small hist-m" onClick={openDrawer} title="历史对话"><IconSearch /></button>
         <div className="title">{hasMsgs ? title : "新对话"}</div>
         {platformModelCount > 0 && <div className="sub">{me.free_remaining > 0 ? `今日免费剩余 ${me.free_remaining} 条` : `余额 ¥${me.balance_yuan.toFixed(2)}`}</div>}
@@ -2112,6 +2123,15 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           {onOpenCompare && <button className="btn ghost small" onClick={onOpenCompare} title="多模型对比"><IconColumns /><span className="lbl">对比</span></button>}
           <button className="btn ghost small" onClick={() => onOpenAgentTask?.("")} title="在完整工作区打开"><IconTerminal /><span className="lbl">工作区</span></button>
         </div>
+        <button type="button" className="chat-theme-toggle" onClick={toggleChatTheme} title={chatTheme === "dark" ? "切换到浅色" : "切换到深色"} aria-label={chatTheme === "dark" ? "切换到浅色" : "切换到深色"}>
+          {chatTheme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+        </button>
+      </div>
+      <div className="chat-mobile-context">
+        <span className="chat-mobile-project" title={projectName || "主工作区"}><IconFolder size={14} aria-hidden="true" /><span>{projectName || "主工作区"}</span></span>
+        <span className="chat-mobile-context-sep" aria-hidden="true">/</span>
+        <span className="chat-mobile-context-task">{hasMsgs ? title : "新对话"}</span>
+        <button type="button" className="chat-mobile-workspace-btn" onClick={() => onOpenAgentTask?.("")} title="在完整工作区打开"><IconTerminal size={14} aria-hidden="true" /><span>工作区</span></button>
       </div>
 
       {offlineReading && (
