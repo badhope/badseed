@@ -129,31 +129,75 @@
   .work-opt { padding: 0 8px; }
 }
 
-/* ZCode 对齐：全局侧栏项目/工作区区（ZC-01） */
-.rail-projects { padding: 2px 8px 8px; }
-.rail-projects-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
-.rail-projects-head .rail-group-label { margin: 0; }
+/* ZCode 对齐：整条左侧栏改为 project-sidebar 结构（264px / 顶部幽灵新建 + 导航 / 任务列表区 / 底部账户+设置） */
+.rail {
+  width: 264px; padding: 0; background: var(--rail); border-right: 1px solid var(--line-soft);
+  overflow-y: hidden; display: flex; flex-direction: column;
+}
+.rail-head { flex: none; height: 48px; min-height: 48px; padding: 0 8px 0 14px; margin: 0; gap: 6px; }
+.rail-head .brand { flex: 1; min-width: 0; gap: 8px; }
+.rail-head .brand-mark { width: 22px !important; height: 22px !important; border-radius: 6px; box-shadow: none; }
+.rail-word { font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.rail-toggle { width: 28px; height: 28px; border-radius: 7px; }
+.rail-btn.new {
+  flex: none; height: 32px; margin: 0 8px 4px; padding: 0 9px; width: auto;
+  background: transparent; color: var(--text); border-radius: 8px; box-shadow: none;
+  font-size: 13.5px; font-weight: 500; gap: 8px;
+}
+.rail-btn.new:hover { background: var(--bg-hover); color: var(--text); opacity: 1; }
+.rail-btn.new:active { transform: none; }
+.rail-btn.new .rail-lbl { flex: 1; text-align: left; font-size: 13.5px; }
+.rail-shortcut { margin-left: auto; flex: none; font-family: var(--mono); font-size: 10px; color: var(--sub); letter-spacing: 0; }
+.rail-nav { flex: none; display: flex; flex-direction: column; gap: 1px; padding: 0 8px 10px; margin-bottom: 0; border-bottom: 1px solid var(--line-soft); }
+.rail-btn {
+  height: 32px; padding: 0 9px; border-radius: 8px; gap: 8px; font-size: 13.5px; font-weight: 450;
+  color: var(--sub); background: transparent;
+}
+.rail-btn svg { width: 15px; height: 15px; flex: none; }
+.rail-btn::before { display: none !important; }
+.rail-btn:hover { background: var(--bg-hover); color: var(--text); }
+.rail-btn:active { transform: none; }
+.rail-btn.on { background: var(--bg-hover); color: var(--text); font-weight: 550; box-shadow: none; }
+.rail-task-badge { margin-left: auto; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: var(--bg-hover); color: var(--text); }
+.rail-list-region { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; overflow: hidden; }
+.rail-list-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 10px 6px 16px; }
+.rail-list-title { font-size: 13px; font-weight: 550; color: var(--sub); }
+.rail-list-actions { display: flex; align-items: center; gap: 2px; }
+.rail-list-actions button {
+  display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--sub);
+}
+.rail-list-actions button:hover { background: var(--bg-hover); color: var(--text); }
+.rail-projects { flex: none; padding: 0 8px 4px; }
+.rail-projects-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 2px; }
+.rail-section-toggle {
+  display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 5px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--sub); font-size: 11.5px; font-weight: 500;
+}
+.rail-section-toggle:hover { background: var(--bg-hover); color: var(--text); }
+.rail-section-toggle svg { transition: transform .15s; }
+.rail-projects.is-collapsed .rail-section-toggle svg { transform: rotate(-90deg); }
 .rail-projects-add {
   display: grid; place-items: center; width: 22px; height: 22px;
   border: 0; border-radius: 6px; background: transparent; color: var(--sub);
 }
 .rail-projects-add:hover { background: var(--bg-hover); color: var(--text); }
 .rail-project-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 32px;
-  padding: 0 8px; border: 0; border-radius: 8px; background: transparent;
-  color: var(--sub); font-size: 13px; text-align: left;
+  display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; height: 28px;
+  padding: 0 7px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--sub); font-size: 12.5px; text-align: left;
 }
 .rail-project-item:hover { background: var(--bg-hover); color: var(--text); }
-.rail-project-item.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.rail-project-item.on { background: var(--bg-hover); color: var(--text); font-weight: 550; box-shadow: none; }
 .rail-project-ico { display: grid; place-items: center; flex: none; color: var(--sub); }
 .rail-project-item.on .rail-project-ico { color: var(--text); }
 .rail-project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail-project-count { flex: none; color: var(--sub); font-size: 11px; }
+.rail-project-count { flex: none; color: var(--sub); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .rail-project-row { position: relative; display: flex; align-items: center; gap: 2px; }
 .rail-project-row .rail-project-item { flex: 1; min-width: 0; }
 .rail-project-more {
-  display: grid; place-items: center; flex: none; width: 24px; height: 26px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--sub); opacity: .65;
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--sub); opacity: 0;
 }
 .rail-project-row:hover .rail-project-more, .rail-project-more:focus-visible, .rail-project-more[aria-expanded="true"] { opacity: 1; }
 .rail-project-more:hover { background: var(--bg-hover); color: var(--text); }
@@ -173,7 +217,48 @@
   padding: 4px 8px 0; color: var(--sub); font-size: 11px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.rail-collapsed .rail-projects { display: none; }
+.rail-recent { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 8px 4px; display: flex; flex-direction: column; scrollbar-width: thin; }
+.rail-recent-head { padding: 2px 6px 2px 8px; }
+.rail-recent-head .rail-group-label { padding: 0; font-size: 11.5px; font-weight: 500; color: var(--sub); letter-spacing: 0; }
+.rail-recent-scroll { padding: 0; gap: 1px; }
+.rail-recent-item {
+  height: 30px; padding: 0 26px 0 8px; border-radius: 7px; gap: 5px;
+  color: var(--sub); font-size: 12.5px; font-weight: 450;
+}
+.rail-recent-item svg { color: var(--sub); opacity: 1; }
+.rail-recent-item:hover { background: var(--bg-hover); color: var(--text); }
+.rail-recent-row.on .rail-recent-item { background: var(--bg-hover); color: var(--text); font-weight: 550; }
+.rail-recent-more { right: 2px; width: 22px; height: 22px; }
+.rail-recent-all { margin: 2px 0 0; padding: 5px 8px; font-size: 11.5px; color: var(--sub); }
+.rail-bottom {
+  flex: none; flex-direction: row; align-items: center; gap: 4px; margin-top: 0;
+  padding: 8px 10px 10px 12px; border-top: 1px solid var(--line-soft);
+}
+.rail-account-wrap { flex: 1; min-width: 0; }
+.rail-account { margin-top: 0; padding: 5px 6px; gap: 8px; border-radius: 8px; }
+.rail-avatar { width: 26px; height: 26px; font-size: 11px; background: var(--bg-hover); color: var(--text); }
+.rail-account-info b { font-size: 12.5px; font-weight: 550; }
+.rail-account-info small { font-size: 10.5px; }
+.rail-account-more { display: none; }
+.rail-settings-btn {
+  flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 7px;
+  background: transparent; color: var(--sub);
+}
+.rail-settings-btn:hover { background: var(--bg-hover); color: var(--text); }
+.shell.rail-collapsed .rail { width: 56px; padding: 0; }
+.shell.rail-collapsed .rail-head { justify-content: center; padding: 0; height: 48px; min-height: 48px; }
+.shell.rail-collapsed .brand, .shell.rail-collapsed .rail-word { display: none; }
+.shell.rail-collapsed .rail-toggle { display: grid; }
+.shell.rail-collapsed .rail-btn.new { margin: 0 auto 4px; width: 36px; padding: 0; justify-content: center; }
+.shell.rail-collapsed .rail-shortcut,
+.shell.rail-collapsed .rail-list-region,
+.shell.rail-collapsed .rail-recent,
+.shell.rail-collapsed .rail-lbl { display: none; }
+.shell.rail-collapsed .rail-nav { padding: 0 6px 8px; border-bottom: 1px solid var(--line-soft); }
+.shell.rail-collapsed .rail-btn { width: 36px; margin: 0 auto; padding: 0; justify-content: center; }
+.shell.rail-collapsed .rail-bottom { flex-direction: column; padding: 8px 6px; gap: 4px; }
+.shell.rail-collapsed .rail-account { padding: 5px 0; justify-content: center; }
+.shell.rail-collapsed .rail-account-info, .shell.rail-collapsed .rail-settings-btn { display: none; }
 
 /* ZCode 对齐：设置中心左侧独立目录 + 设置搜索（ZC-02b） */
 .page-col.settings-col { max-width: 1120px; }
@@ -515,3 +600,67 @@
 .agent-side-tabs { align-items: flex-start; gap: 4px; }
 .agent-side-tabs .side-tab-row { flex-wrap: wrap; flex: 1; min-width: 0; max-width: calc(100% - 64px); gap: 4px; }
 .agent-side-tabs .side-tab-row button { padding: 4px 7px; font-size: 11.5px; }
+
+/* ZCode 对齐：对话首页空态改为时间问候 + 水印 Logo + 紧凑建议（移除营销式标题与新手引导卡） */
+.home { background: var(--bg); padding: 28px 24px 36px; }
+.home-inner { position: relative; max-width: 760px; }
+.home-greet { position: relative; text-align: center; margin: 10px 0 26px; padding: 10px 0 0; min-height: 84px; }
+.home-watermark {
+  position: absolute; left: 50%; top: 50%; width: 360px; height: 360px;
+  transform: translate(-50%, -42%); display: grid; place-items: center; pointer-events: none;
+  opacity: .055; filter: grayscale(1);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.55) 52%, transparent 88%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.55) 52%, transparent 88%);
+}
+.home-watermark svg { width: 100%; height: 100%; display: block; }
+.home-greeting {
+  position: relative; z-index: 1; margin: 0; font-family: var(--sans);
+  font-size: 30px; line-height: 1.25; font-weight: 500; letter-spacing: -.02em; color: var(--text);
+}
+.home .composer { border-radius: 16px; border-color: var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.03); }
+.home .composer:focus-within { border-color: var(--line); box-shadow: 0 2px 10px rgba(0,0,0,.05); }
+.suggestions-head { margin-top: 16px; margin-bottom: 6px; }
+.suggestion {
+  min-height: 36px; padding: 8px 12px; border-radius: 10px; border-color: var(--line-soft);
+  background: transparent; box-shadow: none; font-size: 13px; color: var(--sub);
+}
+.suggestion::after { opacity: .4; }
+.suggestion:hover { background: var(--bg-hover); color: var(--text); border-color: var(--line); transform: none; }
+.home-templates { margin-top: 12px; }
+@media (max-width: 720px) {
+  .home { padding: 16px 12px 20px; }
+  .home-greet { margin: 2px 0 14px; min-height: 56px; padding-top: 4px; }
+  .home-greeting { font-size: 20px; }
+  .home-watermark { width: 240px; height: 240px; transform: translate(-50%, -40%); }
+  .suggestions { gap: 6px; }
+  .suggestion { min-height: 34px; padding: 7px 10px; font-size: 12.5px; }
+}
+
+/* ZCode 对齐：主内容区 48px 顶栏（标题 + 工作区/对比/分享动作） */
+.chat { background: var(--bg); }
+.chat-top {
+  height: 48px; min-height: 48px; padding: 0 16px; gap: 4px;
+  border-bottom: 1px solid var(--line-soft); background: var(--bg);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.chat-top .title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 550; }
+.chat-top .sub { margin-left: 0; font-size: 11.5px; color: var(--sub); }
+.chat-top .btn small, .chat-top .btn { height: 30px; padding: 0 8px; gap: 5px; font-size: 12.5px; color: var(--sub); }
+.chat-top .btn:hover { background: var(--bg-hover); color: var(--text); }
+.chat-top-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.chat-top-actions .btn svg { width: 15px; height: 15px; }
+@media (max-width: 720px) {
+  .chat-top { padding-top: 0; padding-bottom: 0; height: 48px; min-height: 48px; }
+  .chat-top .sub { display: none; }
+  .chat-top-actions .lbl { display: none; }
+}
+
+/* 顶栏修正：桌面隐藏移动历史按钮；移动端为左上悬浮菜单让位并保持标题可读 */
+.chat-top .hist-m { display: none; }
+.home-watermark { opacity: .045; }
+@media (max-width: 720px) {
+  .chat-top { padding: 0 10px 0 60px; gap: 2px; height: 48px; min-height: 48px; overflow: visible; }
+  .chat-top .title { flex: 1; max-width: none; min-width: 0; font-size: 14px; }
+  .chat-top-actions { gap: 2px; margin-left: auto; }
+  .chat-top-actions .btn { min-width: 32px; padding: 0 6px; }
+}

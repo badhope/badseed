@@ -77,6 +77,9 @@
 - [x] **ZC-06 移动端纯对话与全屏抽屉精修** — v1.36.0（本版）：390×844 逐页截图巡检对话/资料库/工具/自动化/设置/任务中心，发现并修复全局移动端按钮裁切：`views.css` 的 `button{min-width:44px!important}` 使 `.row` 内中文长按钮（访客门禁「登录 / 注册，解锁完整功能」、设置账户登录按钮）被 flex 压缩溢出，新增移动端规则允许按钮换行、`flex:0 0 auto`、`height:auto;min-height:38px`；首页建议卡移动端只展示前 2 条（其余渐进披露），空态间距收紧；`.chat-mention-menu` 弹出间距、`.work-panel-reopen` 宽度适配 390；全屏工作面板（ZC-03 WorkPanel）≤720px 已有 `width:100%;border-left:0;box-shadow:none` 与顶部安全区。
   - 验收：Playwright 390×844 实测 `/`、`/library`、`/tools`、`/automation`、`/settings/account`、`/tasks` 均 `scrollWidth===innerWidth`、无 pageerror；修复后所有 `.btn` 无横向文字溢出（`scrollWidth <= clientWidth+2`）；设置/自动化/对话截图 `/tmp/bs-mobile/settings-fixed.png`、`automation-fixed.png`、`chat-fixed.png` 复核按钮完整换行显示。
 
+- [x] **ZC-24 应用壳层整体对齐（用户返工专项）** — v1.39.0（本版）：对照 `/home/user/refs/ZCode` 的 `project-sidebar/index.tsx`、`ProjectSidebarNavigation.tsx`、`NewTaskButtonGroup.tsx`、`ProjectSidebarListHeader.tsx`、`WorkspaceHeader.tsx`、`ConversationDraftEmptyState.tsx` 重做 Badseed 壳层，不再保留旧 rail 的视觉结构：264px 侧栏 = 48px 品牌栏 + 透明 ghost「新对话」行（含 `Ctrl+Shift+O` 快捷键）+ 32px ghost 主导航（去掉黑底按钮/左黑条/功能分组标题）+ `任务` 列表头（搜索/新建图标）+ 可折叠 `项目` 段 + 紧凑 `对话` 列表 + 紧凑头像/设置齿轮底栏；折叠为 56px 图标栏；主区增加始终显示的 48px 顶栏（标题/分享导出/对比/工作区），移动端让位左上菜单；首页改为 ZCode 六档时间问候 + 水印 Brand（无营销大标题、无引导卡、无绿色径向背景）+ 16px 圆角 composer + 紧凑建议行。文件：`web/src/App.tsx`、`web/src/views/Chat.tsx`、`web/src/styles/zcode.css`、`web/src/styles/mobile.css`。
+  - 验收：typecheck、lint 0 警告、build 通过；Playwright 模拟登录用户走通首页、折叠、命令面板、设置、项目切换（Cookie `p1`）、会话打开、工作区、移动抽屉，无 pageerror；截图 `/tmp/bs-zcode-shell/desktop.png`、`collapsed.png`、`mobile.png`、`mobile-rail.png`、`settings.png`、`agent.png`。
+
 ### P1：工作区/自动化/生态补齐
 
 - [x] **ZC-03b Chat 工作面板进阶 Tab** — v1.37.0（本版）：`WorkPanel.tsx` 新增三个 Tab：**产物**（读 `/api/workspace/files`，过滤交付格式与 skills/projects/.badseed/browser-output，按任务改动优先+修改时间排序，图片缩略图点击开面板内全屏预览/原图，文档显示文件行直达 `/api/workspace/file`，支持刷新与跳完整工作区）；**终端**（读 `/api/workspace/runtime` 终端列表、select 切换、`/api/workspace/terminals/output?id=&offset=-1` 每 2s 刷新输出，PTY 提示到完整工作区操作）；**浏览器**（筛选 `browser-output/` 图片画廊，缩略图点击预览原图，无截图时中文引导 Playwright MCP；支持刷新）；tabs 横向可滚动适配移动端；预览层 .work-preview 带原图/关闭按钮。
@@ -118,5 +121,5 @@
 
 ## 6. 当前进度
 
-- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）。
+- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）；v1.39.0 重做整条应用壳层：project-sidebar 结构、48px 顶栏、ZCode 时间问候水印空态（ZC-24）。
 - 下一步自动执行：P1 的 **ZC-08 Git 提交图与工作树管理** → **ZC-09 子智能体目录侧栏** → **ZC-10 工作流运行侧栏/时间线**。

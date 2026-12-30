@@ -201,6 +201,15 @@ function splitOptions(text: string): { body: string; options: string[] } {
   return { body, options }
 }
 
+function zcodeGreeting(hour: number): string {
+  if (hour >= 5 && hour < 9) return "早上好呀，新的一天开始啦"
+  if (hour >= 9 && hour < 12) return "上午好呀，有什么想让我帮忙的吗"
+  if (hour >= 12 && hour < 14) return "中午好呀，要不要先休息一下"
+  if (hour >= 14 && hour < 18) return "下午好呀，接下来交给我吧"
+  if (hour >= 18 && hour < 23) return "晚上好呀，今天辛苦啦"
+  return "夜深啦，别忘了照顾好自己哦"
+}
+
 export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assistant, assistants = [], onSelectAssistant, onOpenSettings, onOpenCompare, onOpenWorkspaceTemplate, onOpenAgentTask }: {
   me: Me
   models: Model[]
@@ -413,9 +422,6 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [editingMsg, setEditingMsg] = useState<string | null>(null)
   const [editMsgText, setEditMsgText] = useState("")
   const [editBusy, setEditBusy] = useState(false)
-  const [onboardStep, setOnboardStep] = useState<number>(() => {
-    try { return localStorage.getItem("bs_onboard_done") === "1" ? -1 : 0 } catch { return 0 }
-  })
 
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -2089,18 +2095,24 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       onDrop={(e) => { e.preventDefault(); setDragOver(false); const files = Array.from(e.dataTransfer?.files || []); if (files.length) addFiles(files) }}
     >
       {dragOver && <div className="drop-hint">松手即可上传图片或文档</div>}
-      {hasMsgs && (
-        <div className="chat-top">
-          <button className="btn ghost small hist-m" onClick={openDrawer} title="历史对话"><IconSearch /></button>
-          <div className="title">{title}</div>
-          {platformModelCount > 0 && <div className="sub">{me.free_remaining > 0 ? `今日免费剩余 ${me.free_remaining} 条` : `余额 ¥${me.balance_yuan.toFixed(2)}`}</div>}
-          {shareMsg && <span className="small share-toast" style={{ color: "var(--accent)" }}>{shareMsg}</span>}
-          <button className="btn ghost small" onClick={() => setShareOptsOpen((v) => !v)} title={sharedId ? "管理只读分享链接" : "生成只读分享链接"}><IconShare /><span className="lbl">分享</span></button>
-          {sharedId && <button className="btn ghost small" onClick={copyShareLink} title="复制当前分享链接"><IconCopy /><span className="lbl">复制链接</span></button>}
-          {sharedId && <button className="btn ghost small" onClick={revokeShare} title="撤销分享">撤销</button>}
-          <button className="btn ghost small" onClick={exportMd} title="导出为 Markdown"><IconDownload /><span className="lbl">导出</span></button>
+      <div className="chat-top">
+        <button className="btn ghost small hist-m" onClick={openDrawer} title="历史对话"><IconSearch /></button>
+        <div className="title">{hasMsgs ? title : "新对话"}</div>
+        {platformModelCount > 0 && <div className="sub">{me.free_remaining > 0 ? `今日免费剩余 ${me.free_remaining} 条` : `余额 ¥${me.balance_yuan.toFixed(2)}`}</div>}
+        {shareMsg && <span className="small share-toast" style={{ color: "var(--accent)" }}>{shareMsg}</span>}
+        <div className="chat-top-actions">
+          {hasMsgs && (
+            <>
+              <button className="btn ghost small" onClick={() => setShareOptsOpen((v) => !v)} title={sharedId ? "管理只读分享链接" : "生成只读分享链接"}><IconShare /><span className="lbl">分享</span></button>
+              {sharedId && <button className="btn ghost small" onClick={copyShareLink} title="复制当前分享链接"><IconCopy /><span className="lbl">复制链接</span></button>}
+              {sharedId && <button className="btn ghost small" onClick={revokeShare} title="撤销分享">撤销</button>}
+              <button className="btn ghost small" onClick={exportMd} title="导出为 Markdown"><IconDownload /><span className="lbl">导出</span></button>
+            </>
+          )}
+          {onOpenCompare && <button className="btn ghost small" onClick={onOpenCompare} title="多模型对比"><IconColumns /><span className="lbl">对比</span></button>}
+          <button className="btn ghost small" onClick={() => onOpenAgentTask?.("")} title="在完整工作区打开"><IconTerminal /><span className="lbl">工作区</span></button>
         </div>
-      )}
+      </div>
 
       {offlineReading && (
         <div className="offline-read-banner" role="status">
@@ -2153,27 +2165,9 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         <div className="home">
           <div className="home-inner">
             <div className="home-greet">
-              <BrandMark size={40} className="home-mark" />
-              <h1>有什么可以帮你？</h1>
-              <p>直接问，或者把任务交给智能体；代码、文件和资料处理都在同一个对话里完成。</p>
+              <div className="home-watermark" aria-hidden="true"><BrandMark size={360} /></div>
+              <p className="home-greeting">{zcodeGreeting(new Date().getHours())}</p>
             </div>
-            {onboardStep >= 0 && !me.is_guest && (
-              <div className="onboard-card">
-                <div className="onboard-dots">{[0, 1, 2, 3].map((i) => <span key={i} className={i === onboardStep ? "on" : ""} />)}</div>
-                {onboardStep === 0 && (<><b>① 直接问</b><p>在下面输入框写问题，Enter 发送；也可以点下面的推荐问题，或者输入 / 打开快捷指令。</p></>)}
-                {onboardStep === 1 && (<><b>② 打开更多能力</b><p>输入框下方可以上传文件、语音对话、联网搜索和检索资料库；不需要设置，需要时点亮就行。</p></>)}
-                {onboardStep === 2 && (<><b>③ 找回和整理对话</b><p>左上角搜索或 Ctrl/⌘+K 打开历史，可以搜全部消息、置顶、加标签、归档，还能从任意回答「分支」出新对话。</p></>)}
-                {onboardStep === 3 && (<><b>④ 进阶能力与自己的模型</b><p>平台不内置模型：点左下角账号 →「设置 → 模型与能力」填上自己的接口地址和 Key，就能开始对话。登录后左侧依次是对话、资料库、自动化和工具；需要读写文件、跑命令时，在输入框打开「工作区」执行，改试卷助手在「工具 → 专项工具」里。</p></>)}
-                <div className="row" style={{ marginTop: 10 }}>
-                  {onboardStep < 3 ? (
-                    <button className="btn primary small" onClick={() => setOnboardStep((n) => n + 1)}>下一步</button>
-                  ) : (
-                    <button className="btn primary small" onClick={() => { setOnboardStep(-1); try { localStorage.setItem("bs_onboard_done", "1") } catch { /* 忽略 */ } }}>开始使用</button>
-                  )}
-                  <button className="btn ghost small" onClick={() => { setOnboardStep(-1); try { localStorage.setItem("bs_onboard_done", "1") } catch { /* 忽略 */ } }}>跳过引导</button>
-                </div>
-              </div>
-            )}
             {renderComposer()}
             <div className="suggestions-head">
               <span className="small">不知道从哪说起？点一句试试</span>

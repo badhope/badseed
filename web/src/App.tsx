@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import { flushSync } from "react-dom"
-import { Megaphone, MoreHorizontal, PanelLeft, Server } from "lucide-react"
+import { ChevronDown, Megaphone, MessageCirclePlus, MoreHorizontal, PanelLeft, Server } from "lucide-react"
 import { api, type AutoModelInfo, type Me, type Model } from "./api"
 import { Login } from "./views/Login"
 import { Chat } from "./views/Chat"
@@ -135,6 +135,7 @@ export default function App() {
   const [libraryTab, setLibraryTab] = useState<LibraryTab>(() => hubTabsFromLocation().library)
   const [toolsTab, setToolsTab] = useState<ToolsTab>(() => hubTabsFromLocation().tools)
   const lastChatSRef = useRef<string | null>(new URLSearchParams(window.location.search).get("s"))
+  const newChatRef = useRef<() => void>(() => {})
   const viewRef = useRef(view)
   viewRef.current = view
   const navClosingRef = useRef(false)
@@ -250,6 +251,9 @@ export default function App() {
   const [recentErr, setRecentErr] = useState("")
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProjectId, setActiveProjectId] = useState(() => readProjectCookie())
+  const [projectsCollapsed, setProjectsCollapsed] = useState(() => {
+    try { return localStorage.getItem("bs_projects_collapsed") === "1" } catch { return false }
+  })
   const [projectMenu, setProjectMenu] = useState<{ id: string; top: number; right: number } | null>(null)
   const recentsSeq = useRef(0)
   const recentsCtrl = useRef<AbortController | null>(null)
@@ -630,6 +634,11 @@ export default function App() {
   // 全局命令面板：Ctrl/⌘+K 在任意登录后页面打开；公开只读页不接管浏览器快捷键。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
+        e.preventDefault()
+        newChatRef.current()
+        return
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
       const path = window.location.pathname.replace(/\/+$/, "") || "/"
       if (showLogin || /^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) return
@@ -966,6 +975,8 @@ export default function App() {
     }} />
   }
 
+  newChatRef.current = newChat
+
   function newChat() {
     setActiveSessionId(null)
     setRecentMenu(null)
@@ -1012,121 +1023,130 @@ export default function App() {
           <button type="button" className="rail-toggle" onClick={toggleRail} title={railCollapsed ? "展开侧栏" : "收起侧栏"} aria-label={railCollapsed ? "展开侧栏" : "收起侧栏"}><PanelLeft size={17} /></button>
           <button type="button" className="rail-close" onClick={() => closeMobileNav()} title="关闭菜单" aria-label="关闭菜单"><IconClose size={18} /></button>
         </div>
-        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><IconPlus size={17} /><span className="rail-lbl">新对话</span></button>
-        {!me.is_guest && (
-          <div className="rail-projects" aria-label="工作区项目">
-            <div className="rail-projects-head">
-              <span className="rail-group-label">项目</span>
-              <button type="button" className="rail-projects-add" onClick={() => void createGlobalProject()} title="新建项目" aria-label="新建项目"><IconPlus size={14} /></button>
-            </div>
-            <button type="button" className={`rail-project-item rail-project-main ${!activeProjectId ? "on" : ""}`} onClick={() => switchGlobalProject("")} title="主工作区（未分组）" aria-current={!activeProjectId ? "true" : undefined}>
-              <span className="rail-project-ico"><IconFolder size={14} /></span>
-              <span className="rail-project-name">主工作区</span>
-              <span className="rail-project-count">{recent.filter((s) => !s.project_id).length}</span>
-            </button>
-            {projects.map((p) => (
-              <div className={`rail-project-row ${activeProjectId === p.id ? "on" : ""}`} key={p.id}>
-                <button type="button" className="rail-project-item" onClick={() => switchGlobalProject(p.id)} title={`${p.name} · ${p.threads || 0} 个任务`} aria-current={activeProjectId === p.id ? "true" : undefined}>
-                  <span className="rail-project-ico"><IconFolder size={14} /></span>
-                  <span className="rail-project-name">{p.name}</span>
-                  {!!p.threads && <span className="rail-project-count">{p.threads}</span>}
-                </button>
-                <button
-                  type="button"
-                  className="rail-project-more"
-                  aria-label={`管理项目：${p.name}`}
-                  title="重命名 / 删除项目"
-                  aria-haspopup="menu"
-                  aria-expanded={projectMenu?.id === p.id}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const r = e.currentTarget.getBoundingClientRect()
-                    setProjectMenu((cur) => (cur?.id === p.id ? null : { id: p.id, top: Math.min(r.bottom + 4, window.innerHeight - 100), right: Math.max(8, window.innerWidth - r.right) }))
-                  }}
-                >
-                  <MoreHorizontal size={13} />
-                </button>
-                {projectMenu?.id === p.id && (
-                  <div className="rail-project-menu" role="menu" tabIndex={-1} style={{ top: projectMenu.top, right: projectMenu.right }}>
-                    <button type="button" role="menuitem" onClick={() => void renameGlobalProject(p)}><IconPencil size={13} />重命名</button>
-                    <button type="button" role="menuitem" className="danger" onClick={() => void deleteGlobalProject(p)}><IconTrash size={13} />删除项目</button>
-                  </div>
-                )}
-              </div>
-            ))}
-            {projects.length === 0 && <div className="rail-projects-empty">还没有项目，点 + 新建独立工作目录</div>}
-            {activeProject && <div className="rail-projects-current" title={activeProject.dir || activeProject.name}>当前：{activeProject.name}</div>}
-          </div>
-        )}
-        <div className="rail-group-label">功能</div>
-        <nav className="rail-nav" aria-label="功能">
+        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><MessageCirclePlus size={16} aria-hidden="true" /><span className="rail-lbl">新对话</span><span className="rail-shortcut" aria-hidden="true">Ctrl+Shift+O</span></button>
+        <nav className="rail-nav" aria-label="工作台">
           <button type="button" aria-current={view === "chat" || view === "agent" ? "page" : undefined} className={`rail-btn ${view === "chat" || view === "agent" ? "on" : ""}`} onClick={() => mobileGo(() => { setChatCompare(false); setView("chat") })} title="对话 · 普通问答与工作区执行" aria-label="对话 · 普通问答与工作区执行"><IconChat size={16} /><span className="rail-lbl">对话</span></button>
           <button type="button" aria-current={view === "tasks" ? "page" : undefined} className={`rail-btn ${view === "tasks" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tasks"))} title="任务中心 · 跨会话查看任务进度与待确认" aria-label="任务中心 · 跨会话查看任务进度与待确认">
-            <IconTask size={17} /><span className="rail-lbl">任务</span>
+            <IconTask size={16} /><span className="rail-lbl">任务</span>
             {taskPulse.attention > 0 ? <span className="rail-task-badge" aria-label={`${taskPulse.attention} 项需要处理`}>{taskPulse.attention > 9 ? "9+" : taskPulse.attention}</span> : taskPulse.active > 0 ? <span className="rail-dot" aria-hidden="true" /> : null}
           </button>
-          <button type="button" aria-current={view === "library" ? "page" : undefined} className={`rail-btn ${view === "library" ? "on" : ""}`} onClick={() => mobileGo(() => setView("library"))} title="资料库 · 资料、产物、笔记与关于我" aria-label="资料库 · 资料、产物、笔记与关于我"><IconFolder size={17} /><span className="rail-lbl">资料库</span></button>
+          <button type="button" aria-current={view === "library" ? "page" : undefined} className={`rail-btn ${view === "library" ? "on" : ""}`} onClick={() => mobileGo(() => setView("library"))} title="资料库 · 资料、产物、笔记与关于我" aria-label="资料库 · 资料、产物、笔记与关于我"><IconFolder size={16} /><span className="rail-lbl">资料库</span></button>
           <button type="button" aria-current={view === "automation" ? "page" : undefined} className={`rail-btn ${view === "automation" ? "on" : ""}`} onClick={() => mobileGo(() => { setAutoTab(unread > 0 ? "notifs" : "reminders"); setView("automation"); setNotifSignal((n) => n + 1) })} title="自动化 · 提醒与通知" aria-label="自动化 · 提醒与通知">
-            <IconBell size={17} /><span className="rail-lbl">自动化</span>
+            <IconBell size={16} /><span className="rail-lbl">自动化</span>
             {unread > 0 && <span className="rail-dot" />}
           </button>
-          <button type="button" aria-current={view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "page" : undefined} className={`rail-btn ${view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tools"))} title="工具 · 助手、专项工具、远程工作区与多模型对比" aria-label="工具 · 助手、专项工具、远程工作区与多模型对比"><IconRobot size={17} /><span className="rail-lbl">工具</span></button>
+          <button type="button" aria-current={view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "page" : undefined} className={`rail-btn ${view === "tools" || view === "exam" || view === "checkup" || view === "research" || view === "custom" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tools"))} title="工具 · 助手、专项工具、远程工作区与多模型对比" aria-label="工具 · 助手、专项工具、远程工作区与多模型对比"><IconRobot size={16} /><span className="rail-lbl">工具</span></button>
         </nav>
-        {view !== "agent" && <div className="rail-recent">
-          <div className="rail-recent-head">
-            <div className="rail-group-label">最近对话</div>
-            <button type="button" className="rail-recent-search" onClick={() => setPaletteOpen(true)} title="搜索对话、资料与命令（Ctrl+K）" aria-label="搜索对话、资料与命令"><IconSearch size={14} /></button>
+        <div className="rail-list-region">
+          <div className="rail-list-head">
+            <span className="rail-list-title">任务</span>
+            <div className="rail-list-actions">
+              <button type="button" onClick={() => mobileGo(() => setPaletteOpen(true))} title="搜索对话、资料与命令（Ctrl+K）" aria-label="搜索对话、资料与命令"><IconSearch size={14} /></button>
+              <button type="button" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><IconPlus size={15} /></button>
+            </div>
           </div>
-          <div className="rail-recent-scroll">
-            {recentErr && (
-              <div className="rail-recent-err" role="alert">
-                <span>{recentErr}</span>
-                <button type="button" onClick={() => void loadRecents()}>重试</button>
+          {!me.is_guest && (
+            <div className={`rail-projects ${projectsCollapsed ? "is-collapsed" : ""}`} aria-label="工作区项目">
+              <div className="rail-projects-head">
+                <button type="button" className="rail-section-toggle" onClick={() => setProjectsCollapsed((v) => { const next = !v; try { localStorage.setItem("bs_projects_collapsed", next ? "1" : "0") } catch { /* 忽略 */ } return next })} aria-expanded={!projectsCollapsed}>
+                  <ChevronDown size={12} aria-hidden="true" /><span>项目</span>
+                </button>
+                <button type="button" className="rail-projects-add" onClick={() => void createGlobalProject()} title="新建项目" aria-label="新建项目"><IconPlus size={14} /></button>
               </div>
-            )}
-            {visibleRecent.length === 0 && !recentErr && <div className="rail-recent-empty">{activeProject ? "这个项目还没有对话" : "还没有对话"}</div>}
-            {visibleRecent.map((s) => {
-              const active = view === "chat" && activeSessionId === s.id
-              return (
-                <div key={s.id} className={`rail-recent-row ${active ? "on" : ""}`}>
-                  <button type="button" className="rail-recent-item" aria-current={active ? "page" : undefined} onClick={() => openRecent(s)} title={s.title || "未命名对话"}>
-                    {s.pinned && <IconPin size={12} aria-hidden="true" />}
-                    {(s.kind || "chat") === "agent" && <span className="rail-kind-badge">任务</span>}
-                    <span>{s.title || "未命名对话"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="rail-recent-more"
-                    aria-label={`管理对话：${s.title || "未命名对话"}`}
-                    title="重命名 / 置顶 / 删除"
-                    aria-haspopup="menu"
-                    aria-expanded={recentMenu?.id === s.id}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      const r = e.currentTarget.getBoundingClientRect()
-                      const top = Math.min(r.bottom + 4, window.innerHeight - 118)
-                      const right = Math.max(8, window.innerWidth - r.right)
-                      setRecentMenu((cur) => (cur?.id === s.id ? null : { id: s.id, top, right }))
-                    }}
-                  >
-                    <MoreHorizontal size={14} />
-                  </button>
-                  {recentMenu?.id === s.id && (
-                    <div className="rail-recent-menu" role="menu" tabIndex={-1} style={{ top: recentMenu.top, right: recentMenu.right }}>
-                      <button type="button" role="menuitem" onClick={() => void renameRecent(s)}><IconPencil size={13} />重命名</button>
-                      <button type="button" role="menuitem" onClick={() => void pinRecent(s)}><IconPin size={13} />{s.pinned ? "取消置顶" : "置顶"}</button>
-                      <button type="button" role="menuitem" className="danger" onClick={() => void deleteRecent(s)}><IconTrash size={13} />删除</button>
-                    </div>
-                  )}
+              {!projectsCollapsed && (<>
+                <button type="button" className={`rail-project-item rail-project-main ${!activeProjectId ? "on" : ""}`} onClick={() => switchGlobalProject("")} title="主工作区（未分组）" aria-current={!activeProjectId ? "true" : undefined}>
+                  <span className="rail-project-ico"><IconFolder size={14} /></span>
+                  <span className="rail-project-name">主工作区</span>
+                  <span className="rail-project-count">{recent.filter((s) => !s.project_id).length}</span>
+                </button>
+                {projects.map((p) => (
+                  <div className={`rail-project-row ${activeProjectId === p.id ? "on" : ""}`} key={p.id}>
+                    <button type="button" className="rail-project-item" onClick={() => switchGlobalProject(p.id)} title={`${p.name} · ${p.threads || 0} 个任务`} aria-current={activeProjectId === p.id ? "true" : undefined}>
+                      <span className="rail-project-ico"><IconFolder size={14} /></span>
+                      <span className="rail-project-name">{p.name}</span>
+                      {!!p.threads && <span className="rail-project-count">{p.threads}</span>}
+                    </button>
+                    <button
+                      type="button"
+                      className="rail-project-more"
+                      aria-label={`管理项目：${p.name}`}
+                      title="重命名 / 删除项目"
+                      aria-haspopup="menu"
+                      aria-expanded={projectMenu?.id === p.id}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const r = e.currentTarget.getBoundingClientRect()
+                        setProjectMenu((cur) => (cur?.id === p.id ? null : { id: p.id, top: Math.min(r.bottom + 4, window.innerHeight - 100), right: Math.max(8, window.innerWidth - r.right) }))
+                      }}
+                    >
+                      <MoreHorizontal size={13} />
+                    </button>
+                    {projectMenu?.id === p.id && (
+                      <div className="rail-project-menu" role="menu" tabIndex={-1} style={{ top: projectMenu.top, right: projectMenu.right }}>
+                        <button type="button" role="menuitem" onClick={() => void renameGlobalProject(p)}><IconPencil size={13} />重命名</button>
+                        <button type="button" role="menuitem" className="danger" onClick={() => void deleteGlobalProject(p)}><IconTrash size={13} />删除项目</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {projects.length === 0 && <div className="rail-projects-empty">还没有项目，点 + 新建独立工作目录</div>}
+                {activeProject && <div className="rail-projects-current" title={activeProject.dir || activeProject.name}>当前：{activeProject.name}</div>}
+              </>)}
+            </div>
+          )}
+          {view !== "agent" && <div className="rail-recent">
+            <div className="rail-recent-head">
+              <div className="rail-group-label">对话</div>
+            </div>
+            <div className="rail-recent-scroll">
+              {recentErr && (
+                <div className="rail-recent-err" role="alert">
+                  <span>{recentErr}</span>
+                  <button type="button" onClick={() => void loadRecents()}>重试</button>
                 </div>
-              )
-            })}
-          </div>
-          <button type="button" className="rail-recent-all" onClick={openAllHistory}>管理全部对话</button>
-        </div>}
+              )}
+              {visibleRecent.length === 0 && !recentErr && <div className="rail-recent-empty">{activeProject ? "这个项目还没有对话" : "还没有对话"}</div>}
+              {visibleRecent.map((s) => {
+                const active = view === "chat" && activeSessionId === s.id
+                return (
+                  <div key={s.id} className={`rail-recent-row ${active ? "on" : ""}`}>
+                    <button type="button" className="rail-recent-item" aria-current={active ? "page" : undefined} onClick={() => openRecent(s)} title={s.title || "未命名对话"}>
+                      {s.pinned && <IconPin size={12} aria-hidden="true" />}
+                      {(s.kind || "chat") === "agent" && <span className="rail-kind-badge">任务</span>}
+                      <span>{s.title || "未命名对话"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="rail-recent-more"
+                      aria-label={`管理对话：${s.title || "未命名对话"}`}
+                      title="重命名 / 置顶 / 删除"
+                      aria-haspopup="menu"
+                      aria-expanded={recentMenu?.id === s.id}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const r = e.currentTarget.getBoundingClientRect()
+                        const top = Math.min(r.bottom + 4, window.innerHeight - 118)
+                        const right = Math.max(8, window.innerWidth - r.right)
+                        setRecentMenu((cur) => (cur?.id === s.id ? null : { id: s.id, top, right }))
+                      }}
+                    >
+                      <MoreHorizontal size={14} />
+                    </button>
+                    {recentMenu?.id === s.id && (
+                      <div className="rail-recent-menu" role="menu" tabIndex={-1} style={{ top: recentMenu.top, right: recentMenu.right }}>
+                        <button type="button" role="menuitem" onClick={() => void renameRecent(s)}><IconPencil size={13} />重命名</button>
+                        <button type="button" role="menuitem" onClick={() => void pinRecent(s)}><IconPin size={13} />{s.pinned ? "取消置顶" : "置顶"}</button>
+                        <button type="button" role="menuitem" className="danger" onClick={() => void deleteRecent(s)}><IconTrash size={13} />删除</button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <button type="button" className="rail-recent-all" onClick={openAllHistory}>管理全部对话</button>
+          </div>}
+        </div>
         <div className="rail-bottom">
-          <button type="button" className="rail-btn rail-cmd-btn" onClick={() => mobileGo(() => setPaletteOpen(true))} title="搜索与命令（Ctrl+K）" aria-label="打开命令面板"><IconSearch size={16} /><span className="rail-lbl">搜索与命令</span><span className="rail-cmd-kbd" aria-hidden="true">⌘K</span></button>
-          <button type="button" className="rail-btn rail-feedback-entry" onClick={() => { setAccountMenuOpen(false); mobileGo(openFeedback) }} title="问题反馈 · 提交故障、建议或疑问" aria-label="问题反馈"><IconFeedback size={16} /><span className="rail-lbl">问题反馈</span></button>
           <div className="rail-account-wrap">
             <button type="button" className="rail-account" onClick={(e) => { e.stopPropagation(); setAccountMenuOpen((o) => !o); setRecentMenu(null) }} title="账户与设置" aria-label="账户与设置" aria-haspopup="menu" aria-expanded={accountMenuOpen}>
               <span className="rail-avatar">{me.is_guest ? "访" : (me.user.email || "U").slice(0, 1).toUpperCase()}</span>
@@ -1150,6 +1170,7 @@ export default function App() {
               </div>
             )}
           </div>
+          <button type="button" className="rail-settings-btn" onClick={() => { setAccountMenuOpen(false); mobileGo(() => setView("settings")) }} title="设置" aria-label="设置"><IconGear size={16} /></button>
         </div>
       </aside>
       {view !== "chat" && view !== "agent" && view !== "settings" && (

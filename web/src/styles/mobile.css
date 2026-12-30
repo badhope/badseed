@@ -74,6 +74,7 @@ body { touch-action: manipulation; }
   .shell .rail > .rail-group-label,
   .shell .rail > .rail-nav,
   .shell .rail > .rail-bottom { flex: none; }
+  .shell .rail > .rail-list-region { flex: 1 0 auto; overflow: visible !important; display: flex; flex-direction: column; min-height: 0; }
   .shell .rail > .rail-recent,
   .shell.rail-collapsed .rail > .rail-recent {
     flex: 0 0 auto;
