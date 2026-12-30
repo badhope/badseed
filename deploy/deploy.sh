@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${DEPLOY_HOST:?请设置 DEPLOY_HOST，例如 root@your-server}"
 REMOTE="${DEPLOY_DIR:-/opt/badseed-v2}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=12 -o ControlPath=/tmp/bs2ssh.sock -o ControlMaster=auto -o ControlPersist=15m)
+[ -n "${DEPLOY_PROXY_JUMP:-}" ] && SSH_OPTS+=(-J "$DEPLOY_PROXY_JUMP")
 
 ssh_run() {
   local cmd="$1" i
@@ -20,7 +21,7 @@ ssh_run() {
 scp_run() {
   local src="$1" dst="$2" i
   for i in 1 2 3 4 5 6; do
-    scp -o BatchMode=yes -o ConnectTimeout=12 -o ControlPath=/tmp/bs2ssh.sock "$src" "$HOST:$dst" && return 0
+    scp -o BatchMode=yes -o ConnectTimeout=12 -o ControlPath=/tmp/bs2ssh.sock ${DEPLOY_PROXY_JUMP:+-J "$DEPLOY_PROXY_JUMP"} "$src" "$HOST:$dst" && return 0
     echo "[deploy] scp 失败，重试 $i/6…" >&2
     sleep 8
   done
