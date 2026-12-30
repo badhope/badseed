@@ -92,24 +92,24 @@
   - 验收：Playwright 模拟任务流验证 6 个 tabs（概览/步骤/改动/产物/终端/浏览器），产物页显示 1 个文档行 + 1 个图片缩略图，终端页显示 mock 输出，浏览器页显示 1 张 `browser-output/home.png` 缩略图，无 pageerror；截图 `/tmp/bs-zcode/work-panel-tabs.png`。
 - [x] **ZC-07 浏览器侧栏与站点白名单（CUA 留 P2）** — v1.38.0（本版）：**后端**：新增 `workspace.BrowserPolicy`（`.badseed/browser.json`，默认不限制；`whitelist_only + allowed_hosts` 支持域名/完整 URL/通配符 `*.domain`，规范化去重、最多 50、非法域名报中文错误）；新增 `GET/PUT /api/browser/policy`（登录用户，按当前项目工作区根目录读写）；`execMCPTool` 对内置 `browser_navigate` 调用前执行 `BrowserURLAllowed`，命中白名单外返回中文拦截原因并标记工具失败，策略损坏拒绝放行；新增 `browser_policy_test.go` 覆盖默认放行/去重/通配符/拦截/非 http/非法域名/损坏文件拒绝。**前端**：新增 `components/BrowserPanel.tsx`（`BrowserPanel` + `BrowserPolicyCard`）：Agent 侧栏新增「浏览器」Tab，显示 Playwright MCP 可用状态、`browser-output/` 验收截图缩略图画廊（点击面板内预览/原图）、站点白名单卡片（关闭时「允许任意站点」，开启前弹 `uiConfirm` 确认，textarea 填域名/URL/通配符，保存后中文状态反馈）；Chat WorkPanel 浏览器 Tab 补可折叠「站点白名单与浏览器权限」；修复 Agent 5 个侧栏 Tab 与右上操作按钮重叠（Tab 行自动换行缩窄）。CUA 桌面控制按计划仍在 ZC-22 评估，不在本项范围内。
   - 验收：`go test ./internal/workspace -run TestBrowserPolicy -count=1`、`go test ./internal/api -run 'TestHealth|TestSandbox'` 通过；Playwright 模拟登录工作区验证「浏览器」Tab 可点击、截图 1 张、白名单卡片渲染、点击开启弹出确认弹窗、确认后保存 `whitelist_only:true` 与 `['example.com','*.badhope.top']`、无 pageerror；截图 `/tmp/bs-zcode/browser-panel.png`。
-- [ ] **ZC-08 Git 提交图与工作树管理**：Agent 仓库面板增加提交图（graph/log 分页）与分支切换悬浮入口；新增独立「工作树」列表（状态/合并/丢弃/移除/在主工作区打开）；不新增破坏性默认操作，写操作继续确认。
-- [ ] **ZC-09 子智能体目录侧栏**：任务详情展示并行子智能体列表（角色/状态/轮数/token），点击查看子任务事件或结果；复用现有任务事件持久化。
-- [ ] **ZC-10 工作流运行侧栏/时间线**：工作流运行详情增加图形化阶段时间线、每步状态/耗时/重试/跳过/审批与产物卡片；支持在侧栏对比两次运行。
-- [ ] **ZC-11 插件/技能市场管理 UI 对齐**：搜索、来源管理、安装/升级差异确认、权限清单可视化、导出/导入与 MCP 状态；复用现有 Agent Plugins 1.0 后端。
-- [ ] **ZC-12 远程连接/移动远控**：面板显示连接健康/延迟/当前目录；生成移动端扫码绑定二维码（短期令牌+绑定审批）；移动端选择电脑→任务首页→远程会话三段式流程。
-- [ ] **ZC-15 快捷键中心（部分完成）**：v1.35.0 已在命令面板提供快捷键帮助视图（9 条）；剩余：可选自定义键位、冲突检测与恢复默认。
-- [ ] **ZC-17 设置 Commands 管理**：快捷指令 CRUD、排序、启用/禁用、示例与变量；在 composer `/` 菜单实时读取。
-- [ ] **ZC-18 图片附件预览编辑器**：上传/资料库图片支持旋转、裁剪、标注（矩形/箭头/文字）并可重新保存为附件；不引入重型库优先 Canvas 原生实现或轻量生态。
-- [ ] **ZC-19 文件树/搜索侧栏**：按目录折叠、键盘导航、文件名/内容搜索、过滤内置技能目录；复用现有 `/api/workspace/files` 与代码索引。
-- [ ] **ZC-20 会话归档管理与项目分组**：归档页按项目/时间分组、批量恢复/删除、标签筛选；与 ZC-01 项目侧栏共享数据。
+- [x] **ZC-08 Git 提交图与工作树管理**：v1.42.0：后端 `workspace.GitGraph`/`GitBranchCurrent`/`GitWorktreeStatus`/`GitWorktreeDiscard` + `GET /api/workspace/git/graph`、工作树 `merge/discard`（活动任务返回 409），单测 `TestGitGraph*`；Agent 仓库面板新增提交图分页、分支切换确认、工作树状态/领先落后/合并/在主工作区打开/移除/丢弃（写操作均确认）。
+- [x] **ZC-09 子智能体目录侧栏**：v1.42.0：Agent 侧栏新增「子智能体」页签聚合任务子智能体（角色/模型/状态/轮数/tokens），点击「事件与结果」打开详情弹窗查看结果、匹配事件并可取消运行中子任务；复用持久化任务事件。
+- [x] **ZC-10 工作流运行侧栏/时间线**：v1.42.0：Workflows 运行详情新增图形化阶段时间线（点击阶段展开步骤结果）、两次运行对比（步骤状态/耗时/tokens 差异高亮）与步骤产物卡/复制。
+- [x] **ZC-11 插件/技能市场管理 UI 对齐**：v1.42.0：Specialties 插件市场新增搜索过滤（名称/描述/作者/分类）、已安装插件与 MCP 状态折叠区（版本/权限清单/可更新），保留来源管理、安装/升级确认、导出/导入与专项编辑。
+- [x] **ZC-12 远程连接/移动远控**：v1.42.0：后端新增内存短期配对（`POST /api/remote/pairing`、GET/request/approve/reject，10 分钟 TTL、同账号校验、电脑端审批）；远程工作区新增连接健康/延迟/当前目录卡片与扫码二维码（qrcode 生成 `/remote?pair=`）；新增 `/remote` 移动三段式页（选择电脑→等待电脑确认→已连接进入任务首页）。
+- [x] **ZC-15 快捷键中心（部分完成）**：v1.42.0：新增 `web/src/keymap.ts`，命令面板快捷键帮助新增「自定义键位」编辑器（点击捕获按键、Backspace 清空、冲突检测高亮、恢复默认），localStorage `bs_keymap` 持久化并接入全局 Ctrl/⌘+K、新对话与 `/` 聚焦输入。
+- [x] **ZC-17 设置 Commands 管理**：v1.42.0：`quick_commands` 增 `example/enabled/sort_order` 与 `POST /api/commands/reorder`；设置页支持创建/编辑/删除、示例与变量提示（{{date}}/{{time}}/{{weekday}}）、上移下移排序、启用/禁用；Chat `/` 菜单跳过禁用项、显示示例并展开日期变量。
+- [x] **ZC-18 图片附件预览编辑器**：v1.42.0：新增 Canvas 原生 `ImageAnnotator`（旋转 90°、裁剪选区、矩形/箭头/文字标注、4 色、撤销/清空、Esc 关闭），保存为新 PNG 附件（POST /api/files，不覆盖原图）；资料库图片行新增「编辑图片」入口。
+- [x] **ZC-19 文件树/搜索侧栏**：v1.42.0：Agent 产物页签新增目录树（按目录折叠/展开、隐藏内置技能/隐藏目录）、树/平铺切换、文件名即时过滤 + 回车调用 `/api/code-index/search` 搜内容并显示摘要、↑↓/←→/Enter 键盘导航。
+- [x] **ZC-20 会话归档管理与项目分组**：v1.42.0：复用会话 `archived` 字段与 PATCH；Agent 会话侧栏新增「批量管理」模式（全选、已选计数、批量归档/恢复、批量移到项目，结果经 role=status 提示），原归档视图/项目标签/单条归档保留。
 
 ### P2：多端与长期能力
 
-- [ ] **ZC-14 Linux/macOS 桌面与 Android**：优先评估复用现有 Web/PWA + 轻量壳（Tauri/Electron 仅当必要），Windows 客户端已有能力保持不退化；Android 先评估 PWA 安装即可满足，不强行堆原生。
-- [ ] **ZC-16 VSCode 扩展壳**：复用已有 `badseed-cli acp` 与 `badseed-cli app-server`，提供轻量扩展连接/会话/审批，不复制 Agent runtime。
-- [ ] **ZC-21 外部 Agent 导入/同步**：评估导入 ZCode/Codex/Claude 风格 AGENTS.md、skills、commands 配置为 Badseed 项目配置。
-- [ ] **ZC-22 浏览器/Computer Use 深度能力**：在权限、审计、沙箱严格边界下支持点击流回放、下载管理、多标签隔离；默认关闭、显式开启。
-- [ ] **ZC-23 主题/密度/无障碍收口**：深浅主题对比度、reduced-motion、键盘全导航、ARIA 与移动端触控热区逐页审计。
+- [x] **ZC-14 Linux/macOS 桌面与 Android**：v1.42.0：评估结论 `docs/DESKTOP-MOBILE-PWA.md`——macOS/Linux/Android/iOS 统一复用 Web/PWA（独立窗口、离线壳、通知/Web Push），不新增 Electron/Tauri 壳；`manifest` 配色修正为中性 `#FAFAFA`，设置页新增五平台安装指引；Windows 轻客户端保持不动。
+- [x] **ZC-16 VSCode 扩展壳**：v1.42.0：新增 `extensions/vscode/` 纯 JS 轻量扩展（无运行时依赖）：以 `badseed-cli app-server` JSON-RPC 连接，令牌存 SecretStorage，提供连接、新建任务、会话列表、取消任务、断开与任务等待审批通知「允许/拒绝」；不复制 Agent runtime；`node --check` 通过，未上架市场。
+- [x] **ZC-21 外部 Agent 导入/同步**：v1.42.0：新增 `POST /api/agent/import` 与设置页「外部 Agent 配置导入」：选择配置文件夹/文件或粘贴，识别 ZCode/Codex/Claude 风格 AGENTS.md/CLAUDE.md（追加到项目 AGENTS.md，保留原内容并带来源标记）、`skills/<名>/SKILL.md`（写入当前项目技能目录）、`commands/*.md`（保存为快捷指令）；只读文本不执行脚本。
+- [x] **ZC-22 浏览器/Computer Use 深度能力**：v1.42.0：BrowserPolicy 新增 `deep_enabled`/`isolate_tabs`（默认关闭，开启前确认）；开启后 Playwright MCP 浏览器调用写入 `.badseed/browser-audit.jsonl`（导航/点击/标签/下载，白名单拦截也记录），新增 `/api/browser/audit` 读取/清空与 `/api/browser/download` 删除（只允许 browser-output/downloads 内）；浏览器侧栏新增点击流逐步回放（播放/暂停/滑杆/步骤列表）与下载管理；CUA 仍走原有逐次审批与沙箱，不新增绕过。
+- [x] **ZC-23 主题/密度/无障碍收口**：v1.42.0：新增 `styles/a11y.css` 与 `docs/ACCESSIBILITY-AUDIT.zh-CN.md`：全局 `:focus-visible` 2px 高对比焦点环（覆盖输入框 outline:none）、全局 prefers-reduced-motion 与设置「减少动效」开关、高对比度媒体查询增强、设置「舒适/紧凑」密度持久化、小标签对比度提升到 AA、移动端新控件 40px 触控热区；修正设置页默认主题错误（dark→light）。
 
 ## 4. Badseed 已有优势（不能因学 ZCode 丢掉）
 
@@ -127,5 +127,16 @@
 
 ## 6. 当前进度
 
-- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）；v1.39.0 重做整条应用壳层：project-sidebar 结构、48px 顶栏、ZCode 时间问候水印空态（ZC-24）；v1.39.1 访客登录 CTA 下移修复；v1.40.0 移动端按 ZCode Remote 重做全屏任务首页/44px 聊天顶栏/返回条（ZC-25）；v1.41.0 工作区 Agent 移动端改动：44px 顶栏、右侧工具抽屉、干净 composer（ZC-26）。
-- 下一步自动执行：P1 的 **ZC-08 Git 提交图与工作树管理** → **ZC-09 子智能体目录侧栏** → **ZC-10 工作流运行侧栏/时间线**。
+- 已完成：v1.42.0 一次性收口剩余全部 ZC 项（详见第 0 节）；v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）；v1.39.0 重做整条应用壳层：project-sidebar 结构、48px 顶栏、ZCode 时间问候水印空态（ZC-24）；v1.39.1 访客登录 CTA 下移修复；v1.40.0 移动端按 ZCode Remote 重做全屏任务首页/44px 聊天顶栏/返回条（ZC-25）；v1.41.0 工作区 Agent 移动端改动：44px 顶栏、右侧工具抽屉、干净 composer（ZC-26）。
+- v1.42.0（2026-12-31）一次性收口：ZC-08/09/10/11/12/15/17/18/19/20 + P2 ZC-14/16/21/22/23 全部落地（见第 0 节一次性收口计划与第 3 节各项验收记录），计划书复选框清零。
+- 下一步：无未勾选计划项；后续按维护/缺陷修复处理，继续遵守「只比 ZCode 多、不比 ZCode 少」与每轮真实截图验收。
+
+## 7. v1.42.0 一次性收口发布实收（2026-12-31）
+
+- 计划与范围：按用户要求将剩余全部 ZC 项（ZC-08/09/10/11/12/15/17/18/19/20 + P2 ZC-14/16/21/22/23）合并为一轮收口，第 0 节批次 A–E 与第 3 节全部勾选，计划书无未勾选项。
+- 测试与契约：`cd server && go test ./...` 退出码 0；`go run ./cmd/openapi` 重新生成（425 条路由，`docs/openapi.json` 1.42.0）且 `go run ./cmd/openapi -check` 通过；`cd web && npm run typecheck && npm run lint && npm run build` 全部通过（lint 0 error 0 warning）。
+- 前端构建入口：`assets/index-fuTg7ETi.js`、`assets/index-CC4oAhf7.css`。
+- 发布：`DEPLOY_HOST=root@115.159.196.200 DEPLOY_DIR=/opt/badseed-v2 DEPLOY_PROXY_JUMP=hk2 bash deploy/deploy.sh` 成功；release 目录 `/opt/badseed-v2/releases/20261231-012128`（仅保留 1 个 release，`latest` 指向该目录），发布包 sha256 `80b479799548920d51409b249d52b097cd88831fbd250a7c1267734d9a1dce6c`，systemd `badseed-v2` active。
+- 线上回读：`https://bs.badhope.top/api/health` 与 `https://dev.badhope.top/api/health` 均返回 `version=1.42.0, ok=true`；两端首页入口均为 `index-fuTg7ETi.js` + `index-CC4oAhf7.css`，线上与本地 sha256 一致（JS `f1646b4ff96a534f…`，CSS `ffc81f41dcf7ef10…`）。
+- 真实截图验收：本地 Playwright 桌面 1440×900 / 移动 390×844 覆盖设置密度与减少动效、五平台 PWA 指引、外部 Agent 粘贴导入（成功提示）、工作区文件树与内容搜索、会话批量管理、Git 提交图与工作树、子智能体详情、浏览器点击流回放与下载管理、远程工作区二维码与健康卡片、移动远控三步流程、资料库图片标注编辑器；线上真实截图 `/tmp/bs-v142/online-home.png`、`online-mobile.png`、`online-settings.png` 无 pageerror、无横向溢出。全部截图在 `/tmp/bs-v142/`。
+- 未上架/边界：VSCode 扩展壳 `extensions/vscode/` 仅通过 `node --check` 与结构核对，未上架市场、未在 VSCode 内实机跑；移动远控配对为内存态 10 分钟 TTL（重启失效）；浏览器 `isolate_tabs` 目前是策略开关+审计+按工作区隔离截图/下载目录，不是独立浏览器上下文沙箱；资料库已接图片标注编辑器，Chat 附件入口暂未接入。

@@ -1,0 +1,95 @@
+/* ZC-23 主题 / 密度 / 无障碍收口（最后加载） */
+
+/* 1. 键盘焦点：覆盖 core.css 对 .input 的 outline:none，保证所有可交互控件有清晰焦点环 */
+button:focus-visible,
+a[href]:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible,
+.input:focus-visible,
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus-visible,
+textarea:not(.composer textarea):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+/* 对话输入框外层有 focus-within 光晕，内部 textarea 不再叠加方框 */
+.composer textarea:focus-visible { outline: none !important; }
+
+/* 2. 减少动效：支持系统偏好 + 设置页手动开关 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+[data-reduce-motion="1"] *,
+[data-reduce-motion="1"] *::before,
+[data-reduce-motion="1"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* 3. 紧凑密度：只压缩列表/卡片的行高与内边距，不改变字号可读性下限 */
+[data-density="compact"] .card { padding: 13px 14px; }
+[data-density="compact"] .rail-recent-row,
+[data-density="compact"] .sess-item { min-height: 30px; }
+[data-density="compact"] .agent-sess { min-height: 44px; }
+[data-density="compact"] .agent-sess-main { padding-top: 3px; padding-bottom: 3px; gap: 2px; }
+[data-density="compact"] .agent-sess .p { display: none; }
+[data-density="compact"] .agent-file { min-height: 36px; }
+[data-density="compact"] .agent-file-main { padding-top: 3px; padding-bottom: 3px; }
+[data-density="compact"] .agent-tree-dir { height: 26px; }
+[data-density="compact"] .agent-ev { padding-top: 4px; padding-bottom: 4px; }
+[data-density="compact"] .menu-item,
+[data-density="compact"] .agent-slash-item { padding-top: 4px; padding-bottom: 4px; }
+[data-density="compact"] .settings-nav-item { padding-top: 5px; padding-bottom: 5px; }
+[data-density="compact"] .hub-top { padding-top: 8px; padding-bottom: 8px; }
+[data-density="compact"] .remote-form-grid { gap: 8px; }
+
+/* 4. 高对比度偏好：加强次要文字与边框对比度（浅色实测 --sub #6B6B6B → #525252；深色 → #D4D4D4） */
+@media (prefers-contrast: more) {
+  :root {
+    --sub: #525252;
+    --line: rgba(10, 10, 10, .26);
+    --line-soft: rgba(10, 10, 10, .16);
+    --accent-line: rgba(10, 10, 10, .4);
+  }
+  [data-theme="dark"] {
+    --sub: #D4D4D4;
+    --line: rgba(255, 255, 255, .30);
+    --line-soft: rgba(255, 255, 255, .18);
+    --accent-line: rgba(255, 255, 255, .42);
+  }
+  :focus-visible { outline-width: 3px !important; }
+}
+
+/* 5. 小字号标签对比度修正（AA ≥ 4.5:1） */
+.browser-audit-kind.k-navigate, .remote-pair-steps span.done, .remote-pair-online, .remote-pair-health .pill.ok, .remote-pair-icon.ok { color: #166534; }
+.browser-audit-kind.k-tab { color: #78350f; }
+.browser-audit-kind.k-click { color: #1e40af; }
+.browser-audit-kind.k-download { color: #6b21a8; }
+
+/* 6. 屏幕阅读器专用文本 */
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* 7. 设置页无障碍偏好块 */
+.a11y-pref-block { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.a11y-pref-label { font-size: 12px; font-weight: 600; color: var(--sub); margin-bottom: 6px; }
+
+/* 8. 移动端触控热区兜底：确保新加的文件/子智能体/批量行按钮不低于 40px */
+@media (max-width: 720px) {
+  .agent-file-preview-btn, .agent-file-dl, .agent-tree-dir, .agent-batch-ops .btn,
+  .side-tab-row button, .remote-pair-qr-actions .btn, .browser-replay-controls .btn,
+  .browser-replay-controls .btn.ghost { min-width: 40px; min-height: 40px; }
+  .agent-batch-ops .btn { padding-left: 10px; padding-right: 10px; }
+  .remote-pair-card, .browser-deep-card { overflow-wrap: anywhere; }
+}

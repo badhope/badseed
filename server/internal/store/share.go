@@ -22,6 +22,9 @@ type QuickCommand struct {
 	UserID    int64  `json:"-"`
 	Title     string `json:"title"`
 	Content   string `json:"content"`
+	Example   string `json:"example,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	SortOrder int    `json:"sort_order"`
 	CreatedAt int64  `json:"created_at"`
 }
 
@@ -30,7 +33,8 @@ func (s *Store) migrateShare() error {
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_shares_session ON shares(session_id, revoked);
 CREATE TABLE IF NOT EXISTS quick_commands(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL,
+  example TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_commands_user ON quick_commands(user_id, id DESC);`)
 	if err != nil {
 		return err
@@ -38,6 +42,9 @@ CREATE INDEX IF NOT EXISTS idx_commands_user ON quick_commands(user_id, id DESC)
 	// 老库补列（已存在会报错，忽略即可）
 	_, _ = s.db.Exec(`ALTER TABLE shares ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE shares ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE quick_commands ADD COLUMN example TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE quick_commands ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`)
+	_, _ = s.db.Exec(`ALTER TABLE quick_commands ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`)
 	return nil
 }
 
@@ -133,26 +140,28 @@ func (s *Store) MessagesBySessionPublic(sessionID string) ([]Message, error) {
 
 // ---- 快捷指令 ----
 
-func (s *Store) AddCommand(userID int64, title, content string) (QuickCommand, error) {
+func (s *Store) AddCommand(userID int64, title, content, example string, enabled bool) (QuickCommand, error) {
 	now := time.Now().Unix()
+	en := 1
+	if !enabled { en = 0 }
 	// 同名指令视为更新，避免 / 菜单里重复出现
 	var oldID int64
 	if err := s.db.QueryRow(`SELECT id FROM quick_commands WHERE user_id=? AND title=?`, userID, title).Scan(&oldID); err == nil {
-		if _, err := s.db.Exec(`UPDATE quick_commands SET content=? WHERE id=?`, content, oldID); err != nil {
+		if _, err := s.db.Exec(`UPDATE quick_commands SET content=?, example=?, enabled=? WHERE id=?`, content, example, en, oldID); err != nil {
 			return QuickCommand{}, err
 		}
-		return QuickCommand{ID: oldID, UserID: userID, Title: title, Content: content, CreatedAt: now}, nil
+		return QuickCommand{ID: oldID, UserID: userID, Title: title, Content: content, Example: example, Enabled: enabled, CreatedAt: now}, nil
 	}
-	res, err := s.db.Exec(`INSERT INTO quick_commands(user_id, title, content, created_at) VALUES(?,?,?,?)`, userID, title, content, now)
+	res, err := s.db.Exec(`INSERT INTO quick_commands(user_id, title, content, example, enabled, sort_order, created_at) VALUES(?,?,?,?,?,0,?)`, userID, title, content, example, en, now)
 	if err != nil {
 		return QuickCommand{}, err
 	}
 	id, _ := res.LastInsertId()
-	return QuickCommand{ID: id, UserID: userID, Title: title, Content: content, CreatedAt: now}, nil
+	return QuickCommand{ID: id, UserID: userID, Title: title, Content: content, Example: example, Enabled: enabled, CreatedAt: now}, nil
 }
 
 func (s *Store) ListCommands(userID int64) ([]QuickCommand, error) {
-	rows, err := s.db.Query(`SELECT id, user_id, title, content, created_at FROM quick_commands WHERE user_id=? ORDER BY id DESC`, userID)
+	rows, err := s.db.Query(`SELECT id, user_id, title, content, example, enabled, sort_order, created_at FROM quick_commands WHERE user_id=? ORDER BY sort_order ASC, id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,20 +169,24 @@ func (s *Store) ListCommands(userID int64) ([]QuickCommand, error) {
 	out := []QuickCommand{}
 	for rows.Next() {
 		var c QuickCommand
-		if err := rows.Scan(&c.ID, &c.UserID, &c.Title, &c.Content, &c.CreatedAt); err != nil {
+		var enabled int
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Title, &c.Content, &c.Example, &enabled, &c.SortOrder, &c.CreatedAt); err != nil {
 			return nil, err
 		}
+		c.Enabled = enabled != 0
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateCommand(userID, id int64, title, content string) error {
+func (s *Store) UpdateCommand(userID, id int64, title, content, example string, enabled bool) error {
 	var other int64
 	if err := s.db.QueryRow(`SELECT id FROM quick_commands WHERE user_id=? AND title=? AND id<>?`, userID, title, id).Scan(&other); err == nil {
 		return errors.New("已有同名指令，换个名称")
 	}
-	res, err := s.db.Exec(`UPDATE quick_commands SET title=?, content=? WHERE id=? AND user_id=?`, title, content, id, userID)
+	en := 1
+	if !enabled { en = 0 }
+	res, err := s.db.Exec(`UPDATE quick_commands SET title=?, content=?, example=?, enabled=? WHERE id=? AND user_id=?`, title, content, example, en, id, userID)
 	if err != nil {
 		return err
 	}
@@ -181,6 +194,19 @@ func (s *Store) UpdateCommand(userID, id int64, title, content string) error {
 		return errors.New("指令不存在")
 	}
 	return nil
+}
+
+// ReorderCommands 按给定 id 顺序写入 sort_order；只更新属于该用户的指令。
+func (s *Store) ReorderCommands(userID int64, ids []int64) error {
+	tx, err := s.db.Begin()
+	if err != nil { return err }
+	defer tx.Rollback()
+	for i, id := range ids {
+		if _, err := tx.Exec(`UPDATE quick_commands SET sort_order=? WHERE id=? AND user_id=?`, i, id, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteCommand(userID, id int64) error {

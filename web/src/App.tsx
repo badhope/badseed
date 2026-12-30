@@ -14,6 +14,7 @@ const Automation = lazy(() => import("./views/Automation").then((m) => ({ defaul
 const Help = lazy(() => import("./views/Help").then((m) => ({ default: m.Help })))
 const Compare = lazy(() => import("./views/Compare").then((m) => ({ default: m.Compare })))
 const RemoteWorkspace = lazy(() => import("./views/RemoteWorkspace").then((m) => ({ default: m.RemoteWorkspace })))
+const RemotePair = lazy(() => import("./views/RemotePair").then((m) => ({ default: m.RemotePair })))
 const Assistants = lazy(() => import("./views/Assistants").then((m) => ({ default: m.Assistants })))
 const Try = lazy(() => import("./views/Try").then((m) => ({ default: m.Try })))
 const Privacy = lazy(() => import("./views/Legal").then((m) => ({ default: m.Privacy })))
@@ -41,10 +42,11 @@ import { useFocusTrap } from "./hooks/useFocusTrap"
 import { trackPageView } from "./telemetry"
 import { clearCachedMe, deleteCachedSessionAnyUid, getCachedSessions, isOfflineFailure, readCachedMe, readCachedModels, saveCachedMe, saveCachedModels, saveCachedSessions } from "./offlineCache"
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette"
+import { comboLabel, loadKeymap, matchCombo, KEYMAP_EVENT } from "./keymap"
 import { usePrefetchViews } from "./hooks/usePrefetchViews"
 import { centerActiveTab } from "./ux"
 
-type View = "chat" | "agent" | "exam" | "checkup" | "research" | "custom" | "library" | "tools" | "automation" | "tasks" | "settings" | "help" | "notfound"
+type View = "chat" | "agent" | "exam" | "checkup" | "research" | "custom" | "library" | "tools" | "automation" | "tasks" | "settings" | "help" | "remote" | "notfound"
 type LibraryTab = "files" | "artifacts" | "notes" | "memory"
 type ToolsTab = "assistants" | "specialties" | "compare" | "remote"
 type AssistantOpt = { id: string; name: string; emoji: string; description?: string; category?: string; official?: boolean }
@@ -68,7 +70,7 @@ function writeProjectCookie(id: string) {
 const VIEW_PATHS: Record<View, string> = {
   chat: "/", agent: "/agent", exam: "/tools/specialties/exam-grader",
   checkup: "/tools/specialties/project-checkup", research: "/tools/specialties/material-research", custom: "/tools/specialties/plugin",
-  library: "/library", tools: "/tools", automation: "/automation", tasks: "/tasks", settings: "/settings", help: "/help",
+  library: "/library", tools: "/tools", automation: "/automation", tasks: "/tasks", settings: "/settings", help: "/help", remote: "/remote",
   notfound: "/",
 }
 
@@ -128,6 +130,13 @@ function GuestGate({ title, desc, onLogin, onBack }: { title: string; desc: stri
 }
 
 export default function App() {
+  const [newChatShortcut, setNewChatShortcut] = useState(() => comboLabel(loadKeymap()["new-chat"]))
+  useEffect(() => {
+    const refresh = () => setNewChatShortcut(comboLabel(loadKeymap()["new-chat"]))
+    window.addEventListener(KEYMAP_EVENT, refresh)
+    return () => window.removeEventListener(KEYMAP_EVENT, refresh)
+  }, [])
+
   const [me, setMe] = useState<Me | null>(null)
   const [models, setModels] = useState<Model[]>([])
   const [autoInfo, setAutoInfo] = useState<AutoModelInfo | null>(null)
@@ -641,12 +650,13 @@ export default function App() {
   // 全局命令面板：Ctrl/⌘+K 在任意登录后页面打开；公开只读页不接管浏览器快捷键。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
+      const km = loadKeymap()
+      if (matchCombo(e, km["new-chat"])) {
         e.preventDefault()
         newChatRef.current()
         return
       }
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!matchCombo(e, km["open-palette"])) return
       const path = window.location.pathname.replace(/\/+$/, "") || "/"
       if (showLogin || /^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) return
       e.preventDefault()
@@ -736,6 +746,8 @@ export default function App() {
     // 主题：上线前先把上次的选择套上
     const th = localStorage.getItem("bs_theme") || "light"
     document.documentElement.dataset.theme = th === "dark" ? "dark" : "light"
+    document.documentElement.dataset.density = localStorage.getItem("bs_density") === "compact" ? "compact" : "comfortable"
+    document.documentElement.dataset.reduceMotion = localStorage.getItem("bs_reduce_motion") === "1" ? "1" : "0"
     const path = window.location.pathname.replace(/\/+$/, "") || "/"
     // 公开页面不探测登录态，避免匿名访问时产生无谓的未登录请求
     if (/^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) {
@@ -1033,7 +1045,7 @@ export default function App() {
           <button type="button" className="rail-toggle" onClick={toggleRail} title={railCollapsed ? "展开侧栏" : "收起侧栏"} aria-label={railCollapsed ? "展开侧栏" : "收起侧栏"}><PanelLeft size={17} /></button>
           <button type="button" className="rail-close" onClick={() => closeMobileNav()} title="关闭菜单" aria-label="关闭菜单"><IconClose size={18} /></button>
         </div>
-        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><MessageCirclePlus size={16} aria-hidden="true" /><span className="rail-lbl">新对话</span><span className="rail-shortcut" aria-hidden="true">Ctrl+Shift+O</span></button>
+        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><MessageCirclePlus size={16} aria-hidden="true" /><span className="rail-lbl">新对话</span><span className="rail-shortcut" aria-hidden="true">{newChatShortcut}</span></button>
         <nav className="rail-nav" aria-label="工作台">
           <button type="button" aria-current={view === "chat" || view === "agent" ? "page" : undefined} className={`rail-btn ${view === "chat" || view === "agent" ? "on" : ""}`} onClick={() => mobileGo(() => { setChatCompare(false); setView("chat") })} title="对话 · 普通问答与工作区执行" aria-label="对话 · 普通问答与工作区执行"><IconChat size={16} /><span className="rail-lbl">对话</span></button>
           <button type="button" aria-current={view === "tasks" ? "page" : undefined} className={`rail-btn ${view === "tasks" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tasks"))} title="任务中心 · 跨会话查看任务进度与待确认" aria-label="任务中心 · 跨会话查看任务进度与待确认">
@@ -1187,7 +1199,7 @@ export default function App() {
         {view !== "chat" && view !== "agent" && (
           <div className="mobile-page-bar">
             <button type="button" onClick={() => openMobileNav()} aria-label="返回任务列表" title="返回任务列表"><ArrowLeft size={19} aria-hidden="true" /></button>
-            <span className="mobile-page-bar-title">{{ tasks: "任务", library: "资料库", automation: "自动化", tools: "工具", exam: "改试卷助手", checkup: "项目体检", research: "资料研究", custom: "专项工具", settings: "设置", help: "帮助与关于", notfound: "页面不存在" }[view] || "Badseed"}</span>
+            <span className="mobile-page-bar-title">{{ tasks: "任务", library: "资料库", automation: "自动化", tools: "工具", exam: "改试卷助手", checkup: "项目体检", research: "资料研究", custom: "专项工具", settings: "设置", help: "帮助与关于", remote: "移动远控", notfound: "页面不存在" }[view] || "Badseed"}</span>
           </div>
         )}
         <div className="chat-main-wrap" style={{ display: view === "chat" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
@@ -1298,6 +1310,9 @@ export default function App() {
             </div>
           </div></div></div>
         )}
+        {view === "remote" && (me.is_guest
+          ? <GuestGate title="移动远控配对" desc="手机扫码配对需要登录与电脑端同一账号，并由电脑端确认允许后才可建立连接。" onLogin={() => setShowLogin(true)} onBack={() => setView("chat")} />
+          : <RemotePair />)}
         {view === "settings" && <Settings me={me} models={models} autoInfo={autoInfo} onUsage={() => { void refreshMe() }} onModelsChanged={() => { void loadModels() }} onNav={(v) => {
             if (v === "memory" || v === "notes") setHubTab("library", v)
             else if (v === "compare") { setChatCompare(true); setView("chat") }

@@ -4,6 +4,7 @@ import { api, type FileRow, type KnowledgeHit } from "../api"
 import { IconClose, IconCopy, IconDownload, IconPaperclip, IconTrash } from "../components/Icons"
 import { copyText, fmtDateTime, fmtSize } from "../utils"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
+import { ImageAnnotator } from "../components/ImageAnnotator"
 import { useAsyncResource } from "../hooks/useAsyncResource"
 import { usePagedList } from "../hooks/usePagedList"
 import { ListLoadMore } from "../components/PageState"
@@ -90,6 +91,7 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
   const [busy, setBusy] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [ocrBusy, setOcrBusy] = useState("")
+  const [editImage, setEditImage] = useState<FileRow | null>(null)
   const [ocrRes, setOcrRes] = useState<{ id: string; name: string; text: string; chars: number; empty?: boolean } | null>(null)
   const [textRes, setTextRes] = useState<{ id: string; name: string; text: string; chars: number; truncated?: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -644,9 +646,12 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
                       </button>
                     )}
                     {f.kind === "image" && (
-                      <button className="btn small ghost" onClick={() => void runOCR(f)} disabled={ocrBusy === f.id} title="独立识别图片里的文字">
-                        {ocrBusy === f.id ? "识别中…" : "识别文字"}
-                      </button>
+                      <>
+                        <button className="btn small ghost" onClick={() => setEditImage(f)} title="旋转、裁剪、矩形/箭头/文字标注并保存为新附件">编辑图片</button>
+                        <button className="btn small ghost" onClick={() => void runOCR(f)} disabled={ocrBusy === f.id} title="独立识别图片里的文字">
+                          {ocrBusy === f.id ? "识别中…" : "识别文字"}
+                        </button>
+                      </>
                     )}
                     <a className="btn small ghost" href={`/api/files/${f.id}`} title="下载"><IconDownload /></a>
                     <button className="btn small ghost" onClick={() => remove(f.id)} title="删除"><IconTrash /></button>
@@ -659,6 +664,14 @@ export function Files({ focus }: { focus?: { id: string; nonce: number } | null 
         </div>
         )}
         <input ref={ref} type="file" multiple style={{ display: "none" }} onChange={upload} />
+        {editImage && (
+          <ImageAnnotator
+            src={`/api/files/${editImage.id}`}
+            name={editImage.name}
+            onClose={() => setEditImage(null)}
+            onSaved={() => { setNotice("已保存标注图片到资料库"); void load() }}
+          />
+        )}
       </div>
     </div>
   )

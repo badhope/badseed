@@ -95,13 +95,19 @@ func (a *API) handleListCommands(w http.ResponseWriter, r *http.Request, u store
 }
 
 func (a *API) handleAddCommand(w http.ResponseWriter, r *http.Request, u store.User) {
-	var in struct{ Title, Content string }
+	var in struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Example string `json:"example"`
+		Enabled *bool  `json:"enabled"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.Content = strings.TrimSpace(in.Content)
+	in.Example = strings.TrimSpace(in.Example)
 	if in.Title == "" || in.Content == "" {
 		writeErr(w, 400, "名称和内容都不能为空")
 		return
@@ -114,7 +120,13 @@ func (a *API) handleAddCommand(w http.ResponseWriter, r *http.Request, u store.U
 		writeErr(w, 400, "内容最多 2000 个字")
 		return
 	}
-	c, err := a.st.AddCommand(u.ID, in.Title, in.Content)
+	if len([]rune(in.Example)) > 200 {
+		writeErr(w, 400, "示例最多 200 个字")
+		return
+	}
+	enabled := true
+	if in.Enabled != nil { enabled = *in.Enabled }
+	c, err := a.st.AddCommand(u.ID, in.Title, in.Content, in.Example, enabled)
 	if err != nil {
 		writeErr(w, 500, "保存失败")
 		return
@@ -128,13 +140,19 @@ func (a *API) handleUpdateCommand(w http.ResponseWriter, r *http.Request, u stor
 		writeErr(w, 400, "参数错误")
 		return
 	}
-	var in struct{ Title, Content string }
+	var in struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Example string `json:"example"`
+		Enabled *bool  `json:"enabled"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.Content = strings.TrimSpace(in.Content)
+	in.Example = strings.TrimSpace(in.Example)
 	if in.Title == "" || in.Content == "" {
 		writeErr(w, 400, "名称和内容都不能为空")
 		return
@@ -147,7 +165,13 @@ func (a *API) handleUpdateCommand(w http.ResponseWriter, r *http.Request, u stor
 		writeErr(w, 400, "内容最多 2000 个字")
 		return
 	}
-	if err := a.st.UpdateCommand(u.ID, id, in.Title, in.Content); err != nil {
+	if len([]rune(in.Example)) > 200 {
+		writeErr(w, 400, "示例最多 200 个字")
+		return
+	}
+	enabled := true
+	if in.Enabled != nil { enabled = *in.Enabled }
+	if err := a.st.UpdateCommand(u.ID, id, in.Title, in.Content, in.Example, enabled); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -157,6 +181,23 @@ func (a *API) handleUpdateCommand(w http.ResponseWriter, r *http.Request, u stor
 func (a *API) handleDeleteCommand(w http.ResponseWriter, r *http.Request, u store.User) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	_ = a.st.DeleteCommand(u.ID, id)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *API) handleReorderCommands(w http.ResponseWriter, r *http.Request, u store.User) {
+	var in struct { IDs []int64 `json:"ids"` }
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, "参数错误")
+		return
+	}
+	if len(in.IDs) > 500 {
+		writeErr(w, 400, "指令数量过多")
+		return
+	}
+	if err := a.st.ReorderCommands(u.ID, in.IDs); err != nil {
+		writeErr(w, 500, "保存排序失败")
+		return
+	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

@@ -27,12 +27,14 @@
   <a href="docs/badseed-v2-opencode-mindmap.html">能力地图 · 竞品对照</a> ·
   <a href="docs/CODEX-PARITY-PLAN.zh-CN.md">Codex 对标路线</a> ·
   <a href="docs/ZCODE-PARITY-PLAN.zh-CN.md">ZCode 全量对标计划</a> ·
-  <a href="docs/ACP.zh-CN.md">ACP 编辑器接入</a>
+  <a href="docs/ACP.zh-CN.md">ACP 编辑器接入</a> ·
+  <a href="docs/DESKTOP-MOBILE-PWA.md">跨端形态评估</a> ·
+  <a href="docs/ACCESSIBILITY-AUDIT.zh-CN.md">无障碍审计</a>
 </p>
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.41.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.42.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -42,8 +44,8 @@
 - **智能体真的能动手**：受控工作区里读写文件、运行命令、调用技能 / MCP / LSP、编辑补丁；**远程工作区**通过 SSH 接入服务器目录（AES-256-GCM 加密凭据、主机指纹固定校验、SFTP 浏览/编辑/拉取推送、冲突保护、远程命令、交互式 PTY 终端与端口预览），支持直接 SSH 主机、经 SSH 宿主接入的 Docker 容器与 WSL 发行版，并可用本机 Docker Engine API 直连（unix socket / 127.0.0.1 回环）或本机 WSL 传输（仅管理员或显式开关，复用同一套连接/绑定/文件/同步/PTY/智能体 `remote` 工具）；拉取后复用本地索引、检索与统一会话；内置官方 Playwright MCP 浏览器，可真实打开网页、点击并截图验收；命令策略会对脚本正文做 AST 预检；支持 Plan 只读模式、审批、快照与逐文件回滚。
 - **自带 Key，按你的方式用模型**：不绑定单一厂商；文本模型、看图模型、联网搜索、语音识别与语音合成、图片生成（`/images/generations`）与实时语音对话（Realtime WebSocket）都可以接自己的 OpenAI 兼容服务。Key 只属于当前账号，服务端加密保存、页面只显示尾号。
 - **教学场景不是外挂**：改试卷助手支持整卷原图、题框定位、标准答案 / 评分标准、逐题复核、批量班级批改与 XLSX 导出。
-- **看上去也像一件作品**：全站换用 **Nocturne Seed（暗夜种子图书馆）** 视觉系统——深林墨绿底、暖米纸张内容面板、荧光嫩芽绿强调与植物种子/根系蚀刻，宋体编辑式标题、等宽索引与编号侧栏；登录页、对话首页、纸张回答卡、工作区、资料库、自动化、远程工作区、设置、公开协议页与移动端统一，默认「深林墨夜」并提供「晨雾纸光」备选主题。
-- **手机、电脑和终端都当主力**：响应式布局、抽屉导航、胶囊快捷底栏、44px 触控目标、PWA 离线阅读最近对话与断网补发队列；另有 **Badseed Desktop Windows 轻客户端**（约 8 MB 单 EXE，使用系统 WebView2，托盘常驻 / 全局热键 / 桌面通知 / 开机自启，复用同一套服务端，`desktop/windows/`）、**`badseed-cli tui` 终端工作台**（流式任务、审批、斜杠命令与会话恢复，适合 macOS / Linux / 服务器终端）与 **`badseed-cli acp` 编辑器协议适配**（用 ACP 把同一套智能体接入 Zed 等支持 ACP 的编辑器）。
+- **看上去也像一件作品**：全站采用 **ZCode Neutral 中性视觉系统**——浅色 `#FAFAFA` 默认 + 中性深色主题，细边框、低圆角、无纹理/3D 装饰；侧栏、对话、工作区、资料库、自动化、远程工作区、设置、登录与后台统一，并提供「舒适 / 紧凑」密度与「减少动效」无障碍偏好。
+- **手机、电脑和终端都当主力**：响应式布局、抽屉导航、胶囊快捷底栏、44px 触控目标、PWA 离线阅读最近对话与断网补发队列；另有 **Badseed Desktop Windows 轻客户端**（约 8 MB 单 EXE，使用系统 WebView2，托盘常驻 / 全局热键 / 桌面通知 / 开机自启，复用同一套服务端，`desktop/windows/`）、**`badseed-cli tui` 终端工作台**（流式任务、审批、斜杠命令与会话恢复，适合 macOS / Linux / 服务器终端）、**`badseed-cli acp` 编辑器协议适配**（用 ACP 把同一套智能体接入 Zed 等支持 ACP 的编辑器）与 **VSCode 轻量扩展壳**（`extensions/vscode/`，复用 `badseed-cli app-server` JSON-RPC，连接/任务/会话/审批）。
 - **开源自托管**：Go + SQLite 单二进制，前端静态构建，一个数据目录就能跑；适合放到自己的服务器或 NAS。
 
 ## 功能总览

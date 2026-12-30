@@ -741,6 +741,9 @@ export function Workflows() {
   const [historyLoading, setHistoryLoading] = useState(false)
   const [runLogs, setRunLogs] = useState<StepLog[]>([])
   const [logsLoading, setLogsLoading] = useState(false)
+  const [compareId, setCompareId] = useState("")
+  const [compareRun, setCompareRun] = useState<Run | null>(null)
+  const [compareLoading, setCompareLoading] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
@@ -852,6 +855,16 @@ export function Workflows() {
     }
   }
 
+  async function loadCompareRun(id: string) {
+    setCompareId(id)
+    if (!id) { setCompareRun(null); return }
+    setCompareLoading(true)
+    try {
+      const d = await api<{ run: Run }>(`/api/workflow-runs/${id}`)
+      setCompareRun(d.run || null)
+    } catch { setCompareRun(null) } finally { setCompareLoading(false) }
+  }
+
   async function loadRun(id: number) {
     const seq = ++loadTaskSeq.current
     try {
@@ -860,6 +873,7 @@ export function Workflows() {
       if (d.run) {
         setSelected(d.run)
         selectedRef.current = d.run
+        if (compareRun && compareRun.id === d.run.id) { setCompareRun(null); setCompareId("") }
         setRuns((prev) => prev.map((r) => (r.id === id ? d.run : r)))
         setRecentRuns((prev) => prev.map((r) => (r.id === id ? d.run : r)))
       }
@@ -1717,6 +1731,64 @@ export function Workflows() {
                     </>
                   )}
                 </div>
+                {(selected.steps || []).length > 0 && (
+                  <div className="wf-stage-graph-wrap">
+                    <div className="wf-stage-graph-title"><span>阶段时间线</span><small className="muted">点击阶段查看结果 · {selected.steps!.length} 步</small></div>
+                    <div className="wf-stage-graph" aria-label="工作流运行阶段时间线">
+                      {(selected.steps || []).map((st) => (
+                        <button
+                          type="button"
+                          key={st.index}
+                          className={`wf-stage-node status-${st.status}`}
+                          onClick={() => setOpenResult({ ...openResult, [st.index]: true })}
+                          title={`${st.name || st.id}：${STEP_STATUS[st.status] || st.status}`}
+                        >
+                          <span className="wf-stage-dot"><StepStateIcon status={st.status} /></span>
+                          <span className="wf-stage-name">{st.name || st.id}</span>
+                          <span className="wf-stage-meta">{!!st.attempts && st.attempts > 1 ? `重试 ${st.attempts} 次 · ` : ""}{st.duration_ms ? fmtStepDuration(st.duration_ms) : (STEP_STATUS[st.status] || st.status)}{st.status === "skipped" ? " · 已跳过" : ""}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="wf-compare-bar">
+                  <span className="small muted">运行对比</span>
+                  <select className="input wf-compare-select" value={compareId} onChange={(e) => void loadCompareRun(e.target.value)} aria-label="选择要对比的历史运行">
+                    <option value="">{compareLoading ? "读取中…" : "选择另一次运行对比…"}</option>
+                    {runs.filter((r) => r.id !== selected.id).map((r) => (
+                      <option key={r.id} value={r.id}>#{r.id} · {fmtDateTime(r.created_at)} · {STATUS_TEXT[r.status] || r.status}</option>
+                    ))}
+                  </select>
+                  {compareRun && <button type="button" className="btn ghost small" onClick={() => { setCompareRun(null); setCompareId("") }}>清除对比</button>}
+                </div>
+                {compareRun && (() => {
+                  const aSteps = selected.steps || []
+                  const bSteps = compareRun.steps || []
+                  const total = Math.max(aSteps.length, bSteps.length)
+                  const aDur = aSteps.reduce((n, x) => n + (x.duration_ms || 0), 0)
+                  const bDur = bSteps.reduce((n, x) => n + (x.duration_ms || 0), 0)
+                  return (
+                    <div className="wf-compare-card">
+                      <div className="wf-compare-head">
+                        <div><span className="small muted">当前</span><b>#{selected.id} · {selectedDuration || "—"}</b><span className="small muted">{fmtTokens((selected.prompt_tokens || 0) + (selected.completion_tokens || 0))} tokens</span></div>
+                        <span className="muted">对比</span>
+                        <div><span className="small muted">另一次</span><b>#{compareRun.id} · {bDur ? fmtStepDuration(bDur) : "—"}</b><span className="small muted">{fmtTokens((compareRun.prompt_tokens || 0) + (compareRun.completion_tokens || 0))} tokens</span></div>
+                      </div>
+                      {Array.from({ length: total }).map((_, i) => {
+                        const a = aSteps[i]; const b = bSteps[i]
+                        const diff = (a?.status || "") !== (b?.status || "")
+                        return (
+                          <div className={`wf-compare-row${diff ? " diff" : ""}`} key={i}>
+                            <span className="wf-compare-step">{i + 1}. {a?.name || b?.name || `步骤 ${i + 1}`}</span>
+                            <span className={`wf-compare-cell status-${a?.status || "pending"}`}>{a ? (STEP_STATUS[a.status] || a.status) : "—"}{a?.duration_ms ? ` · ${fmtStepDuration(a.duration_ms)}` : ""}</span>
+                            <span className={`wf-compare-cell status-${b?.status || "pending"}`}>{b ? (STEP_STATUS[b.status] || b.status) : "—"}{b?.duration_ms ? ` · ${fmtStepDuration(b.duration_ms)}` : ""}</span>
+                          </div>
+                        )
+                      })}
+                      <div className="small muted wf-compare-note">当前总耗时 {aDur ? fmtStepDuration(aDur) : "—"}，对比运行总耗时 {bDur ? fmtStepDuration(bDur) : "—"}；高亮行表示两步状态不同。</div>
+                    </div>
+                  )
+                })()}
                 <div className="wf-timeline">
                   {(selected.steps || []).map((st) => {
                     const isWaiting = selected.status === "waiting" && st.index === waitingIndex
@@ -1736,6 +1808,13 @@ export function Workflows() {
                         </button>
                         {open && (
                           <div className="wf-step-result-body">
+                            {st.result && (
+                              <div className="wf-artifact-card">
+                                <span className="wf-artifact-tag">产物</span>
+                                <div className="wf-artifact-main"><b>{st.name || st.id} 输出</b><small>{st.result.length} 字符{st.task_id ? ` · 任务 ${st.task_id.slice(0, 8)}` : ""}</small></div>
+                                <button type="button" className="btn ghost small" onClick={() => { void navigator.clipboard?.writeText(st.result || "") }}>复制</button>
+                              </div>
+                            )}
                             {st.reused && <div className="wf-reused-note"><CheckCircle2 size={13} /> 这一步沿用上次运行的结果，没有重新执行，也不计入本次 Token 与费用。</div>}
                             {!st.reused && (st.model || stepDurMs > 0 || !!(st.prompt_tokens || st.completion_tokens || st.cost_micro)) && (
                               <div className="wf-step-metrics">

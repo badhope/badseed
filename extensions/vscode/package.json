@@ -1,0 +1,42 @@
+{
+  "name": "badseed-vscode",
+  "displayName": "Badseed",
+  "description": "轻量 Badseed 扩展壳：复用 badseed-cli app-server / acp 协议连接远程智能体，支持新建任务、会话列表与审批",
+  "version": "0.1.0",
+  "publisher": "badhope",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other", "Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "badseed.connect", "title": "Badseed: 连接（保存令牌并启动 app-server）" },
+      { "command": "badseed.newTask", "title": "Badseed: 新建任务" },
+      { "command": "badseed.sessions", "title": "Badseed: 查看会话列表" },
+      { "command": "badseed.cancelTask", "title": "Badseed: 取消当前任务" },
+      { "command": "badseed.disconnect", "title": "Badseed: 断开连接" }
+    ],
+    "configuration": {
+      "title": "Badseed",
+      "properties": {
+        "badseed.cliPath": {
+          "type": "string",
+          "default": "badseed-cli",
+          "description": "badseed-cli 可执行文件路径（需支持 app-server 子命令）"
+        },
+        "badseed.serverUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Badseed 服务地址；留空使用 BADSEED_URL 或默认 https://bs.badhope.top"
+        },
+        "badseed.permissionMode": {
+          "type": "string",
+          "enum": ["auto", "confirm", "plan"],
+          "default": "confirm",
+          "description": "新任务的执行模式；confirm 时需在通知里审批工具调用"
+        }
+      }
+    }
+  }
+}

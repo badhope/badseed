@@ -97,6 +97,31 @@ func (a *API) handleWorkspaceGitLog(w http.ResponseWriter, r *http.Request, u st
 	writeJSON(w, 200, map[string]any{"log": out})
 }
 
+func (a *API) handleWorkspaceGitGraph(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	commits, hasMore, err := workspace.GitGraph(root, limit, offset)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	branches, _ := workspace.GitBranchList(root)
+	if branches == nil {
+		branches = []string{}
+	}
+	if commits == nil {
+		commits = []workspace.GitGraphCommit{}
+	}
+	writeJSON(w, 200, map[string]any{
+		"commits": commits, "has_more": hasMore, "next_offset": offset + len(commits),
+		"branches": branches, "current_branch": workspace.GitBranchCurrent(root),
+	})
+}
+
 func (a *API) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request, u store.User) {
 	root, ok := a.requestWorkspaceRoot(w, r, u)
 	if !ok {
@@ -171,13 +196,22 @@ func (a *API) handleWorkspaceGitWorktree(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	if body.Action == "remove" {
+	if body.Action == "remove" || body.Action == "merge" || body.Action == "discard" {
 		rel := ".badseed/worktrees/" + strings.TrimSpace(body.Name)
 		if a.st.HasActiveAgentTaskInWorktree(u.ID, workdirForRoot(workspace.Root(a.cfg.DataDir, u.ID), root), rel) {
 			writeErr(w, 409, "有任务正在使用这个工作树，请先停止或等待任务结束")
 			return
 		}
-		msg, err := workspace.GitWorktreeRemove(root, body.Name)
+		var msg string
+		var err error
+		switch body.Action {
+		case "merge":
+			msg, err = workspace.GitWorktreeMerge(root, body.Name)
+		case "discard":
+			msg, err = workspace.GitWorktreeDiscard(root, body.Name)
+		default:
+			msg, err = workspace.GitWorktreeRemove(root, body.Name)
+		}
 		if err != nil {
 			writeErr(w, 400, err.Error())
 			return

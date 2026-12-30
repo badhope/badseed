@@ -293,7 +293,8 @@ type GitFileStatus = { path: string; index: string; worktree: string; label: str
 type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead: number; behind: number; files: GitFileStatus[]; clean: boolean; git_ok: boolean; sandbox: boolean }
 type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; pty?: boolean; cols?: number; rows?: number; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number; network?: string; limit_reason?: string }
 type LSPTool = { key: string; name: string; installed: boolean; path: string }
-type GitWorktree = { path: string; branch: string; head: string; main: boolean }
+type GitWorktree = { path: string; branch: string; head: string; main: boolean; status?: string; changed?: number; ahead?: number; behind?: number }
+type GitGraphCommit = { hash: string; short: string; parents: string[]; refs: string[]; author: string; date: string; subject: string }
 type SandboxStatus = {
   sandbox: boolean; strict: boolean; sandbox_mode: string
   cgroup: { available: boolean; backend: string; reason?: string }
@@ -413,6 +414,36 @@ function fileKind(f: WFile) {
   if (ext === "pdf") return "pdf"
   if (ext === "html" || ext === "htm") return "html"
   return f.preview ? "text" : "binary"
+}
+
+type FileTreeEntry = { type: "dir" | "file"; path: string; name: string; depth: number; file?: WFile }
+
+function buildFileTreeEntries(items: WFile[], collapsed: Set<string>): FileTreeEntry[] {
+  type Node = { dirs: Map<string, Node>; files: WFile[] }
+  const root: Node = { dirs: new Map(), files: [] }
+  for (const f of items) {
+    const parts = f.path.split("/").filter(Boolean)
+    let node = root
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i]
+      if (!node.dirs.has(seg)) node.dirs.set(seg, { dirs: new Map(), files: [] })
+      node = node.dirs.get(seg)!
+    }
+    node.files.push(f)
+  }
+  const out: FileTreeEntry[] = []
+  const walk = (node: Node, depth: number, prefix: string) => {
+    const dirNames = Array.from(node.dirs.keys()).sort((a, b) => a.localeCompare(b, "zh-CN"))
+    for (const d of dirNames) {
+      const path = prefix ? `${prefix}/${d}` : d
+      out.push({ type: "dir", path, name: d, depth })
+      if (!collapsed.has(path)) walk(node.dirs.get(d)!, depth + 1, path)
+    }
+    const sorted = [...node.files].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+    for (const f of sorted) out.push({ type: "file", path: f.path, name: f.name, depth, file: f })
+  }
+  walk(root, 0, "")
+  return out
 }
 
 /** 内置技能目录属于工作区基础设施，不当作任务产物展示。 */
@@ -537,6 +568,9 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [sessionId, setSessionId] = useState("")
   const [sessQ, setSessQ] = useState("")
   const [sessView, setSessView] = useState<"active" | "archived">("active")
+  const [batchSess, setBatchSess] = useState(false)
+  const [selectedSess, setSelectedSess] = useState<Set<string>>(() => new Set())
+  const [batchBusy, setBatchBusy] = useState(false)
   const [renamingSess, setRenamingSess] = useState("")
   const [renameVal, setRenameVal] = useState("")
   const [projects, setProjects] = useState<Project[]>([])
@@ -571,6 +605,12 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [versionsErr, setVersionsErr] = useState("")
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [files, setFiles] = useState<WFile[]>([])
+  const [fileSearch, setFileSearch] = useState("")
+  const [fileView, setFileView] = useState<"tree" | "flat">("tree")
+  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set())
+  const [fileHits, setFileHits] = useState<{ path: string; line?: number; snippet: string }[]>([])
+  const [fileHitsBusy, setFileHitsBusy] = useState(false)
+  const [fileHitsMsg, setFileHitsMsg] = useState("")
   const [workspaceSkills, setWorkspaceSkills] = useState<string[]>([])
   const [mention, setMention] = useState<{ kind: "@" | "$"; q: string } | null>(null)
   const [preview, setPreview] = useState<PreviewState | null>(null)
@@ -591,7 +631,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null)
   const previewImgRef = useRef<HTMLImageElement | null>(null)
   const [sending, setSending] = useState(false)
-  const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal" | "browser">("files")
+  const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal" | "browser" | "subagents">("files")
+  const [subDir, setSubDir] = useState<{ task: AgentTask; sub: AgentSubtask } | null>(null)
   const [rt, setRt] = useState<RuntimeInfo | null>(null)
   const [rtBusy, setRtBusy] = useState(false)
   const [rtMsg, setRtMsg] = useState("")
@@ -611,6 +652,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const [trashBusy, setTrashBusy] = useState("")
   const [trashErr, setTrashErr] = useState("")
   const [logText, setLogText] = useState("")
+  const [gitGraph, setGitGraph] = useState<GitGraphCommit[]>([])
+  const [gitGraphMore, setGitGraphMore] = useState(false)
+  const [gitGraphOffset, setGitGraphOffset] = useState(0)
+  const [gitGraphBranches, setGitGraphBranches] = useState<string[]>([])
+  const [gitGraphCurrent, setGitGraphCurrent] = useState("")
+  const [gitGraphBusy, setGitGraphBusy] = useState(false)
+  const [gitGraphErr, setGitGraphErr] = useState("")
   const [gitRemotes, setGitRemotes] = useState<GitRemoteInfo[]>([])
   const [gitRemoteName, setGitRemoteName] = useState("origin")
   const [gitBase, setGitBase] = useState("main")
@@ -860,6 +908,45 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     } catch (e: any) {
       setErr(e?.message || (next ? "归档失败" : "恢复失败"))
     }
+  }
+
+  function toggleSelectSess(id: string) {
+    setSelectedSess((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  }
+
+  async function batchPatchSess(payload: Record<string, unknown>, doneText: string) {
+    const ids = Array.from(selectedSess)
+    if (ids.length === 0) return
+    setBatchBusy(true); setErr(""); setNotice("")
+    try {
+      await Promise.all(ids.map((id) => api(`/api/sessions/${id}`, { method: "PATCH", body: JSON.stringify(payload) })))
+      setSelectedSess(new Set()); setBatchSess(false)
+      await Promise.all([loadSessions(sessQ, sessView, projectFilter), loadProjects()])
+      setNotice(`${doneText}（${ids.length} 个任务）`)
+    } catch (e: any) { setErr(e?.message || "批量操作失败") }
+    finally { setBatchBusy(false) }
+  }
+
+  async function batchMoveSess() {
+    const ids = Array.from(selectedSess)
+    if (ids.length === 0) return
+    const name = await uiPrompt({ title: `把 ${ids.length} 个任务移动到项目`, description: "输入项目名称；留空表示移出项目（未分组）", placeholder: "例如：Badseed", confirmText: "移动" })
+    if (name === null) return
+    const target = name.trim()
+    setBatchBusy(true); setErr(""); setNotice("")
+    try {
+      let pid = ""
+      if (target) {
+        const hit = projects.find((p) => p.name.toLowerCase() === target.toLowerCase())
+        if (hit) pid = hit.id
+        else { const d = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name: target }) }); pid = d.project.id }
+      }
+      await Promise.all(ids.map((id) => api(`/api/sessions/${id}`, { method: "PATCH", body: JSON.stringify({ project_id: pid }) })))
+      setSelectedSess(new Set()); setBatchSess(false)
+      await Promise.all([loadProjects(), loadSessions(sessQ, sessView, projectFilter)])
+      setNotice(target ? `已把 ${ids.length} 个任务移动到项目「${target}」` : `已把 ${ids.length} 个任务移出项目`)
+    } catch (e: any) { setErr(e?.message || "批量移动失败") }
+    finally { setBatchBusy(false) }
   }
 
   function startRenameSess(s: AgentSession) {
@@ -1483,12 +1570,6 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     finally { setDiscardBusy("") }
   }
 
-  async function removeRepoWorktree(name: string) {
-    if (!(await uiConfirm({ title: `移除工作树 ${name}？`, description: "工作树里未提交的改动会一并删除，已合并到主工作区的内容不受影响；对应分支也会清理。", confirmText: "移除工作树", danger: true }))) return
-    await gitPost("/api/workspace/git/worktree", { action: "remove", name }, "已移除工作树")
-    await loadTasks(sessionId)
-  }
-
   async function rollbackTask(id: string) {
     if (!(await uiConfirm({ title: "撤销这次任务的全部改动？", description: "会恢复这个任务对工作区文件的所有新增、修改和删除。", confirmText: "撤销改动", danger: true }))) return
     setErr("")
@@ -1817,14 +1898,15 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setGitCollabMsg(ok ? "已复制 PR/MR 链接" : "复制失败，请手动复制链接")
   }
 
-  async function openSideTab(tab: "files" | "preview" | "git" | "terminal" | "browser") {
+  async function openSideTab(tab: "files" | "preview" | "git" | "terminal" | "browser" | "subagents") {
     setSideTab(tab)
     setRtMsg("")
     setMobileExecOpen(false)
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches) setMobilePanelOpen(true)
     if (tab === "files") { await Promise.all([loadFiles(true), loadTrash()]); return }
     if (tab === "preview") return
-    if (tab === "git") await Promise.all([loadRuntime(), loadSites(), loadGitRemotes()])
+    if (tab === "subagents") { await loadTasks(sessionId); return }
+    if (tab === "git") await Promise.all([loadRuntime(), loadSites(), loadGitRemotes(), loadGitGraph(true)])
     else await loadRuntime()
   }
 
@@ -1863,6 +1945,90 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     } catch (e: any) {
       setLogText(e?.message || "读取提交记录失败")
     }
+  }
+
+  async function loadGitGraph(reset = true) {
+    setGitGraphBusy(true); setGitGraphErr("")
+    const offset = reset ? 0 : gitGraphOffset
+    try {
+      const d = await api<{ commits: GitGraphCommit[]; has_more: boolean; next_offset: number; branches?: string[]; current_branch?: string }>(`/api/workspace/git/graph?limit=12&offset=${offset}`)
+      const commits = d.commits || []
+      setGitGraph((prev) => (reset ? commits : [...prev, ...commits]))
+      setGitGraphMore(!!d.has_more); setGitGraphOffset(d.next_offset || offset + commits.length)
+      setGitGraphBranches(d.branches || []); setGitGraphCurrent(d.current_branch || "")
+    } catch (e: any) {
+      setGitGraphErr(e?.message || "读取提交图失败")
+      if (reset) { setGitGraph([]); setGitGraphMore(false); setGitGraphOffset(0) }
+    } finally { setGitGraphBusy(false) }
+  }
+
+  async function switchRepoBranch(name: string) {
+    if (!name || name === gitGraphCurrent || rtBusy) return
+    if (!(await uiConfirm({ title: `切换到分支 ${name}？`, description: "会切换主工作区当前分支；如果工作区有未提交改动，git 可能拒绝切换，请先提交或暂存。", confirmText: `切换到 ${name}` }))) return
+    setRtBusy(true); setRtMsg("")
+    try {
+      const d = await api<{ message?: string }>("/api/workspace/git/branch", { method: "POST", body: JSON.stringify({ action: "switch", name }) })
+      setRtMsg(d.message || `已切换到分支 ${name}`)
+      await loadRuntime(); await loadGitGraph(true); void loadGitRemotes()
+    } catch (e: any) { setRtMsg(e?.message || "切换分支失败") }
+    finally { setRtBusy(false) }
+  }
+
+  async function worktreeAction(name: string, action: "merge" | "remove" | "discard") {
+    if (rtBusy) return
+    const conf = action === "merge"
+      ? { title: `合并工作树 ${name}？`, description: "会把工作树里的改动提交并合并回主工作区当前分支；主工作区未提交的改动会先自动提交，发生冲突会自动中止。", confirmText: "合并到主工作区", danger: false }
+      : action === "discard"
+        ? { title: `丢弃工作树 ${name}？`, description: "会强制移除工作树目录并删除对应分支，工作树里未合并的改动将无法恢复；主工作区不受影响。", confirmText: "丢弃工作树", danger: true }
+        : { title: `移除工作树 ${name}？`, description: "会移除工作树目录；未提交的改动会一并删除（普通工作树保留分支，自包含克隆工作树同时清理分支）。", confirmText: "移除工作树", danger: true }
+    if (!(await uiConfirm(conf))) return
+    setRtBusy(true); setRtMsg(""); setErr("")
+    try {
+      const d = await api<{ message?: string }>("/api/workspace/git/worktree", { method: "POST", body: JSON.stringify({ action, name }) })
+      setRtMsg(d.message || "操作完成")
+      await Promise.all([loadRuntime(), loadGitGraph(true), loadTasks(sessionId)])
+      if (sideTab === "git") void loadGitRemotes()
+    } catch (e: any) { setErr(e?.message || "工作树操作失败") }
+    finally { setRtBusy(false) }
+  }
+
+  async function openWorktreeInTerminal(name: string) {
+    if (rtBusy) return
+    setRtBusy(true); setRtMsg(""); setErr("")
+    try {
+      await api("/api/workspace/terminals", { method: "POST", body: JSON.stringify({ command: `cd .badseed/worktrees/${name} && pwd && exec sh` }) })
+      setRtMsg(`已在主工作区终端打开工作树 ${name}`)
+      setSideTab("terminal")
+      await loadRuntime()
+    } catch (e: any) { setErr(e?.message || "打开工作树终端失败") }
+    finally { setRtBusy(false) }
+  }
+
+  async function searchFileContent() {
+    const q = fileSearch.trim()
+    if (!q) { setFileHits([]); setFileHitsMsg(""); return }
+    setFileHitsBusy(true); setFileHitsMsg("")
+    try {
+      const d = await api<{ results?: { path: string; line?: number; start_line?: number; snippet?: string }[] }>(`/api/code-index/search?q=${encodeURIComponent(q)}&limit=12&mode=keyword`)
+      const hits = (d.results || []).map((r) => ({ path: r.path, line: r.line || r.start_line, snippet: (r.snippet || "").trim().slice(0, 180) }))
+      setFileHits(hits)
+      if (hits.length === 0) setFileHitsMsg("内容中没有匹配结果；可以按文件名搜索或换个关键词。")
+    } catch (e: any) {
+      setFileHits([]); setFileHitsMsg(e?.message || "内容搜索失败（可先让工作区构建代码索引）")
+    } finally { setFileHitsBusy(false) }
+  }
+
+  function toggleDir(path: string) {
+    setCollapsedDirs((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next })
+  }
+
+  function onFileListKey(e: React.KeyboardEvent, path?: string) {
+    const list = Array.from(document.querySelectorAll<HTMLElement>(".agent-file-list .agent-file-main, .agent-file-list .agent-tree-dir"))
+    const idx = list.indexOf(e.currentTarget as HTMLElement)
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); const next = list[idx + (e.key === "ArrowDown" ? 1 : -1)]; if (next) next.focus()
+    } else if (e.key === "ArrowRight" && path && collapsedDirs.has(path)) { e.preventDefault(); toggleDir(path) }
+    else if (e.key === "ArrowLeft" && path && !collapsedDirs.has(path)) { e.preventDefault(); toggleDir(path) }
   }
 
   async function startTerminal() {
@@ -2035,6 +2201,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     )
   }
 
+  const subagentEntries = tasks.flatMap((t) => (t.subtasks || []).map((sub) => ({ task: t, sub })))
+
   return (
     <div className="agent">
       <div className="agent-head">
@@ -2113,11 +2281,39 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           <div className="agent-side-filter" role="tablist" aria-label="任务范围">
             <button type="button" className={sessView === "active" ? "on" : ""} onClick={() => setSessView("active")}>任务</button>
             <button type="button" className={sessView === "archived" ? "on" : ""} onClick={() => setSessView("archived")}>已归档</button>
+            <button type="button" className="agent-batch-toggle" onClick={() => { setBatchSess((v) => !v); setSelectedSess(new Set()) }} title="批量归档、恢复或移动任务">{batchSess ? "完成" : "批量管理"}</button>
           </div>
+          {batchSess && (
+            <div className="agent-batch-bar" role="group" aria-label="批量会话管理">
+              <label className="agent-batch-all">
+                <input
+                  type="checkbox"
+                  checked={sessions.length > 0 && sessions.every((x) => selectedSess.has(x.session_id))}
+                  onChange={(e) => setSelectedSess(e.target.checked ? new Set(sessions.map((x) => x.session_id)) : new Set())}
+                />
+                <span>全选</span>
+              </label>
+              <span className="small muted">已选 {selectedSess.size} 个</span>
+              <div className="agent-batch-ops">
+                <button type="button" className="btn small" disabled={batchBusy || selectedSess.size === 0} onClick={() => void batchPatchSess({ archived: true }, "已归档")}>{batchBusy ? "处理中…" : "归档"}</button>
+                <button type="button" className="btn small ghost" disabled={batchBusy || selectedSess.size === 0} onClick={() => void batchPatchSess({ archived: false }, "已恢复")}>恢复</button>
+                <button type="button" className="btn small ghost" disabled={batchBusy || selectedSess.size === 0} onClick={() => void batchMoveSess()}>移到项目</button>
+              </div>
+            </div>
+          )}
           <div className="agent-sess-scroll">
             {sessions.length === 0 && <div className="empty">{sessView === "archived" ? (sessQ ? "没有匹配的已归档任务" : "还没有归档的任务") : (sessQ ? "没有匹配的任务" : "还没有任务。\n在右侧写下要做的事开始。")}</div>}
             {pagedSessions.visible.map((s) => (
               <div key={s.session_id} className={`agent-sess ${sessionId === s.session_id ? "on" : ""}`}>
+                {batchSess && (
+                  <input
+                    type="checkbox"
+                    className="agent-sess-check"
+                    checked={selectedSess.has(s.session_id)}
+                    onChange={() => toggleSelectSess(s.session_id)}
+                    aria-label={`选择任务 ${s.title || s.prompt.slice(0, 20)}`}
+                  />
+                )}
                 {renamingSess === s.session_id ? (
                   <input
                     className="agent-sess-rename"
@@ -2261,6 +2457,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                                   {subRounds ? ` · ${subRounds}` : ""}
                                   {(sub.prompt_tokens || sub.completion_tokens) ? ` · tokens ${sub.prompt_tokens || 0}/${sub.completion_tokens || 0}` : ""}
                                 </span>
+                                <button className="btn small ghost" onClick={() => setSubDir({ task: t, sub })}>事件与结果</button>
                                 {subActive && (
                                   <button className="btn small ghost" disabled={cancelingSubtask === sub.id} onClick={() => void cancelSubtask(t.id, sub.id)}>
                                     {cancelingSubtask === sub.id ? "取消中…" : "取消"}
@@ -2649,6 +2846,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <button className={sideTab === "git" ? "on" : ""} onClick={() => void openSideTab("git")}>仓库</button>
               <button className={sideTab === "terminal" ? "on" : ""} onClick={() => void openSideTab("terminal")}>终端</button>
               <button className={sideTab === "browser" ? "on" : ""} onClick={() => void openSideTab("browser")} title="内置浏览器截图与站点白名单"><IconGlobe size={12} /> 浏览器</button>
+              <button className={sideTab === "subagents" ? "on" : ""} onClick={() => void openSideTab("subagents")} title="并行子智能体目录">子智能体{subagentEntries.length > 0 ? ` ${subagentEntries.length}` : ""}</button>
             </div>
             <div className="row">
               {sideTab === "files" && (
@@ -2662,20 +2860,24 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   else if (preview?.kind === "live") setLiveTick((t) => t + 1)
                   else void loadFiles(true)
                 }
-                else if (sideTab === "git") void Promise.all([loadRuntime(), loadSites(), loadGitRemotes()])
+                else if (sideTab === "git") void Promise.all([loadRuntime(), loadSites(), loadGitRemotes(), loadGitGraph(true)])
                 else void loadRuntime()
               }} title="刷新" aria-label="刷新产物或仓库"><IconRefresh size={13} /></button>
             </div>
           </div>
           {sideTab === "files" && (
             <div className="agent-files-pane">
-              <div className="agent-file-list">
-                {files.length === 0 && <div className="empty">工作区还是空的。<br />任务生成的代码、文档和页面会出现在这里。</div>}
-                {visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith("."))).map((f) => {
+              {(() => {
+                const allFiles = visibleFiles.filter((f) => !f.is_dir && !f.path.split("/").some((p) => p.startsWith(".")))
+                const q = fileSearch.trim().toLowerCase()
+                const filtered = q ? allFiles.filter((f) => f.path.toLowerCase().includes(q)) : allFiles
+                const treeRows = fileView === "tree" ? buildFileTreeEntries(filtered, collapsedDirs) : []
+                const flatRows = filtered
+                const renderFileRow = (f: WFile) => {
                   const kind = fileKind(f)
                   return (
                     <div className={`agent-file ${preview?.path === f.path ? "on" : ""}`} key={f.path}>
-                      <button className="agent-file-main" onClick={() => void openPreview(f)} title={`${f.path} · ${fmtSize(f.size)}（点击预览）`}>
+                      <button type="button" className="agent-file-main" onClick={() => void openPreview(f)} onKeyDown={(e) => onFileListKey(e)} title={`${f.path} · ${fmtSize(f.size)}（点击预览）`}>
                         <span className="agent-file-top">
                           <span className="agent-file-name">{f.name}</span>
                           {kind === "html" && <span className="agent-file-kind">HTML</span>}
@@ -2690,8 +2892,60 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                       <button type="button" className="agent-file-dl agent-file-del" onClick={() => void deleteWorkspaceFile(f)} title="移入最近删除" aria-label={`删除 ${f.path}`}><IconTrash size={13} /></button>
                     </div>
                   )
-                })}
-              </div>
+                }
+                return (
+                  <>
+                    <div className="agent-file-tools">
+                      <div className="wf-search-box agent-file-search">
+                        <IconSearch size={13} aria-hidden="true" />
+                        <input
+                          className="input"
+                          value={fileSearch}
+                          onChange={(e) => { setFileSearch(e.target.value); if (!e.target.value.trim()) { setFileHits([]); setFileHitsMsg("") } }}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void searchFileContent() } }}
+                          placeholder="搜索文件名，回车搜内容…"
+                          aria-label="搜索工作区文件与内容"
+                        />
+                      </div>
+                      <button type="button" className="btn ghost small" disabled={fileHitsBusy} onClick={() => void searchFileContent()} title="按文件内容搜索（使用代码索引）">{fileHitsBusy ? "搜索中…" : "搜内容"}</button>
+                      <button type="button" className="btn ghost small" onClick={() => setFileView((v) => (v === "tree" ? "flat" : "tree"))} title={fileView === "tree" ? "切换为平铺列表" : "切换为目录树"}>{fileView === "tree" ? "平铺" : "目录"}</button>
+                    </div>
+                    {(fileHitsMsg || fileHits.length > 0) && (
+                      <div className="agent-file-hits" aria-label="内容搜索结果">
+                        <div className="agent-file-hits-head"><b>内容匹配</b><span className="small muted">{fileHitsBusy ? "搜索中…" : `${fileHits.length} 条`}</span><button type="button" className="btn ghost small" onClick={() => { setFileHits([]); setFileHitsMsg("") }}>清除</button></div>
+                        {fileHitsMsg && <div className="small muted">{fileHitsMsg}</div>}
+                        {fileHits.map((h, i) => (
+                          <button type="button" className="agent-file-hit" key={`${h.path}:${h.line || 0}:${i}`} onClick={() => { const target = allFiles.find((f) => f.path === h.path) || { path: h.path, name: h.path.split("/").pop() || h.path, is_dir: false, size: 0, mod_time: 0, preview: true } as WFile; void openPreview(target) }}>
+                            <span className="agent-file-hit-path">{h.path}{h.line ? `:${h.line}` : ""}</span>
+                            <span className="agent-file-hit-snippet">{h.snippet || "（无摘要）"}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {files.length === 0 && <div className="empty">工作区还是空的。<br />任务生成的代码、文档和页面会出现在这里。</div>}
+                    {files.length > 0 && filtered.length === 0 && <div className="small muted agent-file-none">没有匹配「{fileSearch}」的文件；按回车或点「搜内容」可搜索文件内容。</div>}
+                    {fileView === "tree" ? treeRows.map((en) => en.type === "dir" ? (
+                      <button
+                        type="button"
+                        key={"dir:" + en.path}
+                        className="agent-tree-dir"
+                        style={{ paddingLeft: 6 + en.depth * 14 }}
+                        aria-expanded={!collapsedDirs.has(en.path)}
+                        onClick={() => toggleDir(en.path)}
+                        onKeyDown={(e) => onFileListKey(e, en.path)}
+                        title={en.path}
+                      >
+                        <span className="agent-tree-caret" aria-hidden="true">{collapsedDirs.has(en.path) ? "▸" : "▾"}</span>
+                        <IconFolder size={13} aria-hidden="true" />
+                        <span className="agent-tree-name">{en.name}</span>
+                        <span className="small muted">{filtered.filter((f) => f.path.startsWith(en.path + "/")).length}</span>
+                      </button>
+                    ) : (
+                      <div className="agent-tree-file" key={en.path} style={{ paddingLeft: en.depth * 14 }}>{renderFileRow(en.file!)}</div>
+                    )) : flatRows.map((f) => renderFileRow(f))}
+                  </>
+                )
+              })()}
               <div className="agent-trash">
                 <button type="button" className="agent-trash-toggle" aria-expanded={trashOpen} onClick={() => { const next = !trashOpen; setTrashOpen(next); if (next) void loadTrash() }}>
                   <span><IconTrash size={12} /> 最近删除{trash.length > 0 ? `（${trash.length}）` : ""}</span>
@@ -2872,21 +3126,67 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     {rt.sandbox_policy?.network === "proxy" && rt.resources && (!rt.resources.proxy.available || !rt.resources.proxy.socat) && <span className="badge" style={{ color: "var(--danger)" }} title={rt.resources.proxy.reason || "白名单代理暂不可用，proxy 模式下命令会被拒绝"}>代理不可用</span>}
                     {rt.browser && <span className={`badge${rt.browser.available ? " accent" : ""}`} title={rt.browser.error || "内置 Playwright MCP：智能体可真实打开网页、点击并截图验收"}>浏览器 {rt.browser.available ? "可用" : "未安装"}</span>}
                   </div>
-                  {(rt.worktrees || []).filter((w) => !w.main).length > 0 && (
-                    <div className="repo-worktrees">
-                      <div className="small muted repo-wt-title">工作树（{rt.worktrees!.filter((w) => !w.main).length}）</div>
-                      {rt.worktrees!.filter((w) => !w.main).map((w) => {
+                  <div className="repo-graph">
+                    <div className="repo-graph-head">
+                      <span className="repo-section-title">提交图</span>
+                      <span className="small muted">当前 {gitGraphCurrent || rt.git.branch || "main"}</span>
+                      <button className="btn ghost small" disabled={gitGraphBusy} onClick={() => void loadGitGraph(true)} title="刷新提交图与分支">{gitGraphBusy ? "读取中…" : "刷新"}</button>
+                    </div>
+                    {gitGraphBranches.length > 0 && (
+                      <div className="repo-branch-chips" role="group" aria-label="切换分支">
+                        {gitGraphBranches.map((b) => (
+                          <button key={b} type="button" className={`repo-branch-chip${b === (gitGraphCurrent || rt.git.branch) ? " on" : ""}`} disabled={rtBusy || b === (gitGraphCurrent || rt.git.branch)} onClick={() => void switchRepoBranch(b)} title={b === (gitGraphCurrent || rt.git.branch) ? "当前分支" : `切换到分支 ${b}`}>{b}</button>
+                        ))}
+                      </div>
+                    )}
+                    {gitGraphErr && <div className="small repo-err">{gitGraphErr}</div>}
+                    {!gitGraphBusy && !gitGraphErr && gitGraph.length === 0 && <div className="small muted repo-graph-empty">还没有提交记录。提交一次改动后，这里会出现提交图和分支引用。</div>}
+                    {gitGraph.length > 0 && (
+                      <div className="repo-graph-list">
+                        {gitGraph.map((c) => (
+                          <div className={`repo-graph-row${c.parents.length > 1 ? " merge" : ""}`} key={c.hash}>
+                            <span className="repo-graph-node" aria-hidden="true"><i /></span>
+                            <div className="repo-graph-main">
+                              <div className="repo-graph-subject">
+                                {c.refs.map((r) => <span key={r} className={`repo-ref-tag${r.includes("HEAD") ? " head" : ""}`}>{r.replace("HEAD -> ", "")}</span>)}
+                                <span>{c.subject}</span>
+                              </div>
+                              <div className="small muted repo-graph-meta">{c.author} · {c.date} · <code>{c.short}</code>{c.parents.length > 1 ? " · 合并提交" : ""}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {gitGraphMore && <button className="btn ghost small" disabled={gitGraphBusy} onClick={() => void loadGitGraph(false)}>{gitGraphBusy ? "加载中…" : "加载更多提交"}</button>}
+                  </div>
+                  <div className="repo-worktrees">
+                    <div className="repo-graph-head"><span className="repo-section-title">工作树</span><span className="small muted">{(rt.worktrees || []).filter((w) => !w.main).length} 个独立工作树</span></div>
+                    {(rt.worktrees || []).filter((w) => !w.main).length === 0 ? (
+                      <div className="small muted repo-graph-empty">还没有独立工作树。在下方输入名称并点「工作树」即可创建；并行任务也会自动创建独立工作树。</div>
+                    ) : (
+                      (rt.worktrees || []).filter((w) => !w.main).map((w) => {
                         const name = w.path.replace(/^\.badseed\/worktrees\//, "")
+                        const statusLabel = w.status === "dirty" ? `${w.changed || 1} 项改动` : w.status === "missing" ? "目录缺失" : "干净"
                         return (
                           <div className="repo-worktree-row" key={w.path}>
-                            <span className="repo-wt-name" title={w.path}>{name}</span>
-                            <span className="small muted repo-wt-branch" title={w.branch}>{w.branch}</span>
-                            <button className="btn ghost small" disabled={rtBusy} onClick={() => void removeRepoWorktree(name)} title="移除这个工作树">移除</button>
+                            <div className="repo-wt-main">
+                              <span className="repo-wt-name" title={w.path}>{name}</span>
+                              <span className="small muted repo-wt-branch" title={w.branch}>{w.branch}</span>
+                              <span className={`badge${w.status === "dirty" ? " accent" : ""}`}>{statusLabel}</span>
+                              {(w.ahead || 0) > 0 && <span className="badge" title="相对主分支的新提交">领先 {w.ahead}</span>}
+                              {(w.behind || 0) > 0 && <span className="badge" title="落后主分支的提交">落后 {w.behind}</span>}
+                            </div>
+                            <div className="repo-wt-actions">
+                              <button className="btn small" disabled={rtBusy} onClick={() => void worktreeAction(name, "merge")} title="提交并合并回主工作区当前分支">合并</button>
+                              <button className="btn ghost small" disabled={rtBusy} onClick={() => void openWorktreeInTerminal(name)} title="在主工作区的终端里打开这个工作树">在主工作区打开</button>
+                              <button className="btn ghost small" disabled={rtBusy} onClick={() => void worktreeAction(name, "remove")} title="移除工作树目录">移除</button>
+                              <button className="btn ghost small repo-danger" disabled={rtBusy} onClick={() => void worktreeAction(name, "discard")} title="丢弃工作树并删除分支">丢弃</button>
+                            </div>
                           </div>
                         )
-                      })}
-                    </div>
-                  )}
+                      })
+                    )}
+                  </div>
                   {rt.git.files.length > 0 && (
                     <div className="repo-files">
                       {rt.git.files.map((f) => (
@@ -3097,8 +3397,65 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <BrowserPanel />
             </div>
           )}
+          {sideTab === "subagents" && (
+            <div className="agent-pane subagent-pane">
+              <div className="repo-graph-head"><span className="repo-section-title">子智能体目录</span><span className="small muted">{subagentEntries.length} 个子任务</span><button className="btn ghost small" onClick={() => void loadTasks(sessionId)}>刷新</button></div>
+              {subagentEntries.length === 0 ? (
+                <div className="empty">还没有并行子智能体。<br />主智能体在复杂任务中会通过 task 工具拆出并行子任务；这里会列出角色、状态、轮次、token 用量与结果。</div>
+              ) : subagentEntries.map(({ task, sub }) => (
+                <button type="button" className={`subagent-dir-row ${sub.status}`} key={sub.id} onClick={() => setSubDir({ task, sub })}>
+                  <span className="agent-subtask-dot" aria-hidden="true" />
+                  <span className="subagent-dir-main">
+                    <b>{sub.description || "子任务"}</b>
+                    <span className="small muted">{sub.mode === "write" ? "可写角色" : "只读角色"}{sub.model_name ? ` · ${sub.model_name}` : ""} · 轮次 {sub.rounds || 0}{sub.max_rounds ? `/${sub.max_rounds}` : ""} · tokens {(sub.prompt_tokens || 0) + (sub.completion_tokens || 0)}</span>
+                    <span className="small muted">所属任务：{task.prompt.slice(0, 42)}{task.prompt.length > 42 ? "…" : ""}</span>
+                  </span>
+                  <span className={`agent-status ${sub.status}`}>{STATUS_LABEL[sub.status] || sub.status}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </aside>
       </div>
+      {subDir && (
+        <div className="subagent-modal-mask" role="button" tabIndex={-1} aria-label="关闭子智能体详情" onClick={(e) => { if (e.target === e.currentTarget) setSubDir(null) }} onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setSubDir(null) }}>
+          <div className="subagent-modal" role="dialog" aria-modal="true" aria-label="子智能体详情">
+            <div className="subagent-modal-head">
+              <div className="subagent-modal-title">
+                <span className="agent-subtask-dot" aria-hidden="true" />
+                <b>{subDir.sub.description || "子任务"}</b>
+                <span className={`agent-status ${subDir.sub.status}`}>{STATUS_LABEL[subDir.sub.status] || subDir.sub.status}</span>
+              </div>
+              <button type="button" className="btn ghost small" onClick={() => setSubDir(null)} aria-label="关闭子智能体详情"><IconClose size={14} /></button>
+            </div>
+            <div className="subagent-meta-grid">
+              <div><span className="muted">角色</span><b>{subDir.sub.mode === "write" ? "可写子智能体" : "只读子智能体"}</b></div>
+              <div><span className="muted">模型</span><b>{subDir.sub.model_name || subDir.sub.model || "自动"}</b></div>
+              <div><span className="muted">轮次</span><b>{subDir.sub.rounds || 0}{subDir.sub.max_rounds ? ` / ${subDir.sub.max_rounds}` : ""}</b></div>
+              <div><span className="muted">Tokens</span><b>输入 {subDir.sub.prompt_tokens || 0} · 输出 {subDir.sub.completion_tokens || 0}</b></div>
+              <div><span className="muted">创建</span><b>{subDir.sub.created_at ? new Date(subDir.sub.created_at * 1000).toLocaleString("zh-CN") : "—"}</b></div>
+              <div><span className="muted">结束</span><b>{subDir.sub.finished_at ? new Date(subDir.sub.finished_at * 1000).toLocaleString("zh-CN") : "进行中"}</b></div>
+            </div>
+            {subDir.sub.error && <pre className="agent-subtask-out error">{subDir.sub.error}</pre>}
+            <div className="subagent-section-title">结果</div>
+            <pre className="agent-subtask-out">{subDir.sub.result || (subDir.sub.status === "queued" || subDir.sub.status === "running" ? "子智能体仍在执行中，完成后会在这里显示结果。" : "没有返回文本结果。")}</pre>
+            <div className="subagent-section-title">事件（来自所属任务持久化记录）</div>
+            {(() => {
+              const evs = (subDir.task.events || []).filter((ev) => ev.name === "task" || (subDir.sub.description && (ev.summary || "").includes(subDir.sub.description)) || (ev.input || "").includes(subDir.sub.id))
+              return evs.length === 0 ? <div className="small muted">没有匹配到独立的子智能体事件；子智能体的调用记录在所属任务的 task 工具事件中，结果以上方为准。</div> : evs.slice(-12).map((ev) => (
+                <div className={`subagent-ev ${ev.status}`} key={ev.id}>
+                  <div className="small"><b>{TOOL_LABEL[ev.name] || ev.name}</b> · {ev.summary} <span className="muted">{ev.status}</span></div>
+                  {ev.output && <pre className="agent-subtask-out">{ev.output}</pre>}
+                </div>
+              ))
+            })()}
+            <div className="subagent-modal-foot">
+              <button type="button" className="btn small" onClick={() => { setSubDir(null); void cancelSubtask(subDir.task.id, subDir.sub.id) }} disabled={!(subDir.sub.status === "queued" || subDir.sub.status === "running") || cancelingSubtask === subDir.sub.id}>{cancelingSubtask === subDir.sub.id ? "取消中…" : "取消子智能体"}</button>
+              <button type="button" className="btn small" onClick={() => setSubDir(null)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

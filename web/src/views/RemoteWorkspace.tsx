@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
-import { AlertTriangle, ArrowLeft, Check, Download, ExternalLink, FileText, Folder, Lock, Pencil, Plus, RefreshCw, Server, Terminal, Trash2, Upload } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Check, Download, ExternalLink, FileText, Folder, Lock, Pencil, Plus, QrCode, RefreshCw, Server, Smartphone, Terminal, Trash2, Upload, Wifi, WifiOff } from "lucide-react"
+import QRCode from "qrcode"
 import { api, ApiError } from "../api"
 import { uiConfirm } from "../components/DialogHost"
 import PtyTerminal from "../components/PtyTerminal"
@@ -166,6 +167,12 @@ export function RemoteWorkspace() {
     try { return localStorage.getItem("bs_remote_project") || "" } catch { return "" }
   })
 
+  const [health, setHealth] = useState<{ ok: boolean; ms: number; at: number } | null>(null)
+  const [pairing, setPairing] = useState<{ token: string; code: string; workspace: string; status: string; device_name?: string; expires_at: number } | null>(null)
+  const [pairingQr, setPairingQr] = useState("")
+  const [pairingBusy, setPairingBusy] = useState(false)
+  const [pairingErr, setPairingErr] = useState("")
+
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState("")
   const [form, setForm] = useState<ConnForm>(EMPTY_FORM)
@@ -204,6 +211,22 @@ export function RemoteWorkspace() {
   const [remoteTermBusy, setRemoteTermBusy] = useState(false)
   const [remoteTermErr, setRemoteTermErr] = useState("")
   const termStopRef = useRef<{ projectId: string; id: string } | null>(null)
+
+  const measureHealth = useCallback(async () => {
+    const t0 = performance.now()
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" })
+      setHealth({ ok: r.ok, ms: Math.round(performance.now() - t0), at: Math.floor(Date.now() / 1000) })
+    } catch {
+      setHealth({ ok: false, ms: Math.round(performance.now() - t0), at: Math.floor(Date.now() / 1000) })
+    }
+  }, [])
+
+  useEffect(() => {
+    void measureHealth()
+    const t = window.setInterval(() => { void measureHealth() }, 15000)
+    return () => window.clearInterval(t)
+  }, [measureHealth])
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -680,6 +703,50 @@ export function RemoteWorkspace() {
     setPreviewUrl(`/api/projects/${selectedProject.id}/remote/preview/${port}/`)
   }
 
+  const pairPollToken = pairing?.token || ""
+  const pairPollStatus = pairing?.status || ""
+  useEffect(() => {
+    if (!pairPollToken || pairPollStatus === "approved" || pairPollStatus === "rejected") return
+    const token = pairPollToken
+    const t = window.setInterval(async () => {
+      try {
+        const d = await api<{ pairing: { token: string; code: string; workspace: string; status: string; device_name?: string; expires_at: number } }>(`/api/remote/pairing/${encodeURIComponent(token)}`)
+        setPairing((prev) => (prev && prev.token === token ? { ...prev, ...d.pairing } : prev))
+      } catch (e: unknown) {
+        setPairing((prev) => (prev && prev.token === token ? { ...prev, status: "expired" } : prev))
+        setPairingErr(errText(e))
+      }
+    }, 2000)
+    return () => window.clearInterval(t)
+  }, [pairPollToken, pairPollStatus])
+
+  const currentWorkspaceLabel = selectedProject
+    ? `${selectedProject.name}${selectedProject.remote_root ? " · " + selectedProject.remote_root : ""}`
+    : "主工作区"
+
+  const startPairing = async () => {
+    setPairingBusy(true); setPairingErr(""); setPairingQr("")
+    try {
+      const d = await api<{ pairing: { token: string; code: string; workspace: string; status: string; expires_at: number } }>("/api/remote/pairing", { method: "POST", body: JSON.stringify({ workspace: currentWorkspaceLabel }) })
+      setPairing(d.pairing)
+      const url = `${window.location.origin}/remote?pair=${encodeURIComponent(d.pairing.token)}`
+      const qr = await QRCode.toDataURL(url, { margin: 1, width: 320, errorCorrectionLevel: "M", color: { dark: "#111827", light: "#ffffff" } })
+      setPairingQr(qr)
+    } catch (e: unknown) { setPairingErr(errText(e)) }
+    finally { setPairingBusy(false) }
+  }
+
+  const decidePairing = async (action: "approve" | "reject") => {
+    if (!pairing) return
+    setPairingBusy(true); setPairingErr("")
+    try {
+      const d = await api<{ pairing: { token: string; code: string; workspace: string; status: string; device_name?: string; expires_at: number } }>(`/api/remote/pairing/${encodeURIComponent(pairing.token)}/${action}`, { method: "POST", body: "{}" })
+      if (action === "reject") { setPairing(null); setPairingQr(""); setNotice("已拒绝本次移动远控连接") }
+      else { setPairing((prev) => (prev ? { ...prev, ...d.pairing } : prev)); setNotice("已允许移动设备连接") }
+    } catch (e: unknown) { setPairingErr(errText(e)) }
+    finally { setPairingBusy(false) }
+  }
+
   return (
     <div className="page remote-wrap">
       <div className="page-col remote-col">
@@ -689,6 +756,52 @@ export function RemoteWorkspace() {
             <p className="lead">通过 SSH 把远程服务器目录接入项目：加密托管凭据、固定主机指纹、SFTP 文件同步、远程命令与端口预览；拉取到本地后，现有索引、检索和智能体会话直接复用。</p>
           </div>
           <div className="remote-intro-badge"><Lock size={14} /> SSH 指纹校验 · 凭据加密</div>
+        </div>
+
+        <div className="card remote-control-card">
+          <div className="card-head">
+            <h3>移动远控</h3>
+            <div className="remote-pair-health" aria-label="连接健康">
+              <span className={`pill ${health ? (health.ok ? "ok" : "bad") : ""}`}>{health ? (health.ok ? <><Wifi size={11} /> 在线 · {health.ms} ms</> : <><WifiOff size={11} /> 离线</>) : "检测中…"}</span>
+              <span className="pill" title={currentWorkspaceLabel}>当前目录：{currentWorkspaceLabel}</span>
+            </div>
+          </div>
+          <p className="small muted">手机扫码后选择这台电脑并发起绑定请求，电脑端点击「允许连接」才会建立远控；配对令牌 10 分钟有效，仅保存在内存中。</p>
+          {pairingErr && <div className="error-bar" role="alert">{pairingErr}</div>}
+          {!pairing && (
+            <div className="remote-pair-qr-actions">
+              <button type="button" className="btn primary" disabled={pairingBusy} onClick={() => void startPairing()}><QrCode size={14} /> {pairingBusy ? "正在生成…" : "生成扫码配对"}</button>
+              <button type="button" className="btn ghost" onClick={() => void measureHealth()}><RefreshCw size={13} /> 重新测速</button>
+            </div>
+          )}
+          {pairing && (
+            <div className="remote-pair-qr">
+              {pairingQr ? <img src={pairingQr} alt="移动远控配对二维码" /> : <div className="remote-pair-icon"><QrCode size={22} /></div>}
+              <div className="remote-pair-qr-info">
+                {pairing.status === "waiting" && <><b>等待手机扫码</b><span className="muted">用手机扫码，或在已登录同一账号的手机打开配对链接。</span></>}
+                {pairing.status === "requested" && <><b><Smartphone size={13} /> 手机请求连接</b><span className="muted">设备：{pairing.device_name || "移动设备"} · 工作区：{pairing.workspace}</span></>}
+                {pairing.status === "approved" && <><b><Check size={13} /> 已允许连接</b><span className="muted">设备 {pairing.device_name || "移动设备"} 已可在手机上进入任务首页并继续会话。</span></>}
+                {pairing.status === "expired" && <><b>二维码已过期</b><span className="muted">请重新生成扫码配对。</span></>}
+                <span className="remote-pair-qr-code" aria-label="配对码">{pairing.code}</span>
+                <span className="small muted">有效期至 {new Date(pairing.expires_at * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</span>
+                {pairing.status === "requested" && (
+                  <div className="remote-pair-request">
+                    手机正在请求绑定到「{pairing.workspace}」。
+                    <div className="row">
+                      <button type="button" className="btn small primary" disabled={pairingBusy} onClick={() => void decidePairing("approve")}>允许连接</button>
+                      <button type="button" className="btn small ghost" disabled={pairingBusy} onClick={() => void decidePairing("reject")}>拒绝</button>
+                    </div>
+                  </div>
+                )}
+                <div className="remote-pair-qr-actions">
+                  {pairing.status !== "approved" && (
+                    <button type="button" className="btn small" disabled={pairingBusy} onClick={() => void startPairing()}><RefreshCw size={12} /> 重新生成</button>
+                  )}
+                  <button type="button" className="btn small ghost" disabled={pairingBusy} onClick={() => void decidePairing("reject")}>{pairing.status === "approved" ? "断开并作废" : "取消"}</button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {pageError && <div className="error-bar remote-gap" role="alert">{pageError}</div>}

@@ -16,6 +16,10 @@ import (
 type BrowserPolicy struct {
 	WhitelistOnly bool     `json:"whitelist_only"`
 	AllowedHosts  []string `json:"allowed_hosts"`
+	// DeepEnabled 控制浏览器深度能力（点击流审计/回放、下载管理、多标签审计），默认关闭，需显式开启。
+	DeepEnabled bool `json:"deep_enabled"`
+	// IsolateTabs 开启后按工作区隔离浏览器产物与下载目录，并在审计事件中记录标签操作。
+	IsolateTabs bool `json:"isolate_tabs"`
 }
 
 var ErrBrowserPolicyInvalid = errors.New("浏览器策略格式不正确")
@@ -30,7 +34,7 @@ func browserPolicyPath(root string) string {
 
 // NormalizeBrowserPolicy 规范化白名单：支持 example.com、https://example.com/path、*.example.com；最多 50 条。
 func NormalizeBrowserPolicy(in BrowserPolicy) (BrowserPolicy, error) {
-	out := BrowserPolicy{WhitelistOnly: in.WhitelistOnly, AllowedHosts: []string{}}
+	out := BrowserPolicy{WhitelistOnly: in.WhitelistOnly, AllowedHosts: []string{}, DeepEnabled: in.DeepEnabled, IsolateTabs: in.IsolateTabs}
 	seen := map[string]bool{}
 	for _, raw := range in.AllowedHosts {
 		h := strings.TrimSpace(raw)

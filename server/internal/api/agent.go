@@ -1610,9 +1610,36 @@ func (a *API) startWorkspaceMCP(root string) ([]agentToolDef, map[string]*mcpBin
 func execMCPTool(ctx context.Context, root string, binding *mcpBinding, args map[string]any) agentToolOutcome {
 	summary := "MCP " + binding.tool.Server + " · " + binding.origName
 	// 内置 Playwright MCP 导航受工作区浏览器白名单约束（默认关闭白名单保持兼容）。
+	deep := false
+	if binding.tool.Server == "browser" {
+		if pol, err := workspace.LoadBrowserPolicy(root); err == nil && pol.DeepEnabled {
+			deep = true
+		}
+	}
+	auditKind := func() string {
+		switch {
+		case binding.origName == "browser_navigate":
+			return "navigate"
+		case binding.origName == "browser_click":
+			return "click"
+		case binding.origName == "browser_tabs" || strings.Contains(binding.origName, "tab"):
+			return "tab"
+		case strings.Contains(binding.origName, "download"):
+			return "download"
+		default:
+			return "other"
+		}
+	}
+	auditDetail := func() string {
+		raw, _ := json.Marshal(args)
+		return truncRunes(string(raw), 220)
+	}
 	if binding.tool.Server == "browser" && binding.origName == "browser_navigate" {
 		rawURL, _ := args["url"].(string)
 		if allowed, reason := workspace.BrowserURLAllowed(root, rawURL); !allowed {
+			if deep {
+				workspace.AppendBrowserAudit(root, workspace.BrowserAuditEvent{Kind: "navigate", Tool: binding.origName, URL: rawURL, Detail: reason, OK: false})
+			}
 			return agentToolOutcome{Summary: summary + "（被白名单拦截）", Output: reason, IsError: true}
 		}
 	}
@@ -1620,7 +1647,27 @@ func execMCPTool(ctx context.Context, root string, binding *mcpBinding, args map
 	defer cancel()
 	out, err := binding.client.CallTool(cctx, binding.origName, args)
 	if err != nil {
+		if deep {
+			ev := workspace.BrowserAuditEvent{Kind: auditKind(), Tool: binding.origName, Detail: auditDetail(), OK: false}
+			if rawURL, _ := args["url"].(string); rawURL != "" {
+				ev.URL = rawURL
+			}
+			if act, _ := args["action"].(string); act != "" {
+				ev.Action = act
+			}
+			workspace.AppendBrowserAudit(root, ev)
+		}
 		return agentToolOutcome{Summary: summary, Output: "MCP 调用失败：" + err.Error(), IsError: true}
+	}
+	if deep {
+		ev := workspace.BrowserAuditEvent{Kind: auditKind(), Tool: binding.origName, Detail: auditDetail(), OK: true}
+		if rawURL, _ := args["url"].(string); rawURL != "" {
+			ev.URL = rawURL
+		}
+		if act, _ := args["action"].(string); act != "" {
+			ev.Action = act
+		}
+		workspace.AppendBrowserAudit(root, ev)
 	}
 	return agentToolOutcome{Summary: summary, Output: truncRunes(out, 12000)}
 }

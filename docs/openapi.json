@@ -397,7 +397,7 @@
   "info": {
     "description": "Badseed 工作台 HTTP API。本文档由 internal/api/api.go 的 mux 注册扫描生成，与 docs/openapi.json 同源。\n\n鉴权：浏览器登录使用 HttpOnly Cookie `bs_v2`；脚本与集成使用 API 令牌 `Authorization: Bearer bsk_...`。令牌 scope 分 `full`、`tasks`、`read`：read 仅 GET/HEAD；tasks 仅智能体任务/审批/版本/取消与工作区只读、/api/me、/api/models；full 等同账号身份。管理员接口还要求管理员账号。\n\n错误响应：统一为 JSON `{\"error\": \"说明\"}`（需要登录时可能附带 `login_required: true`），并使用 HTTP 400/401/403/404/409/429/5xx 状态码。\n\n任务 SSE 契约（badseed.sse.v1）：`GET /api/agent/tasks/{id}/events/stream`，响应头 `X-Badseed-SSE-Schema: badseed.sse.v1`；每帧 `event: task\\ndata: \u003cTask JSON\u003e\\n\\n`；15 秒无变化发送注释心跳 `: ping`；任务终态（done/error/cancelled）发送最后一条快照后关闭。\n\n任务完成回调：创建任务时传 `callback_url` 会获得一次性 `callback_secret`；终态后 POST 到该地址，请求头 `X-Badseed-Event: task.finished`、`X-Badseed-Task: \u003ctask_id\u003e`、`X-Badseed-Signature: sha256=\u003chex(HMAC-SHA256(callback_secret, raw_body))\u003e`；负载为 `{event, delivered_at, task}`；最多尝试 3 次（失败后间隔 1s、3s 重试）。\n\nApp Server 协议：`badseed-cli app-server` 提供 stdio 换行分隔 JSON-RPC 2.0 适配层（协议版本 badseed.app-server.v1），复用同一套 API 与 SSE。",
     "title": "Badseed API",
-    "version": "1.41.0"
+    "version": "1.42.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4385,6 +4385,89 @@
         "x-badseed-auth": "admin"
       }
     },
+    "/api/agent/import": {
+      "post": {
+        "operationId": "post_agent_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/agent/import",
+        "tags": [
+          "智能体任务"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/agent/roles": {
       "get": {
         "operationId": "get_agent_roles",
@@ -7614,6 +7697,187 @@
         "x-badseed-auth": "login"
       }
     },
+    "/api/browser/audit": {
+      "delete": {
+        "operationId": "delete_browser_audit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/browser/audit",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      },
+      "get": {
+        "operationId": "get_browser_audit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/browser/audit",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/browser/download": {
+      "delete": {
+        "operationId": "delete_browser_download",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/browser/download",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/browser/policy": {
       "get": {
         "operationId": "get_browser_policy",
@@ -9201,6 +9465,89 @@
           }
         ],
         "summary": "POST /api/commands",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/commands/reorder": {
+      "post": {
+        "operationId": "post_commands_reorder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/commands/reorder",
         "tags": [
           "其他"
         ],
@@ -19402,6 +19749,443 @@
         "x-badseed-auth": "login"
       }
     },
+    "/api/remote/pairing": {
+      "post": {
+        "operationId": "post_remote_pairing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/remote/pairing",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/remote/pairing/{token}": {
+      "get": {
+        "operationId": "get_remote_pairing_token",
+        "parameters": [
+          {
+            "description": "路径参数 token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/remote/pairing/{token}",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/remote/pairing/{token}/approve": {
+      "post": {
+        "operationId": "post_remote_pairing_token_approve",
+        "parameters": [
+          {
+            "description": "路径参数 token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/remote/pairing/{token}/approve",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/remote/pairing/{token}/reject": {
+      "post": {
+        "operationId": "post_remote_pairing_token_reject",
+        "parameters": [
+          {
+            "description": "路径参数 token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/remote/pairing/{token}/reject",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/remote/pairing/{token}/request": {
+      "post": {
+        "operationId": "post_remote_pairing_token_request",
+        "parameters": [
+          {
+            "description": "路径参数 token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "JSON 请求体，字段见该接口实现或前端调用",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "POST /api/remote/pairing/{token}/request",
+        "tags": [
+          "其他"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
     "/api/sandbox": {
       "get": {
         "operationId": "get_sandbox",
@@ -29535,6 +30319,67 @@
           }
         ],
         "summary": "POST /api/workspace/git/fetch",
+        "tags": [
+          "工作区 Git"
+        ],
+        "x-badseed-auth": "login"
+      }
+    },
+    "/api/workspace/git/graph": {
+      "get": {
+        "operationId": "get_workspace_git_graph",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未登录或令牌无效"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "统一错误响应 {\"error\": \"...\"}"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/workspace/git/graph",
         "tags": [
           "工作区 Git"
         ],

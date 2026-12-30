@@ -24,6 +24,7 @@ import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 import { RealtimeVoiceSession, type RealtimeTurn } from "../realtimeVoice"
 import { deleteCachedConversation, getCachedConversation, getCachedSessions, isOfflineFailure, readOutbox, saveCachedConversation, saveCachedSessions, writeOutbox, type OutboxItem } from "../offlineCache"
+import { loadKeymap, matchCombo } from "../keymap"
 
 type Msg = {
   id: string
@@ -59,6 +60,15 @@ type Msg = {
 const uid = () => Math.random().toString(36).slice(2)
 
 const BUILTIN_CMD = /^\/(web|search|搜|搜索|联网|kb|资料|查资料|文件|code|编程|代码|think|深想|深度|write|写作|translate|翻译|image|img|画图|绘图|生成图片)(?:\s+([\s\S]*))?$/i
+
+function expandCommandVars(text: string): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const weekday = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][d.getDay()]
+  return text.replace(/\{\{\s*date\s*\}\}/g, date).replace(/\{\{\s*time\s*\}\}/g, time).replace(/\{\{\s*weekday\s*\}\}/g, weekday)
+}
 
 // splitBuiltinCommand 把行首快捷指令拆成「干净文本 + 强制意图」，输入框不再把 /web 原样发给模型。
 function splitBuiltinCommand(raw: string): null | { text: string; web?: boolean; kb?: boolean; force?: string; usage: string } {
@@ -361,7 +371,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const [toolConfirms, setToolConfirms] = useState<{ id: number; name: string; summary: string; status: "pending" | "done" | "rejected" }[]>([])
   const [selQuote, setSelQuote] = useState<{ text: string; x: number; y: number } | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
-  const [commands, setCommands] = useState<{ id: number; title: string; content: string }[]>([])
+  const [commands, setCommands] = useState<{ id: number; title: string; content: string; example?: string; enabled?: boolean }[]>([])
   const [sharedId, setSharedId] = useState<string | null>(null)
   const [sharedHasPwd, setSharedHasPwd] = useState(false)
   const [sharedExpires, setSharedExpires] = useState(0)
@@ -525,7 +535,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   }, [drawerSignal])
 
   useEffect(() => {
-    api<{ commands: { id: number; title: string; content: string }[] }>("/api/commands")
+    api<{ commands: { id: number; title: string; content: string; example?: string; enabled?: boolean }[] }>("/api/commands")
       .then((d) => setCommands(d.commands || []))
       .catch(() => {})
   }, [])
@@ -615,7 +625,8 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   // 快捷键：Esc 关闭弹层/停止生成、/ 聚焦输入框（Ctrl/⌘+K 由全局命令面板处理）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+      const km = loadKeymap()
+      if (matchCombo(e, km["new-chat"])) {
         e.preventDefault()
         if (hidden) return
         setMenu(null)
@@ -629,7 +640,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         if (sending) { e.preventDefault(); abortRef.current?.abort(); return }
         return
       }
-      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !hidden && !drawer && !menu) {
+      if (matchCombo(e, km["focus-composer"]) && !hidden && !drawer && !menu) {
         const t = e.target as HTMLElement | null
         const tag = t?.tagName
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t?.isContentEditable) return
@@ -1864,11 +1875,12 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
       items.push({ key: "m:" + m.id, label: "模型：" + m.name, meta: `${m.vision ? "可看图 · " : ""}${modelSourceLabel(m)}`, run: () => { chooseModel(m.id); setInput(""); setMenu(null) } })
     }
     for (const c of commands) {
+      if (c.enabled === false) continue
       items.push({
         key: "cmd:" + c.id,
         label: "指令：" + c.title,
-        meta: "自定义",
-        run: () => { setInput(c.content); setMenu(null); setTimeout(() => { taRef.current?.focus(); autosize() }, 0) },
+        meta: c.example ? `示例：${c.example}` : "自定义",
+        run: () => { setInput(expandCommandVars(c.content)); setMenu(null); setTimeout(() => { taRef.current?.focus(); autosize() }, 0) },
       })
     }
     return items.filter((it) => !slashFilter || it.label.toLowerCase().includes(slashFilter) || it.key.includes(slashFilter))

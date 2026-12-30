@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowRight, BookOpen, ClipboardCheck, Download, GraduationCap, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Activity, Trash2, Upload } from "lucide-react"
+import { ArrowRight, BookOpen, ClipboardCheck, Download, GraduationCap, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Activity, Trash2, Upload } from "lucide-react"
 import { api, apiBlob, ApiError } from "../api"
 import { downloadBlob } from "../utils"
 import { uiConfirm } from "../components/DialogHost"
@@ -101,6 +101,7 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
   const [importing, setImporting] = useState(false)
   const [editErr, setEditErr] = useState("")
   const [market, setMarket] = useState<PluginMarketResp | null>(null)
+  const [marketQuery, setMarketQuery] = useState("")
   const [marketErr, setMarketErr] = useState("")
   const [marketLoading, setMarketLoading] = useState(false)
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -464,6 +465,29 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
                   <button type="button" className="btn small" onClick={() => { setSourceOpen((v) => !v); setSourceErr("") }}><Plus size={14} /> {sourceOpen ? "收起" : "添加目录源"}</button>
                 </div>
               </div>
+              <div className="plugin-market-search">
+                <div className="wf-search-box">
+                  <Search size={14} aria-hidden="true" />
+                  <input className="input" value={marketQuery} onChange={(e) => setMarketQuery(e.target.value)} placeholder="搜索插件名称、描述、作者或分类…" aria-label="搜索插件目录" />
+                </div>
+                {marketQuery && <button type="button" className="btn ghost small" onClick={() => setMarketQuery("")}>清除</button>}
+              </div>
+              {(market?.plugins || []).some((p) => p.installed) && (
+                <details className="plugin-mcp-status" open>
+                  <summary><span>已安装插件与 MCP 状态</span><small className="muted">{(market?.plugins || []).filter((p) => p.installed).length} 个已安装 · 权限清单与运行状态</small></summary>
+                  <div className="plugin-mcp-list">
+                    {(market?.plugins || []).filter((p) => p.installed).map((p) => (
+                      <div className="plugin-mcp-row" key={`${p.source_id}:${p.name}`}>
+                        <div className="plugin-mcp-main"><b>{p.title || p.name}</b><span className="small muted mono">{p.name} · v{p.installed_version || p.version} · 来源 {p.source_name || "目录"}</span></div>
+                        <div className="plugin-perm-row">
+                          {(p.permission_keys || []).length > 0 ? p.permission_keys!.map((k) => <span className="plugin-perm-chip" key={k}>{k}</span>) : <span className="small muted">未声明权限（按包内 mcp.json 检测）</span>}
+                        </div>
+                        <span className="badge accent">已安装{p.update_available ? ` · 可更新到 v${p.version}` : ""}</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
 
               {sourceOpen && (
                 <div className="card plugin-source-form" aria-label="添加插件目录源">
@@ -521,9 +545,13 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
                 </div>
               )}
 
-              {(market?.plugins?.length || 0) > 0 && (
+              {(market?.plugins?.length || 0) > 0 && (() => {
+                const q = marketQuery.trim().toLowerCase()
+                const filtered = market!.plugins.filter((p) => !q || [p.name, p.title, p.description, p.author, p.category].some((v) => (v || "").toLowerCase().includes(q)))
+                if (filtered.length === 0) return <div className="market-empty"><div><b>没有匹配「{marketQuery}」的插件</b><p className="small muted">换个关键词，或清空搜索查看全部插件。</p></div><button type="button" className="btn small" onClick={() => setMarketQuery("")}>清空搜索</button></div>
+                return (
                 <div className="spec-grid plugin-catalog-grid">
-                  {market!.plugins.map((p) => {
+                  {filtered.map((p) => {
                     const key = `${p.source_id}:${p.name}`
                     const busy = installingKey === key
                     const perms = p.permission_keys || []
@@ -568,7 +596,8 @@ export function Specialties({ onlyExam: _onlyExam, onOpenExam, onOpenCheckup, on
                     )
                   })}
                 </div>
-              )}
+                )
+              })()}
             </section>
 
             <section aria-label="我的专项">

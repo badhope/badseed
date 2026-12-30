@@ -34,10 +34,147 @@ type GitRepoState struct {
 }
 
 type GitWorktree struct {
-	Path   string `json:"path"`
-	Branch string `json:"branch"`
-	Head   string `json:"head"`
-	Main   bool   `json:"main"`
+	Path     string `json:"path"`
+	Branch   string `json:"branch"`
+	Head     string `json:"head"`
+	Main     bool   `json:"main"`
+	Status   string `json:"status,omitempty"` // clean | dirty | detached | missing
+	Changed  int    `json:"changed,omitempty"`
+	Ahead    int    `json:"ahead,omitempty"`
+	Behind   int    `json:"behind,omitempty"`
+	HasTasks bool   `json:"has_tasks,omitempty"`
+}
+
+// GitGraphCommit 是提交图/历史中的一个提交节点（与 ZCode git-graph 能力对齐）。
+type GitGraphCommit struct {
+	Hash    string   `json:"hash"`
+	Short   string   `json:"short"`
+	Parents []string `json:"parents"`
+	Refs    []string `json:"refs"`
+	Author  string   `json:"author"`
+	Date    string   `json:"date"`
+	Subject string   `json:"subject"`
+}
+
+// GitGraph 分页读取提交图（包含所有分支引用），返回本页提交与是否还有更多。
+func GitGraph(root string, limit, offset int) ([]GitGraphCommit, bool, error) {
+	repo, _ := ensureGitRepo(root)
+	if !repo {
+		return nil, false, errors.New("当前工作区还不是 Git 仓库，请先初始化")
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	args := []string{"log", "--all", "--topo-order", "--date=short",
+		"--pretty=format:%H%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D%x1e",
+		"--skip=" + strconv.Itoa(offset), "-n", strconv.Itoa(limit+1)}
+	res := GitRun(context.Background(), root, 25*time.Second, args...)
+	if res.ExitCode != 0 {
+		out := strings.ToLower(res.Output)
+		if strings.Contains(out, "does not have any commits") || strings.Contains(out, "unknown revision") || strings.Contains(out, "bad revision") {
+			return []GitGraphCommit{}, false, nil
+		}
+		return nil, false, errors.New(strings.TrimSpace(res.Output))
+	}
+	records := strings.Split(res.Output, "\x1e")
+	out := make([]GitGraphCommit, 0, limit)
+	for _, rec := range records {
+		rec = strings.Trim(rec, "\r\n ")
+		if rec == "" {
+			continue
+		}
+		parts := strings.Split(rec, "\x1f")
+		if len(parts) < 5 {
+			continue
+		}
+		hash := strings.TrimSpace(parts[0])
+		short := hash
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		commit := GitGraphCommit{Hash: hash, Short: short, Author: strings.TrimSpace(parts[2]), Date: strings.TrimSpace(parts[3]), Subject: strings.TrimSpace(parts[4])}
+		for _, p := range strings.Fields(parts[1]) {
+			commit.Parents = append(commit.Parents, p)
+		}
+		if len(parts) >= 6 && strings.TrimSpace(parts[5]) != "" {
+			for _, dec := range strings.Split(parts[5], ",") {
+				dec = strings.TrimSpace(dec)
+				if dec != "" {
+					commit.Refs = append(commit.Refs, dec)
+				}
+			}
+		}
+		out = append(out, commit)
+	}
+	hasMore := false
+	if len(out) > limit {
+		out = out[:limit]
+		hasMore = true
+	}
+	return out, hasMore, nil
+}
+
+// GitBranchCurrent 返回当前分支名（detached 时返回 HEAD）。
+func GitBranchCurrent(root string) string {
+	res := GitRun(context.Background(), root, 10*time.Second, "rev-parse", "--abbrev-ref", "HEAD")
+	if res.ExitCode != 0 {
+		return ""
+	}
+	return strings.TrimSpace(res.Output)
+}
+
+// GitWorktreeStatus 计算工作树的干净/变更统计以及相对主分支的领先落后提交数。
+func GitWorktreeStatus(root, dir, mainBranch string) (string, int, int, int) {
+	if _, err := os.Stat(dir); err != nil {
+		return "missing", 0, 0, 0
+	}
+	status, changes, ahead, behind := "clean", 0, 0, 0
+	if st := GitStatus(dir); !st.Clean {
+		status = "dirty"
+		changes = len(st.Files)
+	}
+	if mainBranch != "" {
+		res := GitRun(context.Background(), dir, 10*time.Second, "rev-list", "--left-right", "--count", mainBranch+"...HEAD")
+		if res.ExitCode == 0 {
+			if fields := strings.Fields(res.Output); len(fields) == 2 {
+				behind, _ = strconv.Atoi(fields[0])
+				ahead, _ = strconv.Atoi(fields[1])
+			}
+		}
+	}
+	return status, changes, ahead, behind
+}
+
+// GitWorktreeDiscard 丢弃工作树：强制移除目录并删除分支 wt/<name>（调用方需确认没有活跃任务）。
+func GitWorktreeDiscard(root, name string) (string, error) {
+	repo, _ := ensureGitRepo(root)
+	if !repo {
+		return "", errors.New("当前工作区还不是 Git 仓库，请先初始化")
+	}
+	name = strings.TrimSpace(name)
+	if !validWorktreeRe.MatchString(name) {
+		return "", errors.New("工作树名称不合法")
+	}
+	dir := worktreePath(root, name)
+	if _, err := os.Stat(dir); err == nil {
+		if st, err := os.Stat(filepath.Join(dir, ".git")); err == nil && st.IsDir() {
+			if err := os.RemoveAll(dir); err != nil {
+				return "", err
+			}
+		} else {
+			_ = GitRun(context.Background(), root, 20*time.Second, "worktree", "remove", "--force", dir)
+			_ = os.RemoveAll(dir)
+		}
+	}
+	_ = GitRun(context.Background(), root, 15*time.Second, "worktree", "prune")
+	_ = GitRun(context.Background(), root, 15*time.Second, "branch", "-D", "wt/"+name)
+	return "已丢弃工作树 " + name + " 及其改动", nil
 }
 
 func shellQuote(s string) string {
@@ -483,6 +620,15 @@ func GitWorktreeList(root string) ([]GitWorktree, error) {
 			out[i].Main = true
 		}
 	}
+	mainBranch := GitBranchCurrent(root)
+	for i := range out {
+		if out[i].Main {
+			continue
+		}
+		dir := filepath.Join(root, filepath.FromSlash(out[i].Path))
+		st, changes, ahead, behind := GitWorktreeStatus(root, dir, mainBranch)
+		out[i].Status, out[i].Changed, out[i].Ahead, out[i].Behind = st, changes, ahead, behind
+	}
 	// 并行任务的工作树是自包含克隆（沙箱内也能正常使用 git），不会出现在 git worktree list 里，这里补列出来。
 	seen := map[string]bool{}
 	for _, w := range out {
@@ -509,6 +655,8 @@ func GitWorktreeList(root string) ([]GitWorktree, error) {
 			if hd := GitRun(context.Background(), dir, 10*time.Second, "rev-parse", "--short=12", "HEAD"); hd.ExitCode == 0 {
 				w.Head = strings.TrimSpace(hd.Output)
 			}
+			st, changes, ahead, behind := GitWorktreeStatus(root, dir, mainBranch)
+			w.Status, w.Changed, w.Ahead, w.Behind = st, changes, ahead, behind
 			out = append(out, w)
 		}
 	}

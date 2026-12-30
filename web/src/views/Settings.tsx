@@ -9,8 +9,9 @@ import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { openFeedback } from "../components/FeedbackDialog"
 import { disablePush, enablePush, getPushStatus, pushSupported, type PushStatus } from "../push"
 import { promptPwaInstall, usePwaInstall } from "../pwaInstall"
+import { ExternalAgentImport } from "../components/ExternalAgentImport"
 
-type Cmd = { id: number; title: string; content: string }
+type Cmd = { id: number; title: string; content: string; example?: string; enabled?: boolean; sort_order?: number; created_at?: number }
 type ModelPreset = { id: string; name: string; base_url: string; key_hint: string; note: string; models: string[] }
 
 type MineModel = { id: string; name: string; base_url: string; key_hint: string; model: string; vision: boolean; context: number }
@@ -100,11 +101,14 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [notifPerm, setNotifPerm] = useState<string>(() => ("Notification" in window ? Notification.permission : "unsupported"))
   const pwa = usePwaInstall()
   const [installMsg, setInstallMsg] = useState("")
-  const [theme, setTheme] = useState(localStorage.getItem("bs_theme") || "dark")
+  const [theme, setTheme] = useState(localStorage.getItem("bs_theme") || "light")
+  const [density, setDensity] = useState<"comfortable" | "compact">(() => (localStorage.getItem("bs_density") === "compact" ? "compact" : "comfortable"))
+  const [reduceMotion, setReduceMotion] = useState<boolean>(() => localStorage.getItem("bs_reduce_motion") === "1")
   const [cmds, setCmds] = useState<Cmd[]>([])
   const [cEditId, setCEditId] = useState<number | null>(null)
   const [cTitle, setCTitle] = useState("")
   const [cContent, setCContent] = useState("")
+  const [cExample, setCExample] = useState("")
   const [cErr, setCErr] = useState("")
   const [myModels, setMyModels] = useState<MineModel[]>([])
   const [mEditId, setMEditId] = useState<string | null>(null)
@@ -723,6 +727,18 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     document.documentElement.dataset.theme = v === "dark" ? "dark" : "light"
   }
 
+  function applyDensity(v: "comfortable" | "compact") {
+    setDensity(v)
+    localStorage.setItem("bs_density", v)
+    document.documentElement.dataset.density = v
+  }
+
+  function applyReduceMotion(v: boolean) {
+    setReduceMotion(v)
+    localStorage.setItem("bs_reduce_motion", v ? "1" : "0")
+    document.documentElement.dataset.reduceMotion = v ? "1" : "0"
+  }
+
   async function redeem() {
     const c = code.trim()
     if (!c) return
@@ -743,11 +759,12 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     setCErr("")
     try {
       if (cEditId) {
-        await api(`/api/commands/${cEditId}`, { method: "PUT", body: JSON.stringify({ title: cTitle, content: cContent }) })
+        const old = cmds.find((c) => c.id === cEditId)
+        await api(`/api/commands/${cEditId}`, { method: "PUT", body: JSON.stringify({ title: cTitle, content: cContent, example: cExample, enabled: old?.enabled !== false }) })
       } else {
-        await api("/api/commands", { method: "POST", body: JSON.stringify({ title: cTitle, content: cContent }) })
+        await api("/api/commands", { method: "POST", body: JSON.stringify({ title: cTitle, content: cContent, example: cExample, enabled: true }) })
       }
-      setCEditId(null); setCTitle(""); setCContent("")
+      setCEditId(null); setCTitle(""); setCContent(""); setCExample(""); setCExample("")
       await loadCmds()
     } catch (e: any) {
       setCErr(e.message)
@@ -782,12 +799,34 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
     } catch (e: any) { toast.error(e.message || "注销失败") }
   }
 
+  async function toggleCmd(c: Cmd) {
+    setCErr("")
+    try {
+      await api(`/api/commands/${c.id}`, { method: "PUT", body: JSON.stringify({ title: c.title, content: c.content, example: c.example || "", enabled: c.enabled === false }) })
+      await loadCmds()
+    } catch (e: any) { setCErr(e.message || "切换启用状态失败") }
+  }
+
+  async function moveCmd(index: number, delta: number) {
+    const j = index + delta
+    if (j < 0 || j >= cmds.length) return
+    const next = [...cmds]
+    const [it] = next.splice(index, 1)
+    next.splice(j, 0, it)
+    setCmds(next)
+    setCErr("")
+    try {
+      await api("/api/commands/reorder", { method: "POST", body: JSON.stringify({ ids: next.map((c) => c.id) }) })
+      await loadCmds()
+    } catch (e: any) { setCErr(e.message || "保存排序失败"); await loadCmds() }
+  }
+
   async function delCmd(id: number) {
     if (!(await uiConfirm({ title: "删除这条快捷指令？", description: "删除后输入 / 就找不到它了。", confirmText: "删除", danger: true }))) return
     try {
       await api(`/api/commands/${id}`, { method: "DELETE" })
       setCmds((prev) => prev.filter((c) => c.id !== id))
-      if (cEditId === id) { setCEditId(null); setCTitle(""); setCContent("") }
+      if (cEditId === id) { setCEditId(null); setCTitle(""); setCContent(""); setCExample("") }
     } catch (e: any) {
       setCErr(e.message)
     }
@@ -1538,6 +1577,19 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               <button className={`chip ${theme === "light" ? "on" : ""}`} onClick={() => applyTheme("light")}>浅色（中性）</button>
               <button className={`chip ${theme === "dark" ? "on" : ""}`} onClick={() => applyTheme("dark")}>深色（中性）</button>
             </div>
+            <div className="a11y-pref-block">
+              <div className="a11y-pref-label">界面密度</div>
+              <div className="row" role="group" aria-label="界面密度">
+                <button className={`chip ${density === "comfortable" ? "on" : ""}`} aria-pressed={density === "comfortable"} onClick={() => applyDensity("comfortable")}>舒适（默认）</button>
+                <button className={`chip ${density === "compact" ? "on" : ""}`} aria-pressed={density === "compact"} onClick={() => applyDensity("compact")}>紧凑（更多内容）</button>
+              </div>
+              <div className="a11y-pref-label" style={{ marginTop: 10 }}>动效与无障碍</div>
+              <div className="row" role="group" aria-label="动效偏好">
+                <button className={`chip ${!reduceMotion ? "on" : ""}`} aria-pressed={!reduceMotion} onClick={() => applyReduceMotion(false)}>跟随系统动效</button>
+                <button className={`chip ${reduceMotion ? "on" : ""}`} aria-pressed={reduceMotion} onClick={() => applyReduceMotion(true)}>减少动效</button>
+              </div>
+              <p className="small muted" style={{ margin: "7px 0 0", lineHeight: 1.55 }}>键盘可用 Tab 在按钮、输入框与侧栏之间移动，焦点有 2px 高对比轮廓；系统开启「减弱动态效果」时自动生效；高对比度模式下正文与边框对比度会加强。深浅主题正文对比度 ≥ 4.5:1。</p>
+            </div>
             <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
               {"Notification" in window ? (
                 <button className={`chip ${notifPerm === "granted" ? "on" : ""}`} onClick={async () => {
@@ -1567,7 +1619,18 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
               )}
               {installMsg && <span className="small muted" role="status">{installMsg}</span>}
             </div>
+            <details className="pwa-platform-guide">
+              <summary>各平台安装方式（Windows / macOS / Linux / Android / iOS）</summary>
+              <ul>
+                <li><b>Windows / macOS / Linux</b>：用 Chrome / Edge 打开本站 → 地址栏右侧「安装应用」；或使用「桌面端」下载 Windows WebView2 轻客户端。macOS/Linux 不单独做 Electron 壳，PWA 窗口已支持独立窗口、离线壳与桌面图标，维护成本更低。</li>
+                <li><b>Android</b>：Chrome 菜单「添加到主屏幕 / 安装应用」，由 PWA 提供独立窗口、离线缓存与 Web Push，暂不堆原生 APK。</li>
+                <li><b>iOS</b>：Safari 分享菜单「添加到主屏幕」；安装后可接收 Web Push。</li>
+                <li><b>手机远控电脑</b>：电脑端「工具 → 远程工作区 → 移动远控」生成扫码配对，手机登录同一账号扫码并在电脑端点击「允许连接」。</li>
+              </ul>
+            </details>
           </div>
+
+          {!isGuest && <ExternalAgentImport />}
 
           {!isGuest && <PluginConfigsPanel />}
 
@@ -1603,22 +1666,36 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
           <div className="card" id="set-commands">
             <h3>快捷指令</h3>
             <p className="small muted" style={{ marginTop: 0 }}>保存常用提示词，在输入框敲 <code>/</code> 就能一键填入。</p>
-            <div className="row" id="cmd-editor" style={{ marginBottom: 10, scrollMarginTop: 16 }}>
-              <input className="input" style={{ width: 160 }} placeholder="名称，如：润色" value={cTitle} onChange={(e) => setCTitle(e.target.value)} />
-              <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="提示词内容，如：帮我把这段话改得更自然" value={cContent}
-                onChange={(e) => setCContent(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addCmd()} />
-              <button className="btn primary small" onClick={addCmd}>{cEditId ? "保存修改" : "保存指令"}</button>
-              {cEditId && <button className="btn ghost small" onClick={() => { setCEditId(null); setCTitle(""); setCContent(""); setCErr("") }}>取消</button>}
+            <div className="cmd-editor-box" id="cmd-editor" style={{ marginBottom: 10, scrollMarginTop: 16 }}>
+              <div className="row">
+                <input className="input" style={{ width: 160 }} placeholder="名称，如：润色" value={cTitle} onChange={(e) => setCTitle(e.target.value)} />
+                <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="提示词内容，如：帮我把这段话改得更自然" value={cContent}
+                  onChange={(e) => setCContent(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addCmd()} />
+              </div>
+              <div className="row" style={{ marginTop: 6 }}>
+                <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="示例提示（可选），如：把“今天天气不错”改得更有文学感" value={cExample} onChange={(e) => setCExample(e.target.value)} maxLength={200} />
+                <button className="btn primary small" onClick={addCmd}>{cEditId ? "保存修改" : "保存指令"}</button>
+                {cEditId && <button className="btn ghost small" onClick={() => { setCEditId(null); setCTitle(""); setCContent(""); setCExample(""); setCErr("") }}>取消</button>}
+              </div>
             </div>
+            <p className="small muted" style={{ marginTop: 0 }}>内容里可用变量：<code>{"{{date}}"}</code> 当前日期、<code>{"{{time}}"}</code> 当前时间、<code>{"{{weekday}}"}</code> 星期；在对话输入框敲 <code>/</code> 时自动替换。</p>
             {cEditId && <div className="small muted" style={{ marginBottom: 6 }}>正在编辑指令，保存后原指令会更新。</div>}
             {cErr && <div className="small" style={{ color: "var(--danger)", marginBottom: 6 }}>{cErr}</div>}
             {cmds.length === 0 && <div className="small muted">还没有自定义指令。</div>}
-            {cmds.map((c) => (
-              <div className="mem-item" key={c.id}>
+            {cmds.map((c, i) => (
+              <div className={`mem-item cmd-admin-row${c.enabled === false ? " off" : ""}`} key={c.id}>
                 <span className="badge accent">/{c.title}</span>
-                <span className="txt small">{c.content}</span>
-                <button className="x act" onClick={() => { setCEditId(c.id); setCTitle(c.title); setCContent(c.content); setCErr(""); document.getElementById("cmd-editor")?.scrollIntoView({ behavior: "smooth", block: "center" }) }} title="编辑">编辑</button>
-                <button className="x" onClick={() => delCmd(c.id)} title="删除"><IconTrash size={15} /></button>
+                <span className="txt small cmd-admin-text">
+                  <span>{c.content}</span>
+                  {c.example && <span className="small muted cmd-admin-example">示例：{c.example}</span>}
+                </span>
+                <span className="cmd-admin-ops">
+                  <button className="x act" disabled={i === 0} onClick={() => void moveCmd(i, -1)} title="上移" aria-label={`上移指令 ${c.title}`}>↑</button>
+                  <button className="x act" disabled={i === cmds.length - 1} onClick={() => void moveCmd(i, 1)} title="下移" aria-label={`下移指令 ${c.title}`}>↓</button>
+                  <button className="x act" onClick={() => void toggleCmd(c)} title={c.enabled === false ? "启用" : "禁用"} aria-pressed={c.enabled !== false}>{c.enabled === false ? "已禁用" : "已启用"}</button>
+                  <button className="x act" onClick={() => { setCEditId(c.id); setCTitle(c.title); setCContent(c.content); setCExample(c.example || ""); setCErr(""); document.getElementById("cmd-editor")?.scrollIntoView({ behavior: "smooth", block: "center" }) }} title="编辑">编辑</button>
+                  <button className="x" onClick={() => delCmd(c.id)} title="删除"><IconTrash size={15} /></button>
+                </span>
               </div>
             ))}
           </div>

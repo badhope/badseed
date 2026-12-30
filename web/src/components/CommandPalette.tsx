@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import { Search, CornerDownLeft, ArrowUp, ArrowDown, MessageSquare, FileText, NotebookPen, FolderOpen } from "lucide-react"
 import { api, type MessageHit } from "../api"
 import { useFocusTrap } from "../hooks/useFocusTrap"
+import { KEY_ACTIONS, comboFromEvent, comboLabel, findKeyConflicts, loadKeymap, resetKeymap, saveKeymap, type Keymap } from "../keymap"
 
 export type PaletteAction = {
   id: string
@@ -52,11 +53,14 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
     } catch { return [] }
   })
   const [showHelp, setShowHelp] = useState(false)
+  const [keymap, setKeymap] = useState<Keymap>(() => loadKeymap())
+  const [kmMsg, setKmMsg] = useState("")
 
   useFocusTrap(open, dialogRef, { initialSelector: "input", onEscape: onClose })
 
   useEffect(() => {
     if (!open) return
+    setKeymap(loadKeymap()); setKmMsg("")
     setQuery("")
     setActive(0)
     setShowHelp(false)
@@ -149,6 +153,27 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
     try { localStorage.setItem("bs_cmd_history", JSON.stringify(next)) } catch { /* 忽略 */ }
   }
 
+  function captureShortcut(id: string, e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") { e.currentTarget.blur(); return }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault(); setKeymap((m) => ({ ...m, [id]: "" })); setKmMsg(""); return
+    }
+    const combo = comboFromEvent(e)
+    if (!combo) return
+    e.preventDefault()
+    setKeymap((m) => ({ ...m, [id]: combo }))
+    setKmMsg("")
+  }
+  function saveShortcuts() {
+    const c = findKeyConflicts(keymap)
+    if (Object.keys(c).length > 0) { setKmMsg("存在冲突的键位，请先修改高亮项"); return }
+    if (KEY_ACTIONS.some((a) => !keymap[a.id])) { setKmMsg("每个操作都需要设置一个快捷键"); return }
+    saveKeymap(keymap); setKmMsg("已保存自定义键位")
+  }
+  function resetShortcuts() {
+    setKeymap(resetKeymap()); setKmMsg("已恢复默认键位")
+  }
+
   function clearHistory() {
     setHistory([])
     try { localStorage.removeItem("bs_cmd_history") } catch { /* 忽略 */ }
@@ -171,6 +196,8 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
   }
 
   let lastGroup = ""
+  const keyConflicts = findKeyConflicts(keymap)
+
   return createPortal(
     <div className="cmd-overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="cmd-dialog" role="dialog" aria-modal="true" aria-label="全局命令面板" ref={dialogRef}>
@@ -217,6 +244,28 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
             ].map(([k, d]) => (
               <div className="cmd-shortcut-row" key={k}><kbd>{k}</kbd><span>{d}</span></div>
             ))}
+            <div className="cmd-keymap-editor">
+              <div className="cmd-shortcuts-title">自定义键位</div>
+              <p className="small muted cmd-keymap-tip">点击输入框后直接按下新组合键；Backspace 清空，Esc 取消。Ctrl 与 ⌘ 统一记为 Ctrl / ⌘，保存前会检测冲突。</p>
+              {KEY_ACTIONS.map((a) => (
+                <label className={`cmd-keymap-row${keyConflicts[a.id] ? " conflict" : ""}`} key={a.id}>
+                  <span className="cmd-keymap-label"><b>{a.label}</b><small>{a.hint}</small></span>
+                  <input
+                    className="input cmd-keymap-input"
+                    readOnly
+                    value={keymap[a.id] ? comboLabel(keymap[a.id]) : "未设置"}
+                    onKeyDown={(e) => captureShortcut(a.id, e)}
+                    aria-label={`${a.label} 快捷键，按下新的组合键`}
+                  />
+                  {keyConflicts[a.id] && <em className="cmd-keymap-conflict">{keyConflicts[a.id]}</em>}
+                </label>
+              ))}
+              <div className="row cmd-keymap-actions">
+                <button type="button" className="btn primary small" onClick={saveShortcuts}>保存键位</button>
+                <button type="button" className="btn small" onClick={resetShortcuts}>恢复默认</button>
+                {kmMsg && <span className={`small ${kmMsg.includes("冲突") || kmMsg.includes("需要") ? "cmd-keymap-err" : "muted"}`}>{kmMsg}</span>}
+              </div>
+            </div>
             <button type="button" className="btn small" onClick={() => setShowHelp(false)}>返回搜索</button>
           </div>
         ) : (
