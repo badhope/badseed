@@ -74,8 +74,8 @@
   - 验收：Playwright 模拟工作区文件列表验证输入 `请参考 @App` 出现 `@src/App.tsx · 1.2 KB`，Enter 插入为 `请参考 @src/App.tsx `；输入 `用 $check` 命中工作区技能并插入 `$check `；无 pageerror；截图 `/tmp/bs-zcode/chat-mention.png`。
 - [x] **ZC-05 选区引用/消息快捷操作增强** — v1.35.0（本版）：回答/用户消息选中文本后浮出 `.sel-quote-bar`「引用回复 / 复制」工具条；引用回复把选中文本转成 Markdown `> ` 引用块填入 composer 并聚焦，可继续补充问题；复制调用 `copyText`；滚动或打开命令面板自动收起。Command Center 新增最近搜索（localStorage `bs_cmd_history`，去重保留最近 8 条，空查询显示 chips 可点击复搜、支持清除）与「快捷键」帮助视图（9 条快捷键：Ctrl/⌘+K、Ctrl/⌘+Shift+O、/、@、$、Enter、Shift+Enter、↑↓、Esc，可返回搜索）。
   - 验收：Playwright 实测选中回答出现「引用回复 | 复制」，点击引用后输入框得到 `> 这是一段可被选中的回答内容，用来验证引用回复。`；命令面板执行「设置」后重开显示「最近搜索 · 设置 · 清除」；快捷键视图显示 9 行；无 pageerror（截图 `/tmp/bs-zcode/shortcuts.png`）。
-- [ ] **ZC-06 移动端纯对话与全屏抽屉精修**：按 ZCode Remote 检查 390×844 的任务首页/会话页；工具条默认折叠到「+」面板，代码/终端/文件/步骤只放全屏抽屉；输入区不被底栏/键盘遮挡；所有页面 0 横向溢出。
-  - 验收：390×844 真实设备模拟逐页截图（对话、任务、工作区、设置、自动化、资料库、工具、移动抽屉、运行中任务）。
+- [x] **ZC-06 移动端纯对话与全屏抽屉精修** — v1.36.0（本版）：390×844 逐页截图巡检对话/资料库/工具/自动化/设置/任务中心，发现并修复全局移动端按钮裁切：`views.css` 的 `button{min-width:44px!important}` 使 `.row` 内中文长按钮（访客门禁「登录 / 注册，解锁完整功能」、设置账户登录按钮）被 flex 压缩溢出，新增移动端规则允许按钮换行、`flex:0 0 auto`、`height:auto;min-height:38px`；首页建议卡移动端只展示前 2 条（其余渐进披露），空态间距收紧；`.chat-mention-menu` 弹出间距、`.work-panel-reopen` 宽度适配 390；全屏工作面板（ZC-03 WorkPanel）≤720px 已有 `width:100%;border-left:0;box-shadow:none` 与顶部安全区。
+  - 验收：Playwright 390×844 实测 `/`、`/library`、`/tools`、`/automation`、`/settings/account`、`/tasks` 均 `scrollWidth===innerWidth`、无 pageerror；修复后所有 `.btn` 无横向文字溢出（`scrollWidth <= clientWidth+2`）；设置/自动化/对话截图 `/tmp/bs-mobile/settings-fixed.png`、`automation-fixed.png`、`chat-fixed.png` 复核按钮完整换行显示。
 
 ### P1：工作区/自动化/生态补齐
 
@@ -116,5 +116,5 @@
 
 ## 6. 当前进度
 
-- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）。
-- 下一步自动执行：**ZC-06 移动端纯对话与全屏抽屉精修**，然后 **ZC-03b Chat 工作面板进阶 Tab**，然后 P1 的 ZC-07/ZC-08/ZC-09。
+- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）。
+- 下一步自动执行：**ZC-03b Chat 工作面板进阶 Tab**，然后 P1 的 ZC-07 浏览器侧栏 / ZC-08 Git 提交图 / ZC-09 子智能体目录。

@@ -405,3 +405,17 @@
 .sel-quote-bar button:hover { background: rgba(255, 255, 255, .14); }
 [data-theme="light"] .sel-quote-bar { background: #262626; color: #fafafa; }
 [data-theme="light"] .sel-quote-bar button { color: #fafafa; }
+
+/* ZCode 对齐：移动端信息密度与触控细节（ZC-06） */
+@media (max-width: 720px) {
+  /* 修复全局 44px min-width 让中文长按钮被 flex 压缩裁切的问题：允许换行且不再收缩 */
+  .row > .btn, .row > a.btn, .gate-card .btn, .settings-main .btn, .dlg-actions .btn {
+    flex: 0 0 auto; max-width: 100%; white-space: normal; line-height: 1.35;
+    height: auto; min-height: 38px; padding: 8px 12px; text-align: center;
+  }
+  .gate-card .row { justify-content: center; }
+  .suggestions .suggestion:nth-child(n + 3) { display: none; }
+  .home-greet { margin-bottom: 20px; }
+  .chat-mention-menu { bottom: calc(100% + 4px); }
+  .work-panel-reopen { width: calc(100% - 16px); margin-top: 6px; }
+}
