@@ -1,0 +1,78 @@
+/* ============================================================
+   Badseed · ZCode Neutral 覆盖层
+   替代已下线的 nocturne.css：中性灰白、细边框、低圆角、无纹理/无 3D 装饰。
+   ============================================================ */
+
+/* 桌面端不显示移动底栏；移动端固定在底部 */
+.mobile-dock { display: none; }
+
+/* 登录页：单列居中卡片，去掉旧版暗绿 Hero 与 3D 种子球 */
+.login-wrap {
+  height: 100%; min-height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; overflow-y: auto; background: var(--bg); color: var(--text);
+}
+.login-card {
+  width: min(408px, 100%);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  padding: 30px 28px 24px; box-shadow: var(--shadow-sm);
+}
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.login-brand .brand-word, .login-brand .brand-name { font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
+.login-panel-head { margin-bottom: 8px; }
+.login-mono { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: .10em; color: var(--sub); }
+.login-panel-head h2 { margin: 5px 0 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; color: var(--ink-2); }
+.login-sub { margin: 0 0 20px; color: var(--sub); font-size: 13px; line-height: 1.65; }
+.login-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 10px; background: var(--bg-soft); }
+.login-tab { flex: 1; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--sub); font-size: 13px; white-space: nowrap; }
+.login-tab:hover { color: var(--text); }
+.login-tab.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.login-card .field { margin-bottom: 14px; }
+.login-card .field label { display: block; margin-bottom: 6px; font-size: 12.5px; color: var(--ink); }
+.login-card .input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); }
+.login-card .input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.login-card .btn { height: 40px; border-radius: 9px; }
+.login-card .btn.block { width: 100%; }
+.login-card .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.login-msg { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--sub); }
+.login-msg.err { color: var(--danger); }
+.login-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.login-back-link { padding: 0; border: 0; background: transparent; color: var(--sub); font-size: 12px; }
+.login-back-link:hover { color: var(--text); }
+.login-card .login-totp-note { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--bg-soft); color: var(--sub); font-size: 12.5px; }
+
+/* 空态（对齐 ZCode ConversationDraftEmptyState） */
+.home-greet .home-mark { width: 44px; height: 44px; border-radius: 12px; margin-bottom: 16px; }
+.home-greet h1 { font-size: clamp(26px, 3vw, 32px); font-weight: 650; line-height: 1.25; letter-spacing: -.03em; color: var(--ink-2); }
+.home-greet p { max-width: 520px; margin: 8px auto 0; font-size: 14px; line-height: 1.6; color: var(--sub); }
+
+/* Sonner 提示条（原 bs-toast 仅在 nocturne.css 中定义） */
+.bs-toast {
+  background: var(--panel) !important; color: var(--text) !important;
+  border: 1px solid var(--line) !important; border-radius: 10px !important;
+  box-shadow: var(--shadow) !important; font-size: 13px !important;
+}
+
+/* 移动端底部快捷栏 */
+@media (max-width: 720px) {
+  .mobile-dock {
+    display: flex; align-items: stretch; justify-content: space-around;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
+    height: calc(54px + env(safe-area-inset-bottom));
+    padding: 0 8px env(safe-area-inset-bottom);
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    border-top: 1px solid var(--line);
+  }
+  .mobile-dock button {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; border: 0; background: transparent; color: var(--sub); font-size: 11px;
+  }
+  .mobile-dock button.on { color: var(--text); font-weight: 600; }
+}
+
+/* 移动端登录卡片铺满安全区，避免顶部有空隙 */
+@media (max-width: 720px) {
+  .login-wrap { align-items: flex-start; padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+  .login-card { width: 100%; padding: 24px 20px 20px; border-radius: 14px; }
+}

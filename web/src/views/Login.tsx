@@ -1,10 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { api, type Me } from "../api"
-import { BrandMark, BrandWord, SeedOrb } from "../components/Brand"
-import LivingBackdrop from "../components/LivingBackdrop"
-import { useMediaQuery } from "../hooks/useMediaQuery"
+import { BrandMark, BrandWord } from "../components/Brand"
 
-const SeedOrb3D = lazy(() => import("../components/SeedOrb3D"))
 
 type Mode = "login" | "register" | "code" | "reset"
 
@@ -23,7 +20,6 @@ function checkPassword(pw: string): string {
 }
 
 export function Login({ onDone, onBack, mailReady = true, registrationOpen = true }: { onDone: (me: Me) => void; onBack?: () => void; mailReady?: boolean; registrationOpen?: boolean }) {
-  const wideHero = useMediaQuery("(min-width: 721px)")
   const [mode, setMode] = useState<Mode>("login")
   const [email, setEmail] = useState(() => {
     try { return localStorage.getItem("bs_last_email") || "" } catch { return "" }
@@ -200,35 +196,17 @@ export function Login({ onDone, onBack, mailReady = true, registrationOpen = tru
 
   return (
     <div className="login-wrap">
-      <LivingBackdrop className="login-living" />
-      <section className="login-hero" aria-label="Badseed 品牌">
-        <div className="login-hero-top">
-          <BrandMark size={40} className="brand-mark" />
-          <BrandWord />
-        </div>
-        <div className="login-hero-copy">
-          <span className="login-kicker">FIELD NOTES FOR THE MACHINE AGE</span>
-          <h1>把想法种下<span>。</span></h1>
-          <p>Badseed · 你的个人 AI 工作台</p>
-        </div>
-        {wideHero && (
-          <Suspense fallback={<SeedOrb className="login-hero-art" size={520} />}>
-            <SeedOrb3D className="login-hero-art" fallbackSize={520} />
-          </Suspense>
-        )}
-        <span className="login-hero-foot">NOCTURNE SEED · 2026 · 开源自托管 · 自带模型 Key</span>
-      </section>
       <div className="login-card">
         <div className="login-brand">
           <BrandMark size={34} className="brand-mark" />
           <BrandWord />
         </div>
         <div className="login-panel-head">
-          <span className="login-mono">WELCOME BACK</span>
-          <h2>欢迎回来</h2>
+          <span className="login-mono">BADSEED</span>
+          <h2>登录到工作台</h2>
         </div>
         <p className="login-sub">
-          把想法种下，聊天、资料、自动化与工作区都在一处。
+          聊天、资料、自动化与工作区都在一处。
           <br />
           用自己的模型 / 搜索 / 语音 Key，在设置里填好即可。
         </p>

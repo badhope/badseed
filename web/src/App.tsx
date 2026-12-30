@@ -35,7 +35,6 @@ const PageLoading = ({ label = "正在加载页面…" }: { label?: string }) =>
 )
 import { IconBell, IconChat, IconClose, IconColumns, IconFolder, IconFeedback, IconGear, IconGlobe, IconHelp, IconLogout, IconPencil, IconPin, IconPlus, IconRobot, IconSearch, IconTask, IconTrash, IconUser, IconTerminal } from "./components/Icons"
 import { BrandMark, BrandWord } from "./components/Brand"
-import LivingBackdrop from "./components/LivingBackdrop"
 import { uiConfirm, uiPrompt } from "./components/DialogHost"
 import { openFeedback } from "./components/FeedbackDialog"
 import { useFocusTrap } from "./hooks/useFocusTrap"
@@ -622,8 +621,8 @@ export default function App() {
 
   useEffect(() => {
     // 主题：上线前先把上次的选择套上
-    const th = localStorage.getItem("bs_theme") || "dark"
-    document.documentElement.dataset.theme = th === "light" ? "light" : "dark"
+    const th = localStorage.getItem("bs_theme") || "light"
+    document.documentElement.dataset.theme = th === "dark" ? "dark" : "light"
     const path = window.location.pathname.replace(/\/+$/, "") || "/"
     // 公开页面不探测登录态，避免匿名访问时产生无谓的未登录请求
     if (/^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) {
@@ -960,7 +959,6 @@ export default function App() {
           </div>
           <button type="button" className="rail-recent-all" onClick={openAllHistory}>管理全部对话</button>
         </div>}
-        <div className="rail-signature" aria-hidden="true">PLANTS / KNOWLEDGE<br />NOCTURNE SEED · FIELD NOTES 01</div>
         <div className="rail-bottom">
           <button type="button" className="rail-btn rail-cmd-btn" onClick={() => mobileGo(() => setPaletteOpen(true))} title="搜索与命令（Ctrl+K）" aria-label="打开命令面板"><IconSearch size={16} /><span className="rail-lbl">搜索与命令</span><span className="rail-cmd-kbd" aria-hidden="true">⌘K</span></button>
           <button type="button" className="rail-btn rail-feedback-entry" onClick={() => { setAccountMenuOpen(false); mobileGo(openFeedback) }} title="问题反馈 · 提交故障、建议或疑问" aria-label="问题反馈"><IconFeedback size={16} /><span className="rail-lbl">问题反馈</span></button>
@@ -998,7 +996,6 @@ export default function App() {
         </nav>
       )}
       <main className="main" id="main-content" tabIndex={-1}>
-        <LivingBackdrop />
         <div className="chat-main-wrap" style={{ display: view === "chat" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
           <Chat key={chatKey} me={me} models={models} autoInfo={autoInfo} recentSessions={recent} hidden={view !== "chat" || chatCompare} onUsage={() => { void refreshMe() }} drawerSignal={drawerSignal} assistant={activeAssistant} assistants={assistants} onSelectAssistant={(a) => setActiveAssistant(a)} onOpenSettings={openCapSettings} onOpenCompare={() => { setChatCompare(true); setRecentMenu(null) }} onOpenWorkspaceTemplate={(prompt) => { try { localStorage.setItem("bs_agent_seed", prompt) } catch { /* 忽略 */ } setAgentInitialSession(""); setView("agent"); void loadRecents() }} onOpenAgentTask={(sid) => { setAgentInitialSession(sid); setView("agent"); void loadRecents() }} />
           {chatCompare && (

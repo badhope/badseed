@@ -143,7 +143,7 @@ th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
 :root{--bg:#07110D;--bg-soft:#0E1E17;--panel:#F3E9D2;--panel-2:#ECE0C5;--ink:#142019;--ink-2:#31443A;--sub:#556558;--line:#CBBE9F;--line-soft:#DFD3B7;--accent:#2F6B4F;--accent-soft:#DCEAD8;--danger:#B4452A;--danger-soft:#F7DFD4;--ok:#2F6B4F;--ok-soft:#DCEAD8;--warn:#8A5A12;--warn-soft:#F5E6C4;--radius:18px;--shadow:0 18px 46px rgba(0,0,0,.32);
 --serif:"Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","Songti SC",Georgia,serif;--sans:"Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
 html{background:var(--bg)}
-body{background:var(--bg) url('/nocturne-grain.svg'),radial-gradient(1100px 560px at 88% -10%,rgba(200,243,106,.10),transparent 65%),radial-gradient(900px 520px at -5% 105%,rgba(47,107,79,.26),transparent 68%);background-attachment:fixed;color:#EDE6D3;min-height:100vh}
+body{background:var(--bg),radial-gradient(1100px 560px at 88% -10%,rgba(200,243,106,.10),transparent 65%),radial-gradient(900px 520px at -5% 105%,rgba(47,107,79,.26),transparent 68%);background-attachment:fixed;color:#EDE6D3;min-height:100vh}
 .wrap{max-width:1180px;padding:28px 22px 72px}
 header{margin-bottom:18px;flex-wrap:wrap;gap:12px}
 header .brand{gap:12px}
@@ -157,11 +157,11 @@ header .who a{color:#C8F36A}
 .tabs button{border-radius:999px;padding:8px 15px;color:#B7C8BC}
 .tabs button:hover{color:#F6F0DF;background:rgba(255,255,255,.05)}
 .tabs button.on{background:#C8F36A;color:#142019;font-weight:650;box-shadow:0 4px 18px rgba(200,243,106,.20)}
-.card,.stat,.login{color:var(--ink);background:var(--panel) url('/nocturne-grain.svg');border:1px solid #D9CCAE;border-radius:var(--radius);box-shadow:var(--shadow),inset 0 0 0 1px rgba(255,255,255,.32)}
+.card,.stat,.login{color:var(--ink);background:var(--panel);border:1px solid #D9CCAE;border-radius:var(--radius);box-shadow:var(--shadow),inset 0 0 0 1px rgba(255,255,255,.32)}
 .card{padding:20px 22px}
 .card+.card{margin-top:14px}
 .card>b{font-family:var(--serif);font-size:17px;font-weight:700;color:#142019;letter-spacing:.01em}
-.stat{background:var(--panel) url('/nocturne-grain.svg')}
+.stat{background:var(--panel)}
 .stat b{font-family:var(--serif);font-size:26px}
 .hint,.muted{color:var(--sub)}
 .login{max-width:420px;margin:72px auto;padding:38px 34px 30px;border-radius:24px}
@@ -210,7 +210,7 @@ input[type="checkbox"]:not(.native):focus-visible{outline:2px solid #2F6B4F;outl
 .adm-modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:18px}
 .adm-modal.hidden{display:none}
 .adm-modal-mask{position:absolute;inset:0;background:rgba(2,8,5,.68);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
-.adm-modal-card{position:relative;width:min(560px,100%);max-height:calc(100dvh - 36px);overflow:auto;background:#F3E9D2 url('/nocturne-grain.svg');color:#142019;border:1px solid #D9CCAE;border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.32);padding:20px 22px 18px}
+.adm-modal-card{position:relative;width:min(560px,100%);max-height:calc(100dvh - 36px);overflow:auto;background:#F3E9D2;color:#142019;border:1px solid #D9CCAE;border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.32);padding:20px 22px 18px}
 .adm-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .adm-modal-head b{font-family:var(--serif);font-size:20px;font-weight:700;color:#142019}
 .adm-modal-close{width:32px;height:32px;border:1px solid rgba(20,32,25,.14);border-radius:9px;background:rgba(255,255,255,.45);color:#31443A;font-size:18px;line-height:1;cursor:pointer}
@@ -229,6 +229,49 @@ input[type="checkbox"]:not(.native):focus-visible{outline:2px solid #2F6B4F;outl
 .adm-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);z-index:120;padding:9px 16px;border-radius:999px;background:#142019;color:#F6F3E8;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;max-width:min(90vw,520px);text-align:center}
 .adm-toast.show{opacity:1;transform:translate(-50%,0)}
 @media (max-width:720px){.adm-modal{padding:12px;align-items:end}.adm-modal-card{border-radius:18px;padding:17px 15px 14px;max-height:calc(100dvh - 24px)}.adm-modal-actions .btn{flex:1 1 120px}}
+
+/* ZCode Neutral 管理后台覆盖（v1.29.0）：中性灰白/黑白主色，去掉深林+暖纸+荧光绿 */
+:root{--bg:#FAFAFA;--bg-soft:#F5F5F5;--bg-hover:#E5E5E5;--panel:#FFFFFF;--panel-2:#FAFAFA;--ink:#404040;--ink-2:#262626;--text:#262626;--sub:#6B6B6B;--line:rgba(10,10,10,.10);--line-soft:rgba(10,10,10,.06);--accent:#0A0A0A;--accent-ink:#FAFAFA;--accent-soft:rgba(10,10,10,.06);--danger:#DC2626;--danger-soft:#FEF2F2;--ok:#16A34A;--ok-soft:#F0FDF4;--warn:#CA8A04;--warn-soft:#FEFCE8;--radius:12px;--shadow-sm:0 1px 2px rgba(0,0,0,.04);--shadow:0 2px 8px rgba(0,0,0,.05);--serif:var(--sans)}
+html{background:var(--bg)}
+body{background:var(--bg)!important;color:var(--text);min-height:100vh}
+header h1,.login .brand h2{font-family:var(--sans);font-weight:650;letter-spacing:-.02em;color:var(--ink-2)}
+header .brand::after{content:"BADSEED · ADMIN";color:var(--sub);letter-spacing:.14em}
+header .spark,.login .brand .spark{width:34px;height:34px;border-radius:10px;background:#0A0A0A;color:#FAFAFA;border:0;box-shadow:none}
+header .who{background:var(--panel);border:1px solid var(--line);color:var(--sub);box-shadow:none;backdrop-filter:none}
+header .who a{color:var(--ink-2)}
+.tabs{background:var(--bg-soft);border:1px solid var(--line);border-radius:12px;box-shadow:none;backdrop-filter:none;gap:4px}
+.tabs button{border-radius:8px;color:var(--sub)}
+.tabs button:hover{color:var(--text);background:var(--bg-hover)}
+.tabs button.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:var(--shadow-sm)}
+.card,.stat,.login{background:var(--panel)!important;color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
+.card>b,.stat b{font-family:var(--sans);font-weight:650;color:var(--ink-2);letter-spacing:-.01em}
+button.btn{border-radius:8px;border-color:var(--line);background:var(--panel);color:var(--text)}
+button.btn:hover{background:var(--bg-soft)}
+button.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.btn.primary:hover{background:#262626}
+button.btn.ghost{background:transparent;border-color:transparent}
+button.btn.ghost:hover{background:var(--bg-soft)}
+input,select,textarea{background:var(--panel);border-color:var(--line);border-radius:9px;color:var(--text)}
+input::placeholder,textarea::placeholder{color:var(--sub)}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--panel)}
+.badge{background:var(--bg-soft);color:var(--ink)}
+.badge.admin{background:var(--accent-soft);color:var(--text)}
+.bar-fill,.obs-bar{background:var(--accent)}
+.obs-metric{border-radius:10px}
+.rtable tr{background:var(--panel-2)}
+.adm-modal-mask{background:rgba(0,0,0,.45);backdrop-filter:blur(4px)}
+.adm-modal-card{background:var(--panel)!important;color:var(--text);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.adm-modal-head b{font-family:var(--sans);color:var(--ink-2)}
+.adm-modal-close{background:var(--panel);border-color:var(--line);color:var(--sub)}
+.adm-field label,.adm-check,.adm-refund-reason{color:var(--ink)}
+.adm-modal-err{color:var(--danger)}
+.adm-refund-row{background:var(--bg-soft);border-color:var(--line)}
+.adm-empty{color:var(--sub);border-color:var(--line)}
+.adm-toast{background:var(--ink-2);color:var(--bg);box-shadow:var(--shadow)}
+input[type="checkbox"]:not(.native){border-color:var(--line);background:var(--panel)}
+input[type="checkbox"]:not(.native):checked{background:var(--accent);border-color:var(--accent)}
+input[type="checkbox"]:not(.native):checked::after{border-color:var(--accent-ink)}
+input[type="checkbox"]:not(.native):focus-visible{outline-color:var(--accent)}
 </style>
 </head>
 <body>

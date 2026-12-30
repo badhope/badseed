@@ -16,9 +16,11 @@ function stampServiceWorker() {
   }
 }
 
+const proxyTarget = process.env.BS_PROXY_TARGET || "http://127.0.0.1:4400"
+
 export default defineConfig({
   plugins: [react(), stampServiceWorker()],
-  server: { port: 5173, proxy: { "/api": "http://127.0.0.1:4400", "/admin": "http://127.0.0.1:4400" } },
+  server: { port: 5173, proxy: { "/api": proxyTarget, "/admin": proxyTarget } },
   build: {
     rollupOptions: {
       output: {

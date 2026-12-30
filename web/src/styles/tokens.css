@@ -1,96 +1,114 @@
 /* ============================================================
-   Badseed Design System · Nocturne Seed（暗夜种子图书馆）
-   唯一令牌入口：默认深林墨夜（:root / [data-theme="dark"]），
-   浅色备选晨雾纸光（[data-theme="light"]）。全站不再保留旧陶土浅色令牌。
+   Badseed Design System · ZCode Neutral（对齐 zai-org/ZCode DESIGN.md）
+   唯一令牌入口：默认浅色中性（:root / [data-theme="light"]），深色中性（[data-theme="dark"]）。
+   去掉 Nocturne Seed 的墨绿荧光/暖米纸张/衬线大标题，全站使用无衬线 + 中性语义色。
    ============================================================ */
 
 :root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --display: "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
-  --serif: var(--display);
-  --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-
-  --lime: #C8F36A;
-  --lime-bright: #DDFF94;
-  --lime-soft: rgba(200, 243, 106, .13);
-  --lime-line: rgba(200, 243, 106, .24);
-  --ember: #E8623C;
-  --forest: #07110D;
-  --paper: #F3E9D2;
-  --paper-2: #ECE0C5;
-  --paper-ink: #142019;
-  --paper-ink-2: #3B4A3F;
-  --paper-sub: #556558;
-  --paper-line: rgba(20, 32, 25, .17);
-  --paper-line-soft: rgba(20, 32, 25, .09);
-
-  --bg: #07110D;
-  --bg-soft: #0D1B15;
-  --bg-hover: #14261D;
-  --panel: #0E1E17;
-  --panel-2: #10231B;
-  --rail: #08130F;
-  --ink: #F2F0E6;
-  --ink-2: #CBD6C9;
-  --sub: #8FA697;
-  --muted: var(--sub);
-  --text: var(--ink);
-  --line: rgba(226, 240, 222, .14);
-  --line-soft: rgba(226, 240, 222, .08);
-
-  --accent: var(--lime);
-  --accent-soft: rgba(200, 243, 106, .13);
-  --accent-ink: #0B1511;
-  --ok: #C8F36A;
-  --ok-soft: rgba(200, 243, 106, .12);
-  --danger: #FF7A5F;
-  --danger-soft: rgba(255, 122, 95, .13);
-  --warn: #F0B35A;
-  --warn-soft: rgba(240, 179, 90, .13);
-
-  --radius: 18px;
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, .22);
-  --shadow: 0 4px 14px rgba(0, 0, 0, .28), 0 22px 52px rgba(0, 0, 0, .32);
-  --shadow-composer: 0 20px 54px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .055);
-  --shadow-paper: 0 1px 0 rgba(255, 255, 255, .55) inset, 0 18px 42px rgba(0, 0, 0, .32);
-}
-
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #EEE3CB;
-  --bg-soft: #E4D5B8;
-  --bg-hover: #DAC9A8;
-  --panel: #F7EEDB;
-  --panel-2: #EFE2C6;
-  --rail: #0B1511;
-  --ink: #142019;
-  --ink-2: #3B4A3F;
-  --sub: #556558;
-  --text: var(--ink);
-  --line: rgba(20, 32, 25, .16);
-  --line-soft: rgba(20, 32, 25, .09);
-  --accent: #355F2B;
-  --accent-soft: rgba(53, 95, 43, .13);
-  --accent-ink: #F3E9D2;
-  --lime: #355F2B;
-  --lime-bright: #2A4D22;
-  --lime-soft: rgba(53, 95, 43, .12);
-  --lime-line: rgba(53, 95, 43, .28);
-  --ok: #2F6B3F;
-  --ok-soft: rgba(47, 107, 63, .12);
-  --danger: #B4472F;
-  --danger-soft: rgba(180, 71, 47, .12);
-  --warn: #9A6415;
-  --warn-soft: rgba(154, 100, 21, .13);
-  --shadow-sm: 0 1px 2px rgba(66, 46, 24, .08);
-  --shadow: 0 2px 8px rgba(66, 46, 24, .06), 0 18px 44px rgba(66, 46, 24, .10);
-  --shadow-composer: 0 14px 40px rgba(66, 46, 24, .13);
-  --shadow-paper: 0 1px 0 rgba(255, 255, 255, .55) inset, 0 16px 36px rgba(66, 46, 24, .12);
+  --sans: "Public Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --display: var(--sans);
+  --serif: var(--sans);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --lime: #0A0A0A;
+  --lime-bright: #262626;
+  --lime-soft: rgba(10, 10, 10, .06);
+  --lime-line: rgba(10, 10, 10, .14);
+  --ember: #DC2626;
+  --forest: #171717;
+  --paper: #FFFFFF;
+  --paper-2: #FAFAFA;
+  --paper-ink: #262626;
+  --paper-ink-2: #404040;
+  --paper-sub: #6B6B6B;
+  --paper-line: rgba(10, 10, 10, .10);
+  --paper-line-soft: rgba(10, 10, 10, .06);
+
+  --bg: #FAFAFA;
+  --bg-soft: #F5F5F5;
+  --bg-hover: #E5E5E5;
+  --panel: #FFFFFF;
+  --panel-2: #F5F5F5;
+  --rail: #F5F5F5;
+  --ink: #404040;
+  --ink-2: #262626;
+  --sub: #6B6B6B;
+  --muted: var(--sub);
+  --text: #262626;
+  --line: rgba(10, 10, 10, .10);
+  --line-soft: rgba(10, 10, 10, .06);
+
+  --accent: #0A0A0A;
+  --accent-soft: rgba(10, 10, 10, .06);
+  --accent-line: rgba(10, 10, 10, .18);
+  --accent-ink: #FAFAFA;
+  --ok: #16A34A;
+  --ok-soft: #F0FDF4;
+  --danger: #DC2626;
+  --danger-soft: #FEF2F2;
+  --warn: #CA8A04;
+  --warn-soft: #FEFCE8;
+  --warn-ink: #A16207;
+  --spec-accent: #0284C7;
+
+  --radius: 10px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .04);
+  --shadow: 0 2px 8px rgba(0, 0, 0, .05);
+  --shadow-composer: 0 8px 28px rgba(0, 0, 0, .06);
+  --shadow-paper: none;
 }
 
-/* 动效令牌：全站只用这三档缓动与三档时长 */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --lime: #FAFAFA;
+  --lime-bright: #FFFFFF;
+  --lime-soft: rgba(255, 255, 255, .08);
+  --lime-line: rgba(255, 255, 255, .16);
+  --ember: #F87171;
+  --forest: #0A0A0A;
+  --paper: #171717;
+  --paper-2: #1F1F1F;
+  --paper-ink: #E5E5E5;
+  --paper-ink-2: #D4D4D4;
+  --paper-sub: #A3A3A3;
+  --paper-line: rgba(255, 255, 255, .10);
+  --paper-line-soft: rgba(255, 255, 255, .06);
+
+  --bg: #171717;
+  --bg-soft: #1F1F1F;
+  --bg-hover: #262626;
+  --panel: #171717;
+  --panel-2: #1F1F1F;
+  --rail: #0A0A0A;
+  --ink: #E5E5E5;
+  --ink-2: #FAFAFA;
+  --sub: #A3A3A3;
+  --muted: var(--sub);
+  --text: #FAFAFA;
+  --line: rgba(255, 255, 255, .10);
+  --line-soft: rgba(255, 255, 255, .06);
+
+  --accent: #FAFAFA;
+  --accent-soft: rgba(255, 255, 255, .08);
+  --accent-line: rgba(255, 255, 255, .18);
+  --accent-ink: #0A0A0A;
+  --ok: #4ADE80;
+  --ok-soft: rgba(74, 222, 128, .12);
+  --danger: #F87171;
+  --danger-soft: rgba(248, 113, 113, .12);
+  --warn: #FACC15;
+  --warn-soft: rgba(250, 204, 21, .12);
+  --warn-ink: #FDE047;
+  --spec-accent: #38BDF8;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .22);
+  --shadow: 0 4px 14px rgba(0, 0, 0, .28);
+  --shadow-composer: 0 12px 36px rgba(0, 0, 0, .36);
+  --shadow-paper: none;
+}
+
 :root {
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-std: cubic-bezier(.4, 0, .2, 1);
@@ -106,10 +124,11 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   background: var(--bg);
-  color: var(--ink);
+  color: var(--text);
   font-family: var(--sans);
-  font-size: 14.5px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
@@ -120,20 +139,19 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 img, svg { flex: none; }
-::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+::selection { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 
-.small { font-size: 12.5px; }
+.small { font-size: 12px; }
 .muted { color: var(--sub); }
-.lead { color: var(--sub); font-size: 14.5px; line-height: 1.68; margin: 0 0 22px; }
+.lead { color: var(--sub); font-size: 14px; line-height: 1.6; margin: 0 0 20px; }
 .mono { font-family: var(--mono); font-size: .92em; }
 .txt { min-width: 0; overflow-wrap: anywhere; }
 
 .skip-link {
   position: fixed; top: -60px; left: 12px; z-index: 200;
-  background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 10px;
+  background: var(--ink-2); color: var(--bg); padding: 8px 14px; border-radius: 8px;
   transition: top .15s;
 }
 .skip-link:focus { top: 12px; }
-
