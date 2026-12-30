@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { centerActiveTab } from "../ux"
 import { api, type AutoModelInfo, type Me, type Model } from "../api"
-import { IconTrash } from "../components/Icons"
+import { IconSearch, IconTrash } from "../components/Icons"
 import { toast } from "sonner"
 import { CodeSearchSettings } from "../components/CodeSearchSettings"
 import { McpAccessCard, PluginConfigsPanel } from "../components/PluginExtensions"
@@ -72,6 +72,19 @@ function settingsTabFromUrl(): "account" | "models" | "prefs" | "support" {
   return "account"
 }
 
+type SettingsSearchItem = { tab: "account" | "models" | "prefs" | "support"; target: string; label: string; hint: string; keywords: string }
+const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
+  { tab: "account", target: "set-account", label: "账户与安全", hint: "登录、密码、两步验证、数据导出", keywords: "账户 账号 密码 邮箱 登录 注册 退出 两步验证 TOTP 导出 数据 隐私 注销" },
+  { tab: "account", target: "billing-card", label: "余额与充值", hint: "余额、充值档位、订单、退款、资金明细、账单 CSV", keywords: "余额 充值 订单 支付 退款 流水 账单 资金 CSV 兑换码 续付" },
+  { tab: "models", target: "capabilities-card", label: "能力自检", hint: "服务/模型/语音/图像/搜索逐项真实自检", keywords: "能力 自检 健康 测试 诊断 服务 模型 语音 图像 搜索" },
+  { tab: "models", target: "capabilities-card", label: "我的模型与能力（自带 Key）", hint: "接口地址、Key、模型名、语音/图像/搜索/实时语音配置", keywords: "模型 接口 地址 Key API 密钥 语音 图像 绘图 搜索 实时 预设 BYOK 自动路由 语义 代码搜索" },
+  { tab: "prefs", target: "set-appearance", label: "外观与主题", hint: "浅色 / 深色主题切换", keywords: "外观 主题 浅色 深色 暗色 显示 模式" },
+  { tab: "prefs", target: "set-commands", label: "快捷指令", hint: "自定义 / 指令与常用提示词", keywords: "快捷指令 命令 slash 指令 自定义 提示词 润色" },
+  { tab: "prefs", target: "set-push", label: "通知推送（浏览器 / 后台推送）", hint: "PWA 安装、后台推送与通知权限", keywords: "通知 推送 PWA 后台 安装 权限 提醒" },
+  { tab: "support", target: "set-feedback", label: "问题反馈", hint: "提交故障、建议或疑问", keywords: "反馈 问题 故障 建议 Bug 联系 客服" },
+  { tab: "support", target: "set-help", label: "帮助与关于", hint: "使用说明、快捷键、版本信息、隐私协议", keywords: "帮助 关于 版本 快捷键 使用说明 隐私 协议" },
+]
+
 export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav, onLogout, onLogin }: { me: Me; models: Model[]; autoInfo?: AutoModelInfo | null; onUsage: () => void; onModelsChanged: () => void; onNav?: (v: "notes" | "compare" | "memory" | "help") => void; onLogout: () => void; onLogin: () => void }) {
   const isGuest = !!me.is_guest
   const [code, setCode] = useState("")
@@ -132,6 +145,25 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
   const [pushErr, setPushErr] = useState("")
   const [capTab, setCapTab] = useState<"model" | "voice" | "image" | "search">("model")
   const [settingsTab, setSettingsTab] = useState<"account" | "models" | "prefs" | "support">(() => settingsTabFromUrl())
+  const [settingsSearch, setSettingsSearch] = useState("")
+  const settingsSearchHits = settingsSearch.trim()
+    ? SETTINGS_SEARCH_ITEMS.filter((it) => (it.label + " " + it.hint + " " + it.keywords).toLowerCase().includes(settingsSearch.trim().toLowerCase())).slice(0, 8)
+    : []
+  function goToSettingItem(it: SettingsSearchItem) {
+    setSettingsSearch("")
+    setSettingsTab(it.tab)
+    const target = "/settings/" + it.tab
+    if (window.location.pathname + window.location.search !== target) {
+      try { window.history.pushState({ view: "settings" }, "", target) } catch { /* 忽略 */ }
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(it.target)
+      if (!el) return
+      el.scrollIntoView({ behavior: "smooth", block: "center" })
+      el.classList.add("settings-flash")
+      window.setTimeout(() => el.classList.remove("settings-flash"), 1300)
+    }, 160)
+  }
   useEffect(() => {
     const t = window.setTimeout(() => {
       centerActiveTab(document)
@@ -763,30 +795,60 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
 
   return (
     <div className="page">
-      <div className="page-col">
-        <h2>设置</h2>
-        <p className="lead">管理你的账户、模型与使用偏好。所有改动立即保存，访客状态下也能自定义模型与快捷指令。</p>
+      <div className="page-col settings-col">
+        <div className="settings-layout">
+          <aside className="settings-side" aria-label="设置目录">
+            <div className="settings-side-head">
+              <h2>设置</h2>
+              <p className="lead">管理你的账户、模型与使用偏好。所有改动立即保存，访客状态下也能自定义模型与快捷指令。</p>
+            </div>
+            <div className="settings-search">
+              <div className="settings-search-box">
+                <IconSearch size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={settingsSearch}
+                  onChange={(e) => setSettingsSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && settingsSearchHits[0]) { e.preventDefault(); goToSettingItem(settingsSearchHits[0]) } if (e.key === "Escape") setSettingsSearch("") }}
+                  placeholder="搜索设置项，如 模型 / 余额 / 主题"
+                  aria-label="搜索设置项"
+                />
+              </div>
+              {settingsSearch.trim() && (
+                <div className="settings-search-results" role="listbox" aria-label="设置搜索结果">
+                  {settingsSearchHits.map((it) => (
+                    <button key={it.tab + it.target + it.label} type="button" role="option" aria-selected="false" className="settings-search-item" onClick={() => goToSettingItem(it)}>
+                      <span>{it.label}</span>
+                      <small>{it.hint}</small>
+                    </button>
+                  ))}
+                  {settingsSearchHits.length === 0 && <div className="settings-search-empty">没有匹配的设置项，试试「模型 / 余额 / 主题 / 反馈」</div>}
+                </div>
+              )}
+            </div>
+            <div className="settings-tabs" role="tablist" aria-label="设置分区">
+              {([
+                ["account", "账户与安全"],
+                ["models", "模型与能力"],
+                ["prefs", "偏好与提醒"],
+                ["support", "帮助与反馈"],
+              ] as const).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={settingsTab === id} className={`settings-tab ${settingsTab === id ? "on" : ""}`} onClick={() => {
+                  setSettingsSearch("")
+                  setSettingsTab(id)
+                  const target = "/settings/" + id
+                  if (window.location.pathname + window.location.search !== target) {
+                    try { window.history.pushState({ view: "settings" }, "", target) } catch { /* 忽略 */ }
+                  }
+                }}>{label}</button>
+              ))}
+            </div>
+          </aside>
 
-        <div className="settings-tabs" role="tablist" aria-label="设置分区">
-          {([
-            ["account", "账户与安全"],
-            ["models", "模型与能力"],
-            ["prefs", "偏好与提醒"],
-            ["support", "帮助与反馈"],
-          ] as const).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={settingsTab === id} className={`settings-tab ${settingsTab === id ? "on" : ""}`} onClick={() => {
-              setSettingsTab(id)
-              const target = "/settings/" + id
-              if (window.location.pathname + window.location.search !== target) {
-                try { window.history.pushState({ view: "settings" }, "", target) } catch { /* 忽略 */ }
-              }
-            }}>{label}</button>
-          ))}
-        </div>
-
+          <div className="settings-main">
         <div className="settings-panel" key={settingsTab} role="tabpanel">
         {settingsTab === "account" && (<>
-          <div className="card">
+          <div className="card" id="set-account">
             <h3>账户</h3>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div>
@@ -1470,11 +1532,11 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
         </>)}
 
         {settingsTab === "prefs" && (<>
-          <div className="card">
+          <div className="card" id="set-appearance">
             <h3>外观</h3>
             <div className="row">
-              <button className={`chip ${theme === "light" ? "on" : ""}`} onClick={() => applyTheme("light")}>晨雾纸光</button>
-              <button className={`chip ${theme === "dark" ? "on" : ""}`} onClick={() => applyTheme("dark")}>深林墨夜</button>
+              <button className={`chip ${theme === "light" ? "on" : ""}`} onClick={() => applyTheme("light")}>浅色（中性）</button>
+              <button className={`chip ${theme === "dark" ? "on" : ""}`} onClick={() => applyTheme("dark")}>深色（中性）</button>
             </div>
             <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
               {"Notification" in window ? (
@@ -1538,7 +1600,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
             </div>
           )}
 
-          <div className="card">
+          <div className="card" id="set-commands">
             <h3>快捷指令</h3>
             <p className="small muted" style={{ marginTop: 0 }}>保存常用提示词，在输入框敲 <code>/</code> 就能一键填入。</p>
             <div className="row" id="cmd-editor" style={{ marginBottom: 10, scrollMarginTop: 16 }}>
@@ -1577,7 +1639,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
         </>)}
 
         {settingsTab === "support" && (<>
-          <div className="card">
+          <div className="card" id="set-feedback">
             <h3>问题反馈</h3>
             <p className="small muted" style={{ marginTop: 0 }}>遇到故障、想要新功能，或者哪里用起来别扭，都可以提交反馈；提交后能在这里查看处理进度和管理员回复。</p>
             <div className="row">
@@ -1586,7 +1648,7 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
             </div>
           </div>
 
-          <div className="card">
+          <div className="card" id="set-help">
             <h3>帮助与关于</h3>
             <p className="small muted" style={{ marginTop: 0 }}>查看使用说明、快捷键、常见问题与版本信息。</p>
             <div className="row">
@@ -1597,7 +1659,8 @@ export function Settings({ me, models, autoInfo, onUsage, onModelsChanged, onNav
           </div>
         </>)}
         </div>
-
+          </div>
+        </div>
       </div>
     </div>
   )
