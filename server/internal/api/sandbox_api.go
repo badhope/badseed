@@ -69,3 +69,44 @@ func (a *API) handleSandboxPolicy(w http.ResponseWriter, r *http.Request, u stor
 		writeErr(w, 405, "不支持的请求方法")
 	}
 }
+
+// handleBrowserPolicy 读取/保存当前工作区的浏览器站点策略（是否仅允许白名单 + 主机列表）。
+func (a *API) handleBrowserPolicy(w http.ResponseWriter, r *http.Request, u store.User) {
+	root, ok := a.requestWorkspaceRoot(w, r, u)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		policy, err := workspace.LoadBrowserPolicy(root)
+		if err != nil {
+			writeErr(w, 400, "读取浏览器策略失败："+err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"policy": policy, "defaults": workspace.DefaultBrowserPolicy()})
+	case http.MethodPut:
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if err != nil {
+			writeErr(w, 400, "读取请求失败")
+			return
+		}
+		var in struct {
+			Policy *workspace.BrowserPolicy `json:"policy"`
+		}
+		var policy workspace.BrowserPolicy
+		if err := json.Unmarshal(raw, &in); err == nil && in.Policy != nil {
+			policy = *in.Policy
+		} else if err2 := json.Unmarshal(raw, &policy); err2 != nil {
+			writeErr(w, 400, "参数格式不正确：请传浏览器策略 JSON")
+			return
+		}
+		saved, err := workspace.SaveBrowserPolicy(root, policy)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "policy": saved, "defaults": workspace.DefaultBrowserPolicy()})
+	default:
+		writeErr(w, 405, "不支持的请求方法")
+	}
+}

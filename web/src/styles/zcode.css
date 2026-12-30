@@ -468,3 +468,50 @@
   .work-artifact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .work-artifact-thumb img { height: 120px; }
 }
+
+/* ZCode 对齐：浏览器侧栏与站点白名单（ZC-07） */
+.agent-pane.browser-pane { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.browser-panel { display: flex; flex-direction: column; gap: 10px; padding: 12px; min-height: 0; }
+.browser-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.browser-panel-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.browser-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; line-height: 1.5; }
+.browser-status-row .small { min-width: 180px; flex: 1; }
+.browser-gallery-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.browser-empty { padding: 18px 8px; color: var(--sub); font-size: 12.5px; line-height: 1.6; text-align: center; }
+.browser-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.browser-shot {
+  display: flex; flex-direction: column; gap: 4px; padding: 0; overflow: hidden;
+  border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-soft);
+  color: var(--sub); font-size: 11px; text-align: left;
+}
+.browser-shot:hover { border-color: var(--line); }
+.browser-shot img { width: 100%; height: 110px; object-fit: cover; background: var(--panel); display: block; }
+.browser-shot span { display: block; padding: 0 7px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-policy-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px;
+  border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel);
+}
+.browser-policy-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.browser-policy-head > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); }
+.browser-policy-toggle {
+  height: 27px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--bg-soft); color: var(--sub); font-size: 11.5px;
+}
+.browser-policy-toggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.browser-policy-card p { margin: 0; line-height: 1.55; }
+.browser-policy-card .input { width: 100%; height: auto; min-height: 72px; padding: 8px 10px; font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+.browser-policy-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.browser-policy-ops .err { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); }
+.panel-err { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 12px; }
+.browser-preview { position: fixed; inset: 0; z-index: 95; }
+.work-browser-policy { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.work-browser-policy summary { cursor: pointer; color: var(--sub); font-size: 12px; margin-bottom: 8px; }
+@media (max-width: 720px) {
+  .browser-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .browser-shot img { height: 120px; }
+}
+
+/* Agent 侧栏 5 个 Tab 与右上角操作按钮防重叠 */
+.agent-side-tabs { align-items: flex-start; gap: 4px; }
+.agent-side-tabs .side-tab-row { flex-wrap: wrap; flex: 1; min-width: 0; max-width: calc(100% - 64px); gap: 4px; }
+.agent-side-tabs .side-tab-row button { padding: 4px 7px; font-size: 11.5px; }

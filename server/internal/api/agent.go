@@ -1607,8 +1607,15 @@ func (a *API) startWorkspaceMCP(root string) ([]agentToolDef, map[string]*mcpBin
 	return defs, bindings, clients, initErrs
 }
 
-func execMCPTool(ctx context.Context, binding *mcpBinding, args map[string]any) agentToolOutcome {
+func execMCPTool(ctx context.Context, root string, binding *mcpBinding, args map[string]any) agentToolOutcome {
 	summary := "MCP " + binding.tool.Server + " · " + binding.origName
+	// 内置 Playwright MCP 导航受工作区浏览器白名单约束（默认关闭白名单保持兼容）。
+	if binding.tool.Server == "browser" && binding.origName == "browser_navigate" {
+		rawURL, _ := args["url"].(string)
+		if allowed, reason := workspace.BrowserURLAllowed(root, rawURL); !allowed {
+			return agentToolOutcome{Summary: summary + "（被白名单拦截）", Output: reason, IsError: true}
+		}
+	}
 	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	out, err := binding.client.CallTool(cctx, binding.origName, args)
@@ -2304,7 +2311,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 			totalPrompt += subUsage.PromptTokens
 			totalCompletion += subUsage.CompletionTokens
 		} else if binding != nil {
-			out = execMCPTool(ctx, binding, args)
+			out = execMCPTool(ctx, root, binding, args)
 		} else {
 			out = a.execAgentToolForUser(ctx, u, root, name, args, call.ID)
 		}

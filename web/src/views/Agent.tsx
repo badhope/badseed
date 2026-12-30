@@ -7,6 +7,7 @@ import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
 import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
 import PtyTerminal from "../components/PtyTerminal"
+import { BrowserPanel } from "../components/BrowserPanel"
 import { usePagedList } from "../hooks/usePagedList"
 import { ListLoadMore } from "../components/PageState"
 
@@ -590,7 +591,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null)
   const previewImgRef = useRef<HTMLImageElement | null>(null)
   const [sending, setSending] = useState(false)
-  const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal">("files")
+  const [sideTab, setSideTab] = useState<"files" | "preview" | "git" | "terminal" | "browser">("files")
   const [rt, setRt] = useState<RuntimeInfo | null>(null)
   const [rtBusy, setRtBusy] = useState(false)
   const [rtMsg, setRtMsg] = useState("")
@@ -1816,7 +1817,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
     setGitCollabMsg(ok ? "已复制 PR/MR 链接" : "复制失败，请手动复制链接")
   }
 
-  async function openSideTab(tab: "files" | "preview" | "git" | "terminal") {
+  async function openSideTab(tab: "files" | "preview" | "git" | "terminal" | "browser") {
     setSideTab(tab)
     setRtMsg("")
     setMobileExecOpen(false)
@@ -2645,6 +2646,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               <button className={sideTab === "preview" ? "on" : ""} onClick={() => void openSideTab("preview")} title="内置浏览器预览"><IconGlobe size={12} /> 预览{preview && <span className="preview-live-dot" aria-hidden="true" />}</button>
               <button className={sideTab === "git" ? "on" : ""} onClick={() => void openSideTab("git")}>仓库</button>
               <button className={sideTab === "terminal" ? "on" : ""} onClick={() => void openSideTab("terminal")}>终端</button>
+              <button className={sideTab === "browser" ? "on" : ""} onClick={() => void openSideTab("browser")} title="内置浏览器截图与站点白名单"><IconGlobe size={12} /> 浏览器</button>
             </div>
             <div className="row">
               {sideTab === "files" && (
@@ -3086,6 +3088,11 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               {rtMsg && <div className="repo-msg small">{rtMsg}</div>}
               {(!rt?.terminals || rt.terminals.length === 0) && <div className="empty">还没有后台任务或终端。<br />点「打开终端」开始，或启动一个长命令。</div>}
               {(rt?.terminals || []).map((t) => terminalCard(t))}
+            </div>
+          )}
+          {sideTab === "browser" && (
+            <div className="agent-pane browser-pane">
+              <BrowserPanel />
             </div>
           )}
         </aside>

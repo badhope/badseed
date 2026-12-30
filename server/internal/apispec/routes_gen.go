@@ -96,6 +96,8 @@ var scannedRoutes = []Route{
 	{Method: "POST", Path: "/api/auth/verify-totp", Handler: "a.handleVerifyTOTP", Auth: "public"},
 	{Method: "GET", Path: "/api/billing/ledger", Handler: "a.loginOnly(a.handleBillingLedger)", Auth: "login"},
 	{Method: "GET", Path: "/api/billing/summary", Handler: "a.loginOnly(a.handleBillingSummary)", Auth: "login"},
+	{Method: "GET", Path: "/api/browser/policy", Handler: "a.loginOnly(a.handleBrowserPolicy)", Auth: "login"},
+	{Method: "PUT", Path: "/api/browser/policy", Handler: "a.loginOnly(a.handleBrowserPolicy)", Auth: "login"},
 	{Method: "GET", Path: "/api/capabilities", Handler: "a.auth(a.handleGetCapabilities)", Auth: "login"},
 	{Method: "POST", Path: "/api/capabilities/search/test", Handler: "a.auth(a.handleTestSearchCapability)", Auth: "login"},
 	{Method: "POST", Path: "/api/capabilities/stt/test", Handler: "a.auth(a.handleTestSTTCapability)", Auth: "login"},

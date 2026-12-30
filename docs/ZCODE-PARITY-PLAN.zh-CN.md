@@ -81,7 +81,8 @@
 
 - [x] **ZC-03b Chat 工作面板进阶 Tab** — v1.37.0（本版）：`WorkPanel.tsx` 新增三个 Tab：**产物**（读 `/api/workspace/files`，过滤交付格式与 skills/projects/.badseed/browser-output，按任务改动优先+修改时间排序，图片缩略图点击开面板内全屏预览/原图，文档显示文件行直达 `/api/workspace/file`，支持刷新与跳完整工作区）；**终端**（读 `/api/workspace/runtime` 终端列表、select 切换、`/api/workspace/terminals/output?id=&offset=-1` 每 2s 刷新输出，PTY 提示到完整工作区操作）；**浏览器**（筛选 `browser-output/` 图片画廊，缩略图点击预览原图，无截图时中文引导 Playwright MCP；支持刷新）；tabs 横向可滚动适配移动端；预览层 .work-preview 带原图/关闭按钮。
   - 验收：Playwright 模拟任务流验证 6 个 tabs（概览/步骤/改动/产物/终端/浏览器），产物页显示 1 个文档行 + 1 个图片缩略图，终端页显示 mock 输出，浏览器页显示 1 张 `browser-output/home.png` 缩略图，无 pageerror；截图 `/tmp/bs-zcode/work-panel-tabs.png`。
-- [ ] **ZC-07 浏览器侧栏与 CUA 权限**：利用现有 Playwright MCP 输出在 Agent/Chat 侧栏显示浏览器会话 Tab（实时截图、步骤、可接管/停止）；新增浏览器权限确认弹窗与站点白名单；CUA 桌面控制作为 P2 安全评估后接入同一审批。
+- [x] **ZC-07 浏览器侧栏与站点白名单（CUA 留 P2）** — v1.38.0（本版）：**后端**：新增 `workspace.BrowserPolicy`（`.badseed/browser.json`，默认不限制；`whitelist_only + allowed_hosts` 支持域名/完整 URL/通配符 `*.domain`，规范化去重、最多 50、非法域名报中文错误）；新增 `GET/PUT /api/browser/policy`（登录用户，按当前项目工作区根目录读写）；`execMCPTool` 对内置 `browser_navigate` 调用前执行 `BrowserURLAllowed`，命中白名单外返回中文拦截原因并标记工具失败，策略损坏拒绝放行；新增 `browser_policy_test.go` 覆盖默认放行/去重/通配符/拦截/非 http/非法域名/损坏文件拒绝。**前端**：新增 `components/BrowserPanel.tsx`（`BrowserPanel` + `BrowserPolicyCard`）：Agent 侧栏新增「浏览器」Tab，显示 Playwright MCP 可用状态、`browser-output/` 验收截图缩略图画廊（点击面板内预览/原图）、站点白名单卡片（关闭时「允许任意站点」，开启前弹 `uiConfirm` 确认，textarea 填域名/URL/通配符，保存后中文状态反馈）；Chat WorkPanel 浏览器 Tab 补可折叠「站点白名单与浏览器权限」；修复 Agent 5 个侧栏 Tab 与右上操作按钮重叠（Tab 行自动换行缩窄）。CUA 桌面控制按计划仍在 ZC-22 评估，不在本项范围内。
+  - 验收：`go test ./internal/workspace -run TestBrowserPolicy -count=1`、`go test ./internal/api -run 'TestHealth|TestSandbox'` 通过；Playwright 模拟登录工作区验证「浏览器」Tab 可点击、截图 1 张、白名单卡片渲染、点击开启弹出确认弹窗、确认后保存 `whitelist_only:true` 与 `['example.com','*.badhope.top']`、无 pageerror；截图 `/tmp/bs-zcode/browser-panel.png`。
 - [ ] **ZC-08 Git 提交图与工作树管理**：Agent 仓库面板增加提交图（graph/log 分页）与分支切换悬浮入口；新增独立「工作树」列表（状态/合并/丢弃/移除/在主工作区打开）；不新增破坏性默认操作，写操作继续确认。
 - [ ] **ZC-09 子智能体目录侧栏**：任务详情展示并行子智能体列表（角色/状态/轮数/token），点击查看子任务事件或结果；复用现有任务事件持久化。
 - [ ] **ZC-10 工作流运行侧栏/时间线**：工作流运行详情增加图形化阶段时间线、每步状态/耗时/重试/跳过/审批与产物卡片；支持在侧栏对比两次运行。
@@ -117,5 +118,5 @@
 
 ## 6. 当前进度
 
-- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）。
-- 下一步自动执行：P1 的 **ZC-07 浏览器侧栏与权限** → **ZC-08 Git 提交图与工作树管理** → **ZC-09 子智能体目录侧栏**。
+- 已完成：v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）。
+- 下一步自动执行：P1 的 **ZC-08 Git 提交图与工作树管理** → **ZC-09 子智能体目录侧栏** → **ZC-10 工作流运行侧栏/时间线**。

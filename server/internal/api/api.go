@@ -562,6 +562,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/workspace/runtime", a.loginOnly(a.handleWorkspaceRuntime))
 	a.mux.HandleFunc("GET /api/sandbox", a.loginOnly(a.handleSandboxPolicy))
 	a.mux.HandleFunc("PUT /api/sandbox", a.loginOnly(a.handleSandboxPolicy))
+	a.mux.HandleFunc("GET /api/browser/policy", a.loginOnly(a.handleBrowserPolicy))
+	a.mux.HandleFunc("PUT /api/browser/policy", a.loginOnly(a.handleBrowserPolicy))
 	a.mux.HandleFunc("POST /api/workspace/lsp/install", a.loginOnly(a.handleWorkspaceLSPInstall))
 	a.mux.HandleFunc("GET /api/sessions", a.auth(a.handleListSessions))
 	a.mux.HandleFunc("POST /api/sessions", a.auth(a.handleCreateSession))

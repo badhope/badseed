@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { X, ExternalLink, RefreshCw, Check, Ban, FileText, ListTree, AlertTriangle, Clock3, Image as ImageIcon, Terminal as TerminalIcon, Globe, FolderOpen } from "lucide-react"
 import { api } from "../api"
+import { BrowserPolicyCard } from "./BrowserPanel"
 
 type WPEvent = {
   id: number
@@ -382,6 +383,10 @@ export function WorkPanel({ sessionId, prompt, onClose, onOpenAgent }: Props) {
                 <button type="button" className="btn small" onClick={() => onOpenAgent(sessionId)}><ExternalLink size={13} /> 在完整工作区预览</button>
               </div>
             )}
+            <details className="work-browser-policy">
+              <summary>站点白名单与浏览器权限</summary>
+              <BrowserPolicyCard />
+            </details>
           </div>
         )}
       </div>
