@@ -2047,27 +2047,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
         </div>
         <div className="agent-head-ops">
           {onBack && <button type="button" className="btn ghost small agent-back" onClick={onBack} title="返回对话" aria-label="返回对话"><IconBack size={14} /><span>对话</span></button>}
+          <span className="agent-mobile-title">工作区</span>
           <select className="input agent-sel agent-task-jump" value={sessionId} onChange={(e) => selectSession(e.target.value)} title="切换历史任务" aria-label="切换历史任务">
             <option value="">选择历史任务…</option>
             {sessions.map((s) => <option key={s.session_id} value={s.session_id}>{s.title || s.prompt.slice(0, 18)}</option>)}
           </select>
           <button type="button" className="btn ghost small agent-projects-toggle" onClick={() => setMobileProjectsOpen((v) => !v)} aria-label="项目筛选与整理" aria-expanded={mobileProjectsOpen} title="项目筛选与整理"><IconFolder size={14} /></button>
-          <button className="btn small" onClick={() => void startNew()}>＋ 新任务</button>
-        </div>
-        <div className={`agent-mobile-projbar ${mobileProjectsOpen ? "open" : ""}`}>
-          <select className="input agent-sel agent-proj-jump" value={projectFilter} onChange={(e) => switchProject(e.target.value)} aria-label="切换项目工作区（移动端）" title="切换项目工作区">
-            <option value="all">全部任务 · 主工作区</option>
-            <option value="__none__">未分组 · 主工作区</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>项目目录：{p.name}（{p.threads}）</option>)}
-          </select>
-          <button type="button" className="btn ghost small" onClick={() => void createProject()} aria-label="新建项目（移动端）" title="新建项目"><IconPlus size={13} /></button>
-          {projectFilter !== "all" && projectFilter !== "__none__" && (
-            <>
-              <button type="button" className="btn ghost small" onClick={() => void renameProject()} aria-label="重命名项目（移动端）" title="重命名项目"><IconPencil size={12} /></button>
-              <button type="button" className="btn ghost small" onClick={() => void deleteProject()} aria-label="删除项目（移动端）" title="删除项目"><IconTrash size={12} /></button>
-            </>
-          )}
-          {sessionId && <button type="button" className="btn ghost small" onClick={() => void moveCurrentToProject()} aria-label="移动当前任务到项目" title="把当前任务移动到项目">移到项目</button>}
+          <button type="button" className="btn ghost small agent-panel-toggle" onClick={() => setMobilePanelOpen(true)} aria-label="打开产物、仓库、终端与浏览器面板" title="打开面板"><IconFolder size={15} /><span>面板</span></button>
+          <button className="btn small agent-new-task" onClick={() => void startNew()}>＋<span className="agent-new-label"> 新任务</span></button>
         </div>
       </div>
 
@@ -2640,6 +2627,21 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
               if (start != null && end != null && end - start > 34) setMobilePanelOpen(false)
             }}
           ><i aria-hidden="true" /></button>
+          <div className={`agent-mobile-projbar ${mobileProjectsOpen ? "open" : ""}`}>
+            <select className="input agent-sel agent-proj-jump" value={projectFilter} onChange={(e) => switchProject(e.target.value)} aria-label="切换项目工作区（移动端）" title="切换项目工作区">
+              <option value="all">全部任务 · 主工作区</option>
+              <option value="__none__">未分组 · 主工作区</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>项目目录：{p.name}（{p.threads}）</option>)}
+            </select>
+            <button type="button" className="btn ghost small" onClick={() => void createProject()} aria-label="新建项目（移动端）" title="新建项目"><IconPlus size={13} /></button>
+            {projectFilter !== "all" && projectFilter !== "__none__" && (
+              <>
+                <button type="button" className="btn ghost small" onClick={() => void renameProject()} aria-label="重命名项目（移动端）" title="重命名项目"><IconPencil size={12} /></button>
+                <button type="button" className="btn ghost small" onClick={() => void deleteProject()} aria-label="删除项目（移动端）" title="删除项目"><IconTrash size={12} /></button>
+              </>
+            )}
+            {sessionId && <button type="button" className="btn ghost small" onClick={() => void moveCurrentToProject()} aria-label="移动当前任务到项目" title="把当前任务移动到项目">移到项目</button>}
+          </div>
           <div className="agent-side-head agent-side-tabs">
             <div className="side-tab-row">
               <button className={sideTab === "files" ? "on" : ""} onClick={() => void openSideTab("files")}>产物</button>
