@@ -19,7 +19,7 @@
 | R-09 | README 路线图：更细粒度团队 / 协作空间权限 | ○ 无成员模型 | 明确不做（个人工作台，保留会话只读分享 + 可选密码/有效期；不做团队与 RBAC） |
 | R-10 | ZCode 计划：浏览器 `isolate_tabs` | ◐ 策略+审计+工作区隔离目录 | 维持边界并在文档更正：不是独立浏览器上下文沙箱，不伪装完成 |
 | R-11 | 质量基线：`docs/eval/golden-baseline.json` | v1.44.0 基线 | ● v1.47.0 重新生成（13 场景，版本 1.47.0） |
-| R-12 | 版本、文档、验证、发布 | 停留在 1.46.1 | ● 升至 v1.47.0，OpenAPI 重新生成，全量验证/三端同步/生产部署/线上核验（见第 5–6 节） |
+| R-12 | 版本、文档、验证、发布 | 停留在 1.46.1 | ● 升至 v1.47.0，OpenAPI 重新生成，全量验证/三端同步/生产部署/线上核验（见第 4 节） |
 
 ## 2. 逐项展开设计与验收
 
@@ -84,7 +84,7 @@
 
 ### R-11 黄金评测基线刷新
 
-- **设计/验收**：版本升至 `1.47.0` 后执行 `cd server && go run ./cmd/badseed-ops eval --update-baseline`，重新写入 `docs/eval/golden-baseline.json`（13 场景），再执行 `go run ./cmd/badseed-ops eval` 与基线比较通过。
+- **设计/验收**：版本升至 `1.47.0` 后执行 `cd server && go run ./cmd/badseed-ops eval --update-baseline`，重新写入 `docs/eval/golden-baseline.json`（13 场景，version 1.47.0），再执行 `go run ./cmd/badseed-ops eval` 与基线比较通过。
 
 ### R-12 文档、版本与发布
 
@@ -100,4 +100,13 @@
 
 ## 4. 验证记录
 
-（发布完成后回填最终全量测试、基线、三端同步、部署与线上核验结果。）
+最终验证与发布实收（2026-12-31）：
+
+- **版本与契约**：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json` 为 `1.47.0`；VSCode 扩展 `0.2.0`；`docs/openapi.json` 为 `1.47.0`（353 paths / 429 operations），`CreateTaskRequest` 补 `runtime` 与 `extra_system_prompt`；`go run ./cmd/openapi -check` 通过；`docs/eval/golden-baseline.json` 刷新为 `1.47.0`（13/13），无更新参数重跑 `badseed-ops eval` 比较通过（平均 2.67 轮，20 次工具调用 / 18 成功）。
+- **Go 服务端**：`go.mod` 升至 `go 1.26.12`（修复 Go 1.26.10 标准库 6 个漏洞）；`gofmt -w .`、`go vet ./...` 通过；`go test ./... -count=1` 全过；`go test -race ./...` 全过；`staticcheck ./...` 0 告警；`govulncheck ./...` 0 漏洞。同步修正旧 ACP 用例：`append` 已受支持，改为断言 `override` 返回 `-32602`。
+- **Windows 桌面模块**：`desktop/windows/go.mod` 升至 `go 1.26.12`；`go vet ./...`、`go test ./... -count=1`、`GOOS=windows GOARCH=amd64 go build ./...` 通过；`govulncheck ./...` 0 漏洞。
+- **前端与端到端**：`npm run typecheck && npm run lint && npm run build` 通过；`local_e2e.py` smoke 175 通过 / 0 失败，多模态 14 通过 / 0 失败；视觉回归 8 张基线差异全部 0.000%；`remote_task_e2e.py` 通过（真实 SSH/SFTP：409 指纹探测 → 保存连接 → 项目绑定 → `runtime=remote/confirm` → 390×844 移动端两次批准 → 远程文件内容 `E2E_REMOTE_MARKER_20261231\n` 末尾换行保留 → 任务完成含 `E2E_REMOTE_DONE`）；`offline_outbox_e2e.py` 通过（断网入队、localStorage 账号隔离、恢复联网自动发出并清空）。
+- **VSCode 扩展**：`npm test` 1/1 通过；`bash test/run-host-test.sh` 在真实 VS Code 1.151.1（Linux x64 + Xvfb）扩展宿主返回 `[host-test] VSCode extension host OK: initialize, ping, session.list, session.create, task.create, task.subscribe, task.approve, task.unsubscribe, shutdown`；`npx --yes @vscode/vsce package --no-dependencies` 生成 `/tmp/badseed-vscode-0.2.0.vsix`，并用真实 `code --install-extension` 安装后回读 `badhope.badseed-vscode@0.2.0`。
+- **部署与文档站**：`bash -n deploy/install.sh` 与 `bash deploy/install.sh --help` 通过；`python3 deploy/build_docs_site.py --out docs-site --clean` 生成 15 个页面（含本计划与架构说明）、站点本地链接断链 0、资源与图标齐全（修复了 Markdown 实例误用 `.markdown()` 导致构建失败的问题）；临时自签证书与高位端口下 `nginx -t` 语法通过（`listen 443 ssl http2` 兼容 Nginx 1.18）；`docs-site/` 与 `*.vsix` 已加入 `.gitignore`，不提交。
+- **发布实收**：功能提交 `3c36bd5` 已推送 GitHub/Gitee/GitCode 三端 main（本文件与 CHANGELOG 的实收回填为紧随其后的文档提交并同步三端）；生产 release `/opt/badseed-v2/releases/20261231-193125`（仅此一个 release，`systemd is-active badseed-v2` = active，`badseed-cli`/`badseed-ops` 版本 1.47.0），发布包 sha256 `84cd4584ecd3beb4fa921e5a1bb55d741b9c0551153b69ac7161a08375548a3b`；`https://bs.badhope.top` 与 `https://dev.badhope.top` 的 `/api/health` 均为 `1.47.0`（`ok=true`、`sandbox=bwrap`、`sandbox_strict=true`、`resources.available=true`/`backend=cgroup-v2`、`proxy.available=true`/`socat=true`）；线上 OpenAPI 为 `1.47.0`（353 paths / 429 operations，含 `extra_system_prompt`）；线上入口 `assets/index-CAQbgg40.js`（sha256 `28a2dc76c1f5114c7b6551c12e7b6fb09a60ac93969c59c6bdd261db839fb509`）与 `assets/index-BwVWKsES.css`（sha256 `1ffb89d74557210e1d67de64fe08a9d29f048a343d57f489f9416da5854378bc`）与本地构建一致；匿名 Playwright 实测线上桌面 1440×900、移动 390×844 与 `/?login=1` 登录卡，均无 pageerror、无横向溢出，`/api/health` 返回 `1.47.0`，截图 `/tmp/bs-online-v147/`。
+- **边界与未做**：同上第 3 节；`systemd`/`docker` 安装模式未在真实带 systemd/docker 的目标机执行；VSCode Marketplace 未上架；未修改生产业务数据，仅只读验收。
