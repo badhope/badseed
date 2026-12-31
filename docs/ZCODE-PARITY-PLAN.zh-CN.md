@@ -141,3 +141,12 @@
 - 线上回读：`https://bs.badhope.top/api/health` 与 `https://dev.badhope.top/api/health` 均返回 `version=1.42.0, ok=true`；两端首页入口均为 `index-fuTg7ETi.js` + `index-CC4oAhf7.css`，线上与本地 sha256 一致（JS `f1646b4ff96a534f…`，CSS `ffc81f41dcf7ef10…`）。
 - 真实截图验收：本地 Playwright 桌面 1440×900 / 移动 390×844 覆盖设置密度与减少动效、五平台 PWA 指引、外部 Agent 粘贴导入（成功提示）、工作区文件树与内容搜索、会话批量管理、Git 提交图与工作树、子智能体详情、浏览器点击流回放与下载管理、远程工作区二维码与健康卡片、移动远控三步流程、资料库图片标注编辑器；线上真实截图 `/tmp/bs-v142/online-home.png`、`online-mobile.png`、`online-settings.png` 无 pageerror、无横向溢出。全部截图在 `/tmp/bs-v142/`。
 - 未上架/边界：VSCode 扩展壳 `extensions/vscode/` 仅通过 `node --check` 与结构核对，未上架市场、未在 VSCode 内实机跑；移动远控配对为内存态 10 分钟 TTL（重启失效）；浏览器 `isolate_tabs` 目前是策略开关+审计+按工作区隔离截图/下载目录，不是独立浏览器上下文沙箱；资料库已接图片标注编辑器，Chat 附件入口暂未接入。
+
+## 8. v1.43.0 维护审计收口与发布实收（2026-12-31）
+
+- 计划状态：全部复选框保持已勾选，无新增 ZC 需求项；本轮是 v1.42.0 收口后的维护审计，完整问题清单/处理/边界见 `docs/MAINTENANCE-AUDIT.zh-CN.md`。
+- 真实缺陷：外部 Agent 导入追加 AGENTS.md 误把行号当偏移导致截断/丢内容，改为完整读取 + 4MB 上限 + 输入/技能名清洗校验并补测试；移动远控配对补生命周期与跨账号隔离测试。
+- 清理与模块化：删除 `SeedLine.tsx` 改为中性 `ContextBar.tsx`；Agent 拆出 `views/agent/*`；VSCode 扩展拆出 `client.js` 并加假服务端协议测试；Chat 待发送图片接入标注；快捷键扩为 6 个动作；后台/公开页/Windows 连接页/终端统一中性色；删除过时文档与旧截图，重写设计/路线图/PRD/README/RUNBOOK。
+- 验证：`go test ./...`、`go vet ./...`、桌面单测与 Windows 交叉编译、OpenAPI `-check`（1.43.0 / 425 条路由）、前端 typecheck/lint 0 警告/build、VSCode `npm test` 全过；真实线上登录会话 Playwright 桌面/移动验收无 pageerror、无横向溢出。
+- 提交与发布：功能提交 `1e930ed` 三端 main 同步；release `/opt/badseed-v2/releases/20261231-092455`，包 sha256 `b078f43b6cd32816f184fd161d4530e265584b4b4ad15231d02c08761f2e2f2c`；主备 `/api/health` 均 `1.43.0` 且 `ok=true`；入口 `index-iuVMNBVK.js` / `index-B5blNzmj.css` 与本地 sha256 一致；
+文档与线上真实截图在后续 docs 提交（`docs: v1.43.0 线上截图与发布实收`）。
