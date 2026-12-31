@@ -834,9 +834,9 @@
   .chat-top, .mobile-page-bar { padding-top: env(safe-area-inset-top); height: calc(44px + env(safe-area-inset-top)); }
 }
 
-/* ============ ZCode/GPT 风格工作区 Agent 移动端（≤720px，替换旧底部抽屉与拥挤顶栏） ============ */
+/* ============ ZCode/GPT 风格工作区 Agent 移动端（≤960px，替换旧底部抽屉与拥挤顶栏） ============ */
 .agent-mobile-title, .agent-head-ops .agent-panel-toggle { display: none; }
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .agent { padding: 0; min-height: 0; }
   .agent .context-bar { display: none !important; }
   .agent-head {
@@ -845,13 +845,13 @@
   }
   .agent-head-title { display: none !important; }
   .agent-head-ops {
-    display: grid !important; grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
+    display: grid !important; grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
     grid-template-areas: "back title panel new" "task task task task";
     align-items: center; width: 100%; height: auto; gap: 0; padding: 0; overflow: visible;
   }
   .agent-head-ops .agent-back {
-    grid-area: back; display: grid !important; place-items: center; width: 36px; height: 36px;
-    min-height: 36px !important; padding: 0 !important; border-radius: 8px; color: var(--text);
+    grid-area: back; display: grid !important; place-items: center; width: 44px; height: 44px;
+    min-height: 44px !important; padding: 0 !important; border-radius: 10px; color: var(--text);
   }
   .agent-head-ops .agent-back span { display: none; }
   .agent-mobile-title {
@@ -859,20 +859,20 @@
     padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .agent-head-ops .agent-panel-toggle {
-    display: grid; grid-area: panel; place-items: center; width: 36px; min-width: 36px; height: 36px;
-    min-height: 36px !important; padding: 0 !important; border: 0; border-radius: 8px;
+    display: grid; grid-area: panel; place-items: center; width: 44px; min-width: 44px; height: 44px;
+    min-height: 44px !important; padding: 0 !important; border: 0; border-radius: 10px;
     background: transparent; color: var(--sub);
   }
   .agent-panel-toggle span { display: none; }
   .agent-head-ops .agent-new-task {
-    grid-area: new; display: grid; place-items: center; width: 36px; min-width: 36px; height: 36px;
-    min-height: 36px !important; padding: 0 !important; border: 0; border-radius: 8px;
+    grid-area: new; display: grid; place-items: center; width: 44px; min-width: 44px; height: 44px;
+    min-height: 44px !important; padding: 0 !important; border: 0; border-radius: 10px;
     background: transparent !important; color: var(--text) !important; font-size: 21px; font-weight: 400; line-height: 1;
   }
   .agent-new-task .agent-new-label { display: none; }
   .agent-head-ops .agent-task-jump {
     display: block !important; grid-area: task; width: 100%; max-width: none; min-width: 0;
-    height: 34px; margin: 0; padding: 0 26px 0 10px; border: 0; border-top: 1px solid var(--line-soft);
+    height: 44px; min-height: 44px; margin: 0; padding: 0 26px 0 10px; border: 0; border-top: 1px solid var(--line-soft);
     border-radius: 0; background-color: transparent; font-size: 12.5px; color: var(--sub);
   }
   .agent-head-ops .agent-projects-toggle { display: none !important; }
@@ -882,6 +882,7 @@
     display: grid; grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important;
     padding-bottom: 0 !important; min-height: 0; flex: 1;
   }
+  .agent-side { display: none !important; }
   .agent-thread { padding: 14px 12px 8px; }
   .agent-welcome { margin: 22px auto 0; padding: 0 6px; }
   .agent-welcome-icon { display: none !important; }
@@ -959,13 +960,13 @@
   .agent-composer .agent-underbar { display: none !important; }
   .agent-composer-bar { gap: 6px; align-items: center; }
   .agent-composer-bar .agent-exec-toggle {
-    height: 34px; min-height: 34px; padding: 0 10px; border-radius: 8px;
+    height: 44px; min-height: 44px; padding: 0 10px; border-radius: 10px;
     border-color: transparent; background: var(--bg-hover); color: var(--text); font-size: 12px;
   }
-  .agent-composer-bar .chip.send { width: 36px; height: 36px; min-width: 36px; margin-left: auto; }
+  .agent-composer-bar .chip.send { width: 44px; height: 44px; min-width: 44px; margin-left: auto; }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   /* 抽屉页签：5 个工具页签全部可见，创建/收起/刷新放第二行右侧 */
   .agent-files .agent-side-head.agent-side-tabs { flex-wrap: wrap; row-gap: 4px; }
   .agent-files .agent-side-tabs .side-tab-row { flex: 1 1 100%; width: 100%; overflow: visible; }

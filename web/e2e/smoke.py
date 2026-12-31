@@ -110,10 +110,21 @@ def login_small_screen(page):
         page.fill("#login-password", PASSWORD)
         page.get_by_role("button", name="登录", exact=True).click()
     try:
-        page.wait_for_selector(".mobile-nav-btn, .rail", timeout=12000)
+        page.wait_for_selector(".chat-top-back, .rail", timeout=12000)
     except Exception:
         pass
     page.wait_for_timeout(500)
+
+
+def open_mobile_nav(page) -> bool:
+    """移动端首屏为对话首页：点左上角菜单按钮展开全屏导航与最近对话。"""
+    for sel in (".chat-top-back", ".mobile-page-bar button", ".mobile-nav-btn"):
+        loc = page.locator(sel)
+        if loc.count() and loc.first.is_visible():
+            loc.first.tap()
+            page.wait_for_timeout(450)
+            return page.locator(".shell.mobile-nav-open").count() == 1
+    return False
 
 
 def main():
@@ -342,7 +353,7 @@ def main():
                 # 反馈自动附带最近错误摘要
                 page.evaluate("window.dispatchEvent(new ErrorEvent('error', { message: 'E2E 反馈上下文测试错误' }))")
                 page.wait_for_timeout(250)
-                page.locator(".rail-feedback-entry").click()
+                page.evaluate("window.dispatchEvent(new Event('bs:open-feedback'))")
                 page.wait_for_timeout(500)
                 fb = page.locator(".fb-context")
                 check("反馈面板自动附带最近错误摘要", fb.count() == 1 and "E2E 反馈上下文测试错误" in fb.inner_text(), fb.inner_text()[:120] if fb.count() else "未出现")
@@ -604,11 +615,10 @@ def main():
             errs = attach_errors(page)
             login_small_screen(page)
 
-            # 移动端菜单焦点圈闭
-            page.wait_for_selector(".mobile-nav-btn", timeout=10000)
-            page.locator(".mobile-nav-btn").click()
-            page.wait_for_timeout(500)
-            check("移动端侧栏可打开", page.locator(".shell.mobile-nav-open").count() == 1)
+            # 移动端菜单焦点圈闭（对话首页左上角菜单按钮展开全屏导航）
+            page.wait_for_selector(".chat-top-back", timeout=10000)
+            opened_nav = open_mobile_nav(page)
+            check("移动端侧栏可打开", opened_nav and page.locator(".shell.mobile-nav-open").count() == 1)
             in_rail = page.evaluate("!!document.activeElement && !!document.activeElement.closest('.rail')")
             check("侧栏打开后焦点落在侧栏内", bool(in_rail))
             for _ in range(6):
@@ -620,9 +630,8 @@ def main():
             check("Esc 收起移动端侧栏且页面不后退", page.locator(".shell.mobile-nav-open").count() == 0 and page.url.startswith(BASE), page.url)
 
             # 移动端命令面板：从侧栏按钮进入，可搜索、Esc 关闭
-            page.locator(".mobile-nav-btn").click()
-            page.wait_for_timeout(400)
-            page.locator(".rail-cmd-btn").click()
+            open_mobile_nav(page)
+            page.locator('.rail-list-actions button[aria-label="搜索对话、资料与命令"]').click()
             page.wait_for_timeout(500)
             check("移动端可打开命令面板", page.locator(".cmd-dialog").count() == 1 and page.locator(".cmd-dialog").is_visible())
             if page.locator(".cmd-dialog").count():
@@ -637,8 +646,7 @@ def main():
 
             # 移动端连续旅程：侧栏切资料库 → 查看正文 → 笔记分区 → 工具远程页签 → 回到对话
             def mobile_nav(label: str):
-                page.locator(".mobile-nav-btn").tap()
-                page.wait_for_timeout(400)
+                open_mobile_nav(page)
                 page.get_by_role("button", name=label).tap()
                 page.wait_for_timeout(750)
 

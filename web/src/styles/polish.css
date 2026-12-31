@@ -1,0 +1,85 @@
+/* v1.46.0 对话体验打磨：对齐 GPT / 豆包的留白、输入栏与消息操作 */
+.home-greet .home-mark { width: 46px; height: 46px; border-radius: 14px; margin-bottom: 16px; box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 18%, transparent); }
+.home .composer {
+  border-radius: 28px; padding: 16px 16px 10px 20px;
+  border: 1px solid var(--line-soft);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, .06);
+}
+.home .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  box-shadow: 0 12px 34px rgba(15, 23, 42, .08), 0 0 0 4px var(--accent-soft);
+}
+.chat-bottom .composer { border-radius: 24px; }
+.composer-bar { gap: 4px; }
+.composer-bar .chip.more-chip {
+  display: inline-flex; align-items: center; justify-content: center; position: relative;
+  width: 34px; height: 34px; min-width: 34px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--ink);
+}
+.composer-bar .chip.more-chip:hover, .composer-bar .chip.more-chip.on { background: var(--bg-hover); color: var(--ink); border-color: var(--line); }
+.composer-bar .more-chip .more-count { position: absolute; top: -4px; right: -4px; margin: 0; }
+.composer-bar .chip.chip-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 0 11px; border: 1px solid transparent; font-weight: 500; }
+.composer-bar .chip.chip-toggle .chip-lbl { display: inline; }
+.composer-bar .chip.chip-toggle:hover { background: var(--bg-hover); color: var(--ink); }
+.composer-bar .chip.chip-toggle.on { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+.composer-bar .chip.chip-toggle.on:hover { background: color-mix(in srgb, var(--accent-soft) 82%, var(--accent) 5%); color: var(--accent); }
+.composer-bar .chip.chip-toggle .chip-lbl { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.more-menu { min-width: 360px; }
+.more-menu .more-grid { grid-template-columns: 1fr 1fr; }
+.more-menu .more-grid .menu-item { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 52px; padding: 8px 10px; }
+.more-menu .menu-hint { margin: 0; font-size: 10.5px; line-height: 1.35; color: var(--sub); white-space: normal; text-align: left; }
+
+.msg-actions { gap: 2px; }
+.msg-actions button { width: 30px; height: 30px; padding: 0; justify-content: center; border-radius: 8px; }
+.msg-actions button:disabled { opacity: .45; }
+.msg-actions .act-lbl { display: none; }
+.msg-more { position: relative; display: inline-flex; }
+.msg-more > summary { list-style: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--sub); cursor: pointer; transition: background .15s, color .15s; }
+.msg-more > summary::-webkit-details-marker { display: none; }
+.msg-more > summary:hover, .msg-more[open] > summary { background: var(--bg-hover); color: var(--ink); }
+.msg-more-menu {
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30;
+  min-width: 156px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+}
+.msg-more-menu button { width: 100%; height: 34px; padding: 0 10px; justify-content: flex-start; gap: 8px; font-size: 12.5px; color: var(--ink); }
+.msg-more-menu button:hover { background: var(--bg-hover); color: var(--ink); }
+
+.model-why { opacity: .82; }
+.intent-note { opacity: .86; }
+
+.rail-projects.is-empty { padding-bottom: 0; }
+.rail-recent-scroll { gap: 6px; }
+.rail-recent-group { display: flex; flex-direction: column; gap: 1px; }
+.rail-recent-group-label { padding: 5px 8px 2px; font-size: 11px; font-weight: 500; color: var(--sub); letter-spacing: .01em; }
+.shell.rail-collapsed .rail-recent-group-label { display: none; }
+
+@media (max-width: 720px) {
+  .home-greet .home-mark { width: 44px; height: 44px; margin-bottom: 13px; }
+  .home-greet h1 { font-size: 23px; line-height: 1.35; padding: 0 8px; }
+  .home-greet p { padding: 0 8px; font-size: 13px; line-height: 1.55; }
+  .home .composer { border-radius: 24px; padding: 13px 12px 8px 15px; box-shadow: 0 6px 20px rgba(15, 23, 42, .05); }
+  .composer-bar .chip.more-chip { display: inline-flex; width: 40px; height: 40px; min-width: 40px; }
+  .composer-bar .chip.chip-toggle { padding: 0 10px; }
+  .composer-bar .chip.chip-toggle:not(.on) .chip-lbl { display: none; }
+  .composer-bar .chips-scroll { gap: 3px; }
+  .more-menu { min-width: 0; width: auto; left: 0; right: 0; }
+  .more-menu .more-grid .menu-item { min-height: 56px; }
+  .msg-more-menu { left: auto; right: 0; }
+  .rail-recent-group-label { padding: 6px 8px 2px; font-size: 11.5px; }
+}
+
+
+/* v1.46.0 移动端细节：首页不露出上下文条；聊天上下文条与设置搜索框满足 44px 触控标准 */
+@media (max-width: 720px) {
+  .chat-mobile-context { height: 44px; gap: 6px; padding: 0 6px 0 12px; }
+  .chat-mobile-workspace-btn {
+    height: 44px !important; min-height: 44px !important; padding: 0 8px !important;
+    background: transparent !important; border-radius: 10px; color: var(--ink-2);
+  }
+  .chat-mobile-workspace-btn:active { background: var(--bg-hover); }
+  .settings-search-box { height: 44px; }
+  .settings-search-box input { height: 44px; font-size: 16px; }
+  .settings-more > summary { min-height: 44px; }
+}

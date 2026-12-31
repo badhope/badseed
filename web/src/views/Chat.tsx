@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, BookOpen, FileText, Moon, MoreHorizontal, Phone, Sparkles, Sun, Wrench } from "lucide-react"
+import { BookOpen, FileText, Moon, MoreHorizontal, PanelLeft, Phone, Sparkles, Sun, Wrench } from "lucide-react"
 import { copyText, downloadText } from "../utils"
 import {
   api,
@@ -345,6 +345,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     return autoInfo?.models.find((x) => x.id === id)?.source?.label || ""
   }
   const [web, setWeb] = useState(false)
+  const [deepThink, setDeepThink] = useState(false)
   const [workMode, setWorkMode] = useState(false)
   const webTouched = useRef(false)
   const kbTouched = useRef(false)
@@ -1644,7 +1645,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           use_files: parsedCmd?.kb ? true : useKb,
           web_explicit: parsedCmd?.web ? false : webTouched.current,
           use_files_explicit: parsedCmd?.kb ? false : kbTouched.current,
-          force_intent: parsedCmd?.force || undefined,
+          force_intent: parsedCmd?.force || (deepThink ? "think" : undefined),
           images: sendImages, files: sendDocs, assistant_id: assistant?.id || undefined,
         },
         ctrl.signal,
@@ -2125,7 +2126,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     { label: "导出", onClick: exportMd, title: "导出为 Markdown 文件" },
   ] : []
   const platformModelCount = models.filter((m) => !m.mine).length
-  const moreActive = [useKb, !!assistant, voiceMode, listening, web, workMode].filter(Boolean).length
+  const moreActive = [useKb, !!assistant, voiceMode, listening].filter(Boolean).length
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 拖放上传是上传按钮的补充，键盘用户走上传按钮 — 保留拖放
@@ -2136,7 +2137,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     >
       {dragOver && <div className="drop-hint">松手即可上传图片或文档</div>}
       <div className="chat-top">
-        <button type="button" className="chat-top-back" onClick={() => onOpenMobileHome?.()} title="返回任务列表" aria-label="返回任务列表"><ArrowLeft size={19} aria-hidden="true" /></button>
+        <button type="button" className="chat-top-back" onClick={() => onOpenMobileHome?.()} title="打开导航菜单" aria-label="打开导航菜单"><PanelLeft size={19} aria-hidden="true" /></button>
         <button className="btn ghost small hist-m" onClick={openDrawer} title="历史对话"><IconSearch /></button>
         <div className="title">{hasMsgs ? title : "新对话"}</div>
         {platformModelCount > 0 && <div className="sub">{me.free_remaining > 0 ? `今日免费剩余 ${me.free_remaining} 条` : `余额 ¥${me.balance_yuan.toFixed(2)}`}</div>}
@@ -2157,12 +2158,14 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           {chatTheme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
         </button>
       </div>
-      <div className="chat-mobile-context">
-        <span className="chat-mobile-project" title={projectName || "主工作区"}><IconFolder size={14} aria-hidden="true" /><span>{projectName || "主工作区"}</span></span>
-        <span className="chat-mobile-context-sep" aria-hidden="true">/</span>
-        <span className="chat-mobile-context-task">{hasMsgs ? title : "新对话"}</span>
-        <button type="button" className="chat-mobile-workspace-btn" onClick={() => onOpenAgentTask?.("")} title="在完整工作区打开"><IconTerminal size={14} aria-hidden="true" /><span>工作区</span></button>
-      </div>
+      {hasMsgs && (
+        <div className="chat-mobile-context">
+          <span className="chat-mobile-project" title={projectName || "主工作区"}><IconFolder size={14} aria-hidden="true" /><span>{projectName || "主工作区"}</span></span>
+          <span className="chat-mobile-context-sep" aria-hidden="true">/</span>
+          <span className="chat-mobile-context-task">{title}</span>
+          <button type="button" className="chat-mobile-workspace-btn" onClick={() => onOpenAgentTask?.("")} title="在完整工作区打开"><IconTerminal size={14} aria-hidden="true" /><span>工作区</span></button>
+        </div>
+      )}
 
       {offlineReading && (
         <div className="offline-read-banner" role="status">
@@ -2215,12 +2218,13 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         <div className="home">
           <div className="home-inner">
             <div className="home-greet">
-              <div className="home-watermark" aria-hidden="true"><BrandMark size={360} /></div>
-              <p className="home-greeting">{zcodeGreeting(new Date().getHours())}</p>
+              <BrandMark size={46} className="home-mark" />
+              <h1>{zcodeGreeting(new Date().getHours())}</h1>
+              <p>写作、查资料、读文件，或者把任务交给工作区完成。</p>
             </div>
             {renderComposer()}
             <div className="suggestions-head">
-              <span className="small">不知道从哪说起？点一句试试</span>
+              <span className="small">试试这样问</span>
               <button type="button" className="suggestions-refresh" title="换一组示例" onClick={() => setSugIdx((i) => (i + 1) % SUGGESTION_SETS.length)}>
                 <IconRefresh size={12} /> 换一批
               </button>
@@ -2237,7 +2241,6 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                 {onOpenWorkspaceTemplate && <button type="button" className="home-template" onClick={() => onOpenWorkspaceTemplate(CHECKUP_TEMPLATE)} title="带着项目体检模板进入工作区，由智能体检查当前项目并产出报告"><IconTerminal size={14} /> 项目体检</button>}
               </div>
             )}
-            <div className="home-keys">Enter 发送 · Shift+Enter 换行 · @ 引用文件 · $ 调用技能 · Ctrl/⌘ K 搜索 · / 快捷指令</div>
             {err && <div className="error-bar" role="alert">{err}</div>}
           </div>
 
@@ -2377,7 +2380,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                         已整理较早对话 · 保留最近 {m.context.kept} 条
                       </div>
                     )}
-                    {m.intent && (m.intent.primary !== "chat" || m.intent.auto_web || m.intent.auto_files || m.intent.ambiguous || m.intent.was_incomplete || m.intent.is_followup || (m.intent.subtasks?.length || 0) > 1) && (
+                    {m.intent && (m.intent.auto_web || m.intent.auto_files || m.intent.ambiguous || m.intent.was_incomplete || (m.intent.subtasks?.length || 0) > 1) && (
                       <>
                         <div className={`intent-note ${m.intent.ambiguous ? "warn" : ""}`} title={m.intent.signals?.length ? "识别依据：" + m.intent.signals.join("；") : undefined}>
                           <span className="intent-main">意图 · {m.intent.label}</span>
@@ -2448,21 +2451,26 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
                     {!m.streaming && (m.content || m.error) && (
                       <div className="msg-actions">
                         {!!m.content && (
-                          <button onClick={() => copy(splitOptions(m.content).body, m.id)} title="复制" aria-label="复制回答">
-                            <IconCopy /> <span className="act-lbl">{copiedId === m.id ? "已复制" : "复制"}</span>
+                          <button className={copiedId === m.id ? "on" : ""} onClick={() => copy(splitOptions(m.content).body, m.id)} title={copiedId === m.id ? "已复制" : "复制"} aria-label="复制回答">
+                            <IconCopy />
                           </button>
                         )}
                         {!!m.content && (
-                          <button className={speakingId === m.id ? "on" : ""} onClick={() => speak(m)} title="朗读" aria-label="朗读回答">
-                            <IconVolume /> <span className="act-lbl">{speakingId === m.id ? "停止" : "朗读"}</span>
+                          <button className={speakingId === m.id ? "on" : ""} onClick={() => speak(m)} title={speakingId === m.id ? "停止朗读" : "朗读"} aria-label="朗读回答">
+                            <IconVolume />
                           </button>
                         )}
-                        <button onClick={() => regenerate(m.id)} disabled={m.busyRegen} title="重新生成（旧回答会保留，可切换）" aria-label="重新回答"><IconRefresh /> <span className="act-lbl">{m.busyRegen ? "生成中…" : "重答"}</span></button>
-                        {sessionId && m.dbId && <button onClick={() => void branchAt(m)} title="从这里分出一条新对话，原对话保留" aria-label="分支对话"><IconShare /> <span className="act-lbl">分支</span></button>}
-                        <button onClick={() => void saveAnswerAsNote(m)} title="把这回答存成笔记" aria-label="存为笔记"><IconPencil size={14} /> <span className="act-lbl">存笔记</span></button>
-                        <button onClick={async () => { try { await api("/api/files/generate", { method: "POST", body: JSON.stringify({ kind: "pdf", title: (title || "对话") + " 的回答", content: splitOptions(m.content).body, session_id: sessionId }) }); notify("PDF 已生成到我的文件，可到「文件」下载") } catch (e: any) { setErr(e.message || "PDF 导出失败") } }} title="把这回答导出为 PDF" aria-label="导出为 PDF"><IconDownload size={14} /> <span className="act-lbl">导出PDF</span></button>
-                        <button className={m.vote === 1 ? "on" : ""} onClick={() => void voteMsg(m, 1)} title="有帮助"><IconThumbUp /></button>
-                        <button className={m.vote === -1 ? "on" : ""} onClick={() => void voteMsg(m, -1)} title="没帮助"><IconThumbDown /></button>
+                        <button onClick={() => regenerate(m.id)} disabled={m.busyRegen} title="重新生成（旧回答会保留，可切换）" aria-label="重新回答"><IconRefresh /></button>
+                        <button className={m.vote === 1 ? "on" : ""} onClick={() => void voteMsg(m, 1)} title="有帮助" aria-label="有帮助"><IconThumbUp /></button>
+                        <button className={m.vote === -1 ? "on" : ""} onClick={() => void voteMsg(m, -1)} title="没帮助" aria-label="没帮助"><IconThumbDown /></button>
+                        <details className="msg-more">
+                          <summary title="更多操作" aria-label="更多操作"><MoreHorizontal size={15} /></summary>
+                          <div className="msg-more-menu">
+                            {sessionId && m.dbId && <button type="button" onClick={() => void branchAt(m)} title="从这里分出一条新对话，原对话保留"><IconShare size={14} /> 分支对话</button>}
+                            <button type="button" onClick={() => void saveAnswerAsNote(m)} title="把这回答存成笔记"><IconPencil size={14} /> 存为笔记</button>
+                            <button type="button" onClick={async () => { try { await api("/api/files/generate", { method: "POST", body: JSON.stringify({ kind: "pdf", title: (title || "对话") + " 的回答", content: splitOptions(m.content).body, session_id: sessionId }) }); notify("PDF 已生成到我的文件，可到「文件」下载") } catch (e: any) { setErr(e.message || "PDF 导出失败") } }} title="把这回答导出为 PDF"><IconDownload size={14} /> 导出 PDF</button>
+                          </div>
+                        </details>
                       </div>
                     )}
                   </div>
@@ -2797,32 +2805,29 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
         />
         <div className="composer-bar">
           <div className="chips-scroll">
-          <button className="chip chip-primary" onClick={() => fileRef.current?.click()} disabled={uploading} title="上传图片或文档（PDF / Word / PPT / Excel / 文本）" aria-label="上传附件"><IconPaperclip />{uploading ? <span className="chip-lbl">读取中</span> : null}</button>
-          <button type="button" className={`chip more-chip ${menu === "more" ? "on" : ""}`} onClick={() => setMenu(menu === "more" ? null : "more")} aria-label="更多功能" aria-expanded={menu === "more"} title="更多功能：资料库、语音、联网、工作区与多模型对比"><IconPlus size={16} />{moreActive > 0 && <span className="more-count">{moreActive}</span>}</button>
-          <button type="button" className={`chip polish-chip ${menu === "polish" ? "on" : ""}`} onClick={() => setMenu(menu === "polish" ? null : "polish")} disabled={!input.trim() || !!polishBusy || sending} aria-label="润色输入内容" aria-expanded={menu === "polish"} title="发送前润色：改表达，不动事实，可撤销">
-            <IconWand size={14} /><span className="chip-lbl">{polishBusy ? "润色中…" : "润色"}</span>
-          </button>
-          <button
-            className={`chip chip-more-item ${useKb ? "on" : ""}`}
-            onClick={() => {
-              const next = !useKb
-              kbTouched.current = true
-              setUseKb(next)
-              try { localStorage.setItem("bs_use_kb", next ? "1" : "0") } catch { /* 忽略 */ }
-            }}
-            title="打开后，每次提问都会自动在「我的文件」里找相关片段一起给模型（不用手动附文件）"
-            aria-label="资料库"
-          ><BookOpen size={15} aria-hidden="true" /><span className="chip-lbl">资料库</span></button>
-          <button type="button" className={`chip assistant-pick ${assistant ? "on" : ""}`} onClick={() => setMenu(menu === "assistant" ? null : "assistant")} title={assistant ? `当前助手：${assistant.name}，点击切换` : "选择助手人设"} aria-label={assistant ? `当前助手：${assistant.name}，点击切换` : "选择助手人设"} aria-expanded={menu === "assistant"}>
-            {assistant ? <><span className="asst-chip-emoji">{assistant.emoji}</span><span className="chip-lbl asst-chip-name"> {assistant.name}</span></> : <IconRobot size={15} />}
-          </button>
-          <button className={`chip chip-more-item ${voiceMode ? "on" : ""}`} onClick={startVoiceCall} title={voiceInfo.realtime ? "实时语音：低延迟连续对话，可直接打断" : "语音对话：说完自动发送、回答自动朗读，可一轮轮连续聊"} aria-label={voiceInfo.realtime ? "实时语音" : "语音对话"}>
-            {voiceMode ? <><span className="voice-live-dot" aria-hidden="true" /><span className="chip-lbl">{realtimeMode ? "实时中" : "语音中"}</span></> : <><Phone size={15} aria-hidden="true" /><span className="chip-lbl">{voiceInfo.realtime ? "实时" : "通话"}</span></>}
-          </button>
-          <button className={`chip chip-more-item ${listening ? "on" : ""}`} onClick={toggleVoice} title="单次语音听写（把说的话填进输入框，不自动发送）" aria-label="语音听写"><IconMic />{listening ? <span className="chip-lbl">听写中</span> : null}</button>
-          <button className={`chip chip-more-item ${web ? "on" : ""}`} onClick={() => { webTouched.current = true; setWeb((v) => !v) }} title="联网搜索" aria-label="联网搜索"><IconGlobe /><span className="chip-lbl">联网</span></button>
-          <button className={`chip chip-more-item ${workMode ? "on" : ""}`} onClick={() => setWorkMode((v) => !v)} title="工作区执行：让智能体在工作区读写文件、运行命令并把交付物保存下来（也可直接输入 /code）" aria-label="工作区执行" aria-pressed={workMode}><IconTerminal size={14} /><span className="chip-lbl">工作区</span></button>
-          {onOpenCompare && <button className="chip chip-more-item" onClick={onOpenCompare} title="多模型对比：同一个问题交给两个模型并排回答" aria-label="多模型对比"><IconColumns size={14} /><span className="chip-lbl">对比</span></button>}
+            <button type="button" className={`chip more-chip ${menu === "more" ? "on" : ""}`} onClick={() => setMenu(menu === "more" ? null : "more")} aria-label="更多功能" aria-expanded={menu === "more"} title="添加附件或更多能力">
+              <IconPlus size={17} />
+              {moreActive > 0 && <span className="more-count">{moreActive}</span>}
+            </button>
+            <button type="button" className={`chip chip-toggle ${deepThink ? "on" : ""}`} onClick={() => setDeepThink((v) => !v)} aria-pressed={deepThink} aria-label="深度思考" title="深度思考：先推理再回答，适合复杂问题">
+              <Sparkles size={14} aria-hidden="true" /><span className="chip-lbl">深度思考</span>
+            </button>
+            <button type="button" className={`chip chip-toggle ${web ? "on" : ""}`} onClick={() => { webTouched.current = true; setWeb((v) => !v) }} aria-pressed={web} aria-label="联网搜索" title="联网搜索：需要最新信息时打开">
+              <IconGlobe size={15} aria-hidden="true" /><span className="chip-lbl">联网搜索</span>
+            </button>
+            <button type="button" className={`chip chip-toggle ${workMode ? "on" : ""}`} onClick={() => setWorkMode((v) => !v)} aria-pressed={workMode} aria-label="工作区执行" title="工作区执行：让智能体在工作区读写文件、运行命令并交付结果（也可输入 /code）">
+              <IconTerminal size={14} aria-hidden="true" /><span className="chip-lbl">工作区</span>
+            </button>
+            {useKb && (
+              <button type="button" className="chip chip-toggle on" onClick={() => { const next = !useKb; kbTouched.current = true; setUseKb(next); try { localStorage.setItem("bs_use_kb", next ? "1" : "0") } catch { /* 忽略 */ } }} aria-pressed="true" aria-label="资料库" title="资料库已开启：每次提问自动检索「我的文件」相关片段；点击关闭">
+                <BookOpen size={15} aria-hidden="true" /><span className="chip-lbl">资料库</span>
+              </button>
+            )}
+            {assistant && (
+              <button type="button" className="chip chip-toggle on asst-chip-active" onClick={() => setMenu("assistant")} aria-pressed="true" aria-label={`当前助手：${assistant.name}`} title={`当前助手：${assistant.name}，点击切换`}>
+                <span className="asst-chip-emoji">{assistant.emoji}</span><span className="chip-lbl">{assistant.name}</span>
+              </button>
+            )}
           </div>
           <div className="composer-tail">
             {models.length === 0 ? (
@@ -2844,18 +2849,18 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
 
           {menu === "more" && (
             <div className="menu more-menu" role="dialog" aria-label="更多功能">
-              <div className="menu-title">更多功能</div>
+              <div className="menu-title">添加或切换能力</div>
               <div className="more-grid">
+                <button type="button" className="menu-item" onClick={() => { setMenu(null); fileRef.current?.click() }} disabled={uploading}><IconPaperclip size={15} aria-hidden="true" /> 上传图片或文档<span className="menu-hint">PDF / Word / PPT / Excel / 图片</span></button>
                 <button type="button" className={`menu-item ${useKb ? "on" : ""}`} onClick={() => {
                   const next = !useKb
                   kbTouched.current = true
                   setUseKb(next)
                   try { localStorage.setItem("bs_use_kb", next ? "1" : "0") } catch { /* 忽略 */ }
                   setMenu(null)
-                }}><BookOpen size={15} aria-hidden="true" /> 资料库{useKb ? " · 开" : ""}</button>
+                }}><BookOpen size={15} aria-hidden="true" /> 资料库{useKb ? " · 开" : ""}<span className="menu-hint">自动检索我的文件</span></button>
                 <button type="button" className={`menu-item ${assistant ? "on" : ""}`} onClick={() => setMenu("assistant")}><IconRobot size={15} aria-hidden="true" /> {assistant ? `助手：${assistant.emoji} ${assistant.name}` : "选择助手人设"}</button>
-                <button type="button" className={`menu-item ${web ? "on" : ""}`} onClick={() => { webTouched.current = true; setWeb((v) => !v); setMenu(null) }}><IconGlobe size={15} aria-hidden="true" /> 联网搜索{web ? " · 开" : ""}</button>
-                <button type="button" className={`menu-item ${workMode ? "on" : ""}`} onClick={() => { setWorkMode((v) => !v); setMenu(null) }}><IconTerminal size={14} aria-hidden="true" /> 工作区执行{workMode ? " · 开" : ""}</button>
+                <button type="button" className="menu-item" onClick={() => setMenu("polish")} disabled={!input.trim() || !!polishBusy || sending}><IconWand size={15} aria-hidden="true" /> 润色输入<span className="menu-hint">只改表达，不动事实</span></button>
                 {onOpenCompare && (
                   <button type="button" className="menu-item" onClick={() => { setMenu(null); onOpenCompare() }}><IconColumns size={15} aria-hidden="true" /> 多模型对比</button>
                 )}

@@ -67,6 +67,31 @@ function writeProjectCookie(id: string) {
   } catch { /* 忽略 */ }
 }
 
+function groupRecentItems<T extends { pinned?: boolean; updated_at?: number }>(items: T[]): { label: string; items: T[] }[] {
+  if (!items.length) return []
+  const pinned = items.filter((x) => x.pinned)
+  const rest = items.filter((x) => !x.pinned)
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const day = 24 * 60 * 60 * 1000
+  const buckets: { label: string; min: number; max: number; items: T[] }[] = [
+    { label: "今天", min: today, max: Infinity, items: [] },
+    { label: "昨天", min: today - day, max: today, items: [] },
+    { label: "7 天内", min: today - 7 * day, max: today - day, items: [] },
+    { label: "更早", min: -Infinity, max: today - 7 * day, items: [] },
+  ]
+  for (const item of rest) {
+    const raw = Number(item.updated_at || 0)
+    const ts = raw > 0 && raw < 1e12 ? raw * 1000 : raw
+    const bucket = buckets.find((b) => ts >= b.min && ts < b.max) || buckets[buckets.length - 1]
+    bucket.items.push(item)
+  }
+  const groups: { label: string; items: T[] }[] = []
+  if (pinned.length) groups.push({ label: "置顶", items: pinned })
+  for (const b of buckets) if (b.items.length) groups.push({ label: b.label, items: b.items })
+  return groups
+}
+
 const VIEW_PATHS: Record<View, string> = {
   chat: "/", agent: "/agent", exam: "/tools/specialties/exam-grader",
   checkup: "/tools/specialties/project-checkup", research: "/tools/specialties/material-research", custom: "/tools/specialties/plugin",
@@ -251,14 +276,8 @@ export default function App() {
   const [site, setSite] = useState<{ announcement: string; maintenance: boolean; maintenance_message: string; registration_open?: boolean; mail_ready?: boolean } | null>(null)
   const [annHidden, setAnnHidden] = useState(false)
   const [showLogin, setShowLogin] = useState(() => { try { return new URLSearchParams(window.location.search).get("login") === "1" } catch { return false } })
-  const [mobileNavOpen, setMobileNavOpen] = useState(() => {
-    try {
-      // ZCode 移动远控：手机首屏是任务首页（全屏任务/项目列表），点新对话或任务才进入聊天页。
-      if (window.innerWidth > 720) return false
-      if (new URLSearchParams(window.location.search).get("s")) return false
-      return viewFromLocation() === "chat"
-    } catch { return false }
-  })
+  // 移动端首屏与 GPT / 豆包一致：直接进入对话首页（问候 + 输入框），点左上角菜单展开导航与最近对话。
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return localStorage.getItem("bs_rail_collapsed") === "1" } catch { return false }
@@ -1031,6 +1050,7 @@ export default function App() {
     ? recent.filter((s) => !s.project_id || s.project_id === activeProjectId)
     : recent.filter((s) => !s.project_id)
   const activeProject = projects.find((p) => p.id === activeProjectId) || null
+  const recentGroups = groupRecentItems(visibleRecent)
 
   return (
     <div className={`shell ${railCollapsed ? "rail-collapsed" : ""} ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
@@ -1080,21 +1100,21 @@ export default function App() {
         </nav>
         <div className="rail-list-region">
           <div className="rail-list-head">
-            <span className="rail-list-title">任务</span>
+            <span className="rail-list-title">最近</span>
             <div className="rail-list-actions">
               <button type="button" onClick={() => mobileGo(() => setPaletteOpen(true))} title="搜索对话、资料与命令（Ctrl+K）" aria-label="搜索对话、资料与命令"><IconSearch size={14} /></button>
               <button type="button" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><IconPlus size={15} /></button>
             </div>
           </div>
           {!me.is_guest && (
-            <div className={`rail-projects ${projectsCollapsed ? "is-collapsed" : ""}`} aria-label="工作区项目">
+            <div className={`rail-projects ${projectsCollapsed ? "is-collapsed" : ""} ${projects.length === 0 && !activeProjectId ? "is-empty" : ""}`} aria-label="工作区项目">
               <div className="rail-projects-head">
                 <button type="button" className="rail-section-toggle" onClick={() => setProjectsCollapsed((v) => { const next = !v; try { localStorage.setItem("bs_projects_collapsed", next ? "1" : "0") } catch { /* 忽略 */ } return next })} aria-expanded={!projectsCollapsed}>
                   <ChevronDown size={12} aria-hidden="true" /><span>项目</span>
                 </button>
                 <button type="button" className="rail-projects-add" onClick={() => void createGlobalProject()} title="新建项目" aria-label="新建项目"><IconPlus size={14} /></button>
               </div>
-              {!projectsCollapsed && (<>
+              {!projectsCollapsed && (projects.length > 0 || activeProjectId) && (<>
                 <button type="button" className={`rail-project-item rail-project-main ${!activeProjectId ? "on" : ""}`} onClick={() => switchGlobalProject("")} title="主工作区（未分组）" aria-current={!activeProjectId ? "true" : undefined}>
                   <span className="rail-project-ico"><IconFolder size={14} /></span>
                   <span className="rail-project-name">主工作区</span>
@@ -1130,15 +1150,11 @@ export default function App() {
                     )}
                   </div>
                 ))}
-                {projects.length === 0 && <div className="rail-projects-empty">还没有项目，点 + 新建独立工作目录</div>}
                 {activeProject && <div className="rail-projects-current" title={activeProject.dir || activeProject.name}>当前：{activeProject.name}</div>}
               </>)}
             </div>
           )}
           {view !== "agent" && <div className="rail-recent">
-            <div className="rail-recent-head">
-              <div className="rail-group-label">对话</div>
-            </div>
             <div className="rail-recent-scroll">
               {recentErr && (
                 <div className="rail-recent-err" role="alert">
@@ -1147,7 +1163,10 @@ export default function App() {
                 </div>
               )}
               {visibleRecent.length === 0 && !recentErr && <div className="rail-recent-empty">{activeProject ? "这个项目还没有对话" : "还没有对话"}</div>}
-              {visibleRecent.map((s) => {
+              {recentGroups.map((group) => (
+                <div className="rail-recent-group" key={group.label}>
+                  <div className="rail-recent-group-label">{group.label}</div>
+                  {group.items.map((s) => {
                 const active = view === "chat" && activeSessionId === s.id
                 return (
                   <div key={s.id} className={`rail-recent-row ${active ? "on" : ""}`}>
@@ -1182,7 +1201,9 @@ export default function App() {
                     )}
                   </div>
                 )
-              })}
+                  })}
+                </div>
+              ))}
             </div>
             <button type="button" className="rail-recent-all" onClick={openAllHistory}>管理全部对话</button>
           </div>}
@@ -1217,7 +1238,7 @@ export default function App() {
       <main className="main" id="main-content" tabIndex={-1}>
         {view !== "chat" && view !== "agent" && (
           <div className="mobile-page-bar">
-            <button type="button" onClick={() => openMobileNav()} aria-label="返回任务列表" title="返回任务列表"><ArrowLeft size={19} aria-hidden="true" /></button>
+            <button type="button" onClick={() => openMobileNav()} aria-label="打开导航菜单" title="打开导航菜单"><ArrowLeft size={19} aria-hidden="true" /></button>
             <span className="mobile-page-bar-title">{{ tasks: "任务", library: "资料库", automation: "自动化", tools: "工具", exam: "改试卷助手", checkup: "项目体检", research: "资料研究", custom: "专项工具", settings: "设置", help: "帮助与关于", remote: "移动远控", notfound: "页面不存在" }[view] || "Badseed"}</span>
           </div>
         )}

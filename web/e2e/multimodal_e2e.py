@@ -169,15 +169,22 @@ def main() -> int:
             } catch (e) { return ''; }
         }""")
         voice_btn = page.locator('button[aria-label="实时语音"]').first
-        check("输入框出现实时语音入口", voice_btn.count() > 0 and voice_btn.is_visible())
-        if voice_btn.count() > 0:
+        more = page.locator('button[aria-label="更多功能"]').first
+        has_direct = voice_btn.count() > 0 and voice_btn.is_visible()
+        has_more = more.count() > 0 and more.is_visible()
+        if has_direct:
+            check("输入框出现实时语音入口", True)
             voice_btn.click()
+        elif has_more:
+            more.click()
+            page.wait_for_timeout(250)
+            voice_entry = page.locator(".menu-item").filter(has_text="实时语音").first
+            entry_ok = voice_entry.count() > 0 and voice_entry.is_visible()
+            check("输入框更多菜单提供实时语音入口", entry_ok)
+            if entry_ok:
+                voice_entry.click()
         else:
-            more = page.locator('button[aria-label="更多功能"]').first
-            if more.count() > 0 and more.is_visible():
-                more.click()
-                page.wait_for_timeout(250)
-                page.locator(".menu-item").filter(has_text="实时语音").first.click()
+            check("输入框出现实时语音入口", False, "没有直接按钮或更多菜单")
         vbar = page.locator(".voice-bar").first
         got_bar = False
         try:
