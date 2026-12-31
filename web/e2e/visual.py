@@ -44,6 +44,23 @@ SHOTS = [
     ("mobile-tools", "/tools", (390, 844), True, None),
     ("mobile-specialty", "/tools/specialties/exam-grader", (390, 844), True, None),
 ]
+# 固定浏览器时钟：首页问候语按小时变化（上午好 / 中午好 / 下午好），冻结到固定时间避免跨时段假差异
+FREEZE_CLOCK_JS = """
+(() => {
+  const RealDate = Date;
+  const fixed = new RealDate('2026-12-31T10:00:00+08:00').getTime();
+  function FixedDate(...args) {
+    if (!(this instanceof FixedDate)) return new RealDate(fixed).toString();
+    return args.length ? new RealDate(...args) : new RealDate(fixed);
+  }
+  FixedDate.prototype = RealDate.prototype;
+  FixedDate.now = () => fixed;
+  FixedDate.parse = RealDate.parse;
+  FixedDate.UTC = RealDate.UTC;
+  window.Date = FixedDate;
+})();
+"""
+
 # 隐藏会随测试数据/时间变化的区域，只比较布局与样式本身
 STABILIZE_CSS = """
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
@@ -170,6 +187,7 @@ async def main(update: bool) -> int:
                     # 视觉基线截图固定为 reduced-motion：Canvas 动态背景与 3D 种子球只画静态一帧，
                     # 避免动画相位不同造成假差异；真实交互动效由 smoke / 全站巡检与单独帧差断言覆盖。
                     page = await ctx.new_page()
+                    await page.add_init_script(FREEZE_CLOCK_JS)
                     await page.emulate_media(reduced_motion="reduce")
                     await login(page)
                     contexts[key] = (ctx, page)
