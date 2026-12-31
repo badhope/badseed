@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.44.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.45.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -63,13 +63,13 @@
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
 | ⚙️ 设置与能力 | **ZCode Neutral 中性主题**（浅色 `#FAFAFA` 默认 + 中性深色，设置页可切界面密度「舒适 / 紧凑」与「减少动效」，PWA manifest 同步中性色）、**自定义快捷键**（6 个动作、按键捕获、冲突检测、恢复默认）、**快捷指令管理**（示例/变量、排序、启用禁用）、**外部 Agent 配置导入**（AGENTS.md / skills / commands 粘贴或选文件，不执行脚本）、账号、**余额与充值**（动态档位/渠道、待支付订单续付与取消/过期时间、已退款原因、部分退款进度、**资金汇总**（累计入账/消耗/近 30 天）、**资金明细流水**分页与变动后余额、账单 CSV 导出，v1.25.0）、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🪟 Windows 桌面端 | **Badseed Desktop v1.0.3**（`desktop/windows/`，GitHub Release `desktop-v1.0.3`）：约 8 MB 单 EXE + 系统 WebView2，不捆绑 Chromium、不复制前端；连接页 `/api/health` 校验与最近服务器、启动预检与离线回退、中文友好网络/证书错误、切换服务器确认、子路径部署未读通知与隐藏窗口宿主动轮询、窗口最小尺寸与位置记忆、托盘当前站点标记/长地址压缩/关于对话框、托盘常驻、`Ctrl+Alt+B` 全局热键（前台隐藏/遮挡前置）、未读托盘气泡与退出清未读、单实例前置、开机自启与离线自动重试、站外链接交给系统浏览器、GitHub Releases 更新检查、`--self-check` / `--ui-smoke`（真实 Windows 覆盖离线回退、自动重试与 `/badseed` 子路径）|
-| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`、`acp`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0 起，v1.27.0 进阶：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；`@` 工作区文件补全、运行中输入排队并自动续跑、会话关键词搜索与按标题恢复、`/review` 逐文件改动复核；v1.44.0 补 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览、复核语法高亮；截图见下）、**ACP 编辑器接入 `badseed-cli acp`**（v1.28.0：基于 `github.com/coder/acp-go-sdk` v0.20.0 的 stdio Agent，支持 `initialize / session/new|load|prompt|set_mode|close|cancel`、文本与嵌入上下文、工具步骤流、`session/request_permission` 审批、权限模式与历史回放，复用 Go SDK/SSE/审批/工作区，无新增服务端路由，详见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md)，对标 ZCode 的全量能力矩阵与自主待办队列见 [docs/ZCODE-PARITY-PLAN.zh-CN.md](docs/ZCODE-PARITY-PLAN.zh-CN.md) |
+| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`、`acp`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0 起，v1.27.0 进阶：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；`@` 工作区文件补全、运行中输入排队并自动续跑、会话关键词搜索与按标题恢复、`/review` 逐文件改动复核；v1.44.0 补 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览、复核语法高亮；截图见下）、**ACP 编辑器接入 `badseed-cli acp`**（v1.28.0：基于 `github.com/coder/acp-go-sdk` v0.20.0 的 stdio Agent，支持 `initialize / session/new|load|prompt|set_mode|close|cancel`、文本与嵌入上下文、工具步骤流、`session/request_permission` 审批、权限模式与历史回放；v1.45.0 补 `session/list|delete|resume`、`model` / `reasoning` config options 与客户端 `fs.readTextFile` 资源读取代理，复用 Go SDK/SSE/审批/工作区，仅扩展会话列表分页参数，详见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md)，对标 ZCode 的全量能力矩阵与自主待办队列见 [docs/ZCODE-PARITY-PLAN.zh-CN.md](docs/ZCODE-PARITY-PLAN.zh-CN.md) |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、**兑换码**（有效期/备注/停用恢复）、**支付订单**（动态充值档位、状态/邮箱/订单号筛选分页、金额笔数汇总、网关查单补入账、关闭、多次部分退款扣回/仅登记、退款记录、CSV 导出）、**资金流水**（全站五类流水与搜索分页、CSV 导出）、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 13 场景基线（9 个基础 + 4 个真实 Go 仓库任务，均执行真实 `go test ./...`；`badseed-ops eval` / `docs/eval/golden-baseline.json`）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
 
 ## 界面预览
 
-> 截图取自 v1.44.0 线上真实界面（ZCode Neutral 中性主题），桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
+> 截图取自 v1.44.0 线上真实界面（ZCode Neutral 中性主题，v1.45.0 未改前端界面），桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
 
 | 桌面首页 | 手机首屏 |
 | --- | --- |
@@ -285,11 +285,14 @@ export BADSEED_TOKEN=bsk_xxx
 badseed-cli acp --project 我的项目 --mode confirm --model <可选模型 ID>
 ```
 
-- 支持 `initialize`、`session/new`、`session/load`（重放已有会话历史）、`session/prompt`、`session/set_mode`（`auto / confirm / plan`）、`session/close`、`session/cancel`。
-- 编辑器上下文：`text`、`resource_link` 与嵌入文本 `resource`（当前文件/选区/诊断）合并到任务上下文区，保留 24000 字护栏并明确标注「仅背景参考」；图片/音频内容块返回明确错误。
+- 支持 `initialize`、`session/new`、`session/load`（重放已有会话历史）、`session/resume`（无回放恢复）、`session/list`、`session/delete`、`session/prompt`、`session/set_mode`（`auto / confirm / plan`）、`session/set_config_option`、`session/close`、`session/cancel`。
+- 会话级配置项（v1.45.0）：`model`（自动 + 账号可用模型）与 `reasoning`（`auto / low / medium / high`），支持新建/恢复初始值、更新通知 `config_option_update` 与后续任务生效。
+- 编辑器上下文：`text`、`resource_link` 与嵌入文本 `resource`（当前文件/选区/诊断）合并到任务上下文区，保留 24000 字护栏并明确标注「仅背景参考」；客户端声明 `fs.readTextFile` 时本地 `file://` 资源链接通过 `fs/read_text_file` 按需读取；图片/音频内容块返回明确错误。
 - 工具步骤映射为 ACP `tool_call` / `tool_call_update`（kind、status、rawInput、rawOutput、绝对路径 locations）；实时文本按 `agent_message_chunk` 增量推送；SSE 断流自动回退轮询。
 - `confirm` 模式下等待审批的工具调用会触发 `session/request_permission`，允许/拒绝走现有审批接口；`session/cancel` 同时取消后端任务。
-- stdout 只写 ACP JSON-RPC，诊断只写 stderr；详细协议行为、能力边界与验证记录见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)。
+- stdout 只写 ACP JSON-RPC，诊断只写 stderr；真实 Zed v1.33.0 已完成自定义 Agent 入口、配置项展示/切换与 prompt 收发实机冒烟（截图见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)）；详细协议行为、能力边界与验证记录见该文档。
+
+![Zed 中通过 Badseed ACP 对话](docs/assets/screenshots/zed-acp-v1.45.0.png)
 
 ## 项目结构
 

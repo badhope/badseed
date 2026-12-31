@@ -720,6 +720,9 @@ func TestACPLoadSessionReplayAndErrors(t *testing.T) {
 	if loadRes["modes"] == nil {
 		t.Fatalf("session/load 应返回模式状态：%+v", loadRes)
 	}
+	if opts, _ := loadRes["configOptions"].([]any); len(opts) != 2 {
+		t.Fatalf("session/load 应返回模型与推理档位配置项：%+v", loadRes)
+	}
 	notes := w.drainNotes()
 	var replayed []string
 	for _, n := range notes {
@@ -803,20 +806,9 @@ func TestACPLoadSessionReplayAndErrors(t *testing.T) {
 	})); code != -32602 {
 		t.Fatalf("空 prompt 应返回 -32602：%d", code)
 	}
-	for _, method := range []string{"session/list", "session/delete", "session/resume", "session/set_config_option", "logout"} {
-		var params map[string]any = map[string]any{}
-		if method == "session/delete" || method == "session/resume" {
-			params["sessionId"] = "sess-new"
-			params["cwd"] = "/workspace/new"
-			params["mcpServers"] = []any{}
-		}
-		if method == "session/set_config_option" {
-			params["sessionId"] = "sess-new"
-			params["configId"] = "model"
-			params["value"] = "m1"
-		}
-		if code := errorCodeOf(t, w.call(t, method, params)); code != -32601 {
-			t.Fatalf("%s 未声明能力应返回 -32601：%d", method, code)
+	for _, method := range []string{"logout", "session/unknown"} {
+		if code := errorCodeOf(t, w.call(t, method, map[string]any{})); code != -32601 {
+			t.Fatalf("%s 未支持方法应返回 -32601：%d", method, code)
 		}
 	}
 	resultOf(t, w.call(t, "session/close", map[string]any{"sessionId": "sess-new"}))

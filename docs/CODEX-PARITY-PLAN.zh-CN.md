@@ -1,7 +1,7 @@
-# Badseed 对标 Codex 路线（v1.44.0）
+# Badseed 对标 Codex 路线（v1.45.0）
 
 更新时间：2026-12-31  
-基线版本：v1.44.0  
+基线版本：v1.45.0  
 目标：把 Badseed 从“带智能体的自托管个人 AI 工作台”推进到“和 Codex 同级可用的工程智能体”，同时保留自托管、BYOK、国产模型与全场景优势。
 
 ## 先说结论
@@ -14,7 +14,7 @@
 4. 代码理解、修改、验证、审查形成闭环，且结果可核验；
 5. 模型、工具、插件可以自由替换，不被单一厂商锁死。
 
-截至 v1.44.0，第 1 件已有完整终端工作台（含多任务切换、子智能体树、审批完整 diff 预览与语法高亮）；第 2 件已有 ACP stdio 适配、VSCode 扩展壳与公开接入示例（真实 Zed GUI 验收与 ACP 扩展能力仍按客户端能力边界保留）；第 3 件具备自托管任务云核心链路（本机/工作树/远程运行环境、任务报告、移动端详情抽屉、审批与逐文件复核）；第 4 件补入 4 个真实仓库任务基准与确定性代码审查预检。下面的对照表用于排优先级，不用来凑功能数。
+截至 v1.45.0，第 1 件已有完整终端工作台（含多任务切换、子智能体树、审批完整 diff 预览与语法高亮）；第 2 件已有 ACP stdio 适配、VSCode 扩展壳与公开接入示例，并补齐 ACP `session/list|delete|resume`、模型/推理档位 config options 与客户端 `fs.readTextFile` 按需读取代理（真实 Zed v1.33.0 核心链路实机冒烟通过；客户端写入/terminal 代理仍按能力边界保留）；第 3 件具备自托管任务云核心链路（本机/工作树/远程运行环境、任务报告、移动端详情抽屉、审批与逐文件复核）；第 4 件补入 4 个真实仓库任务基准与确定性代码审查预检。下面的对照表用于排优先级，不用来凑功能数。
 
 ## 能力对照矩阵
 
@@ -23,7 +23,7 @@
 | 维度 | Codex 当前形态 | Badseed v1.27.0 | 判断与下一步 |
 |---|---|---|---|
 | 终端交互 | Rust CLI/TUI，流式输出、审批、斜杠命令、会话恢复、模型切换 | `badseed-cli tui`：Bubble Tea 全屏终端工作台；流式任务与工具步骤、审批确认条 `y/n`、斜杠命令（`/help /model /mode /reasoning /goal /offline /project /files /new /sessions /resume /queue /diff /review /status /clear /cancel /quit`）、Tab 补全、历史输入、`PgUp/PgDn` 滚动；v1.27.0 新增 `@` 工作区文件补全、运行中输入排队自动续跑、会话关键词搜索/按标题恢复、`/review` 逐文件改动复核（接受/二次确认拒绝）；复用 Go SDK 与任务 SSE；v1.44.0 补齐 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览（最多 60/40 行）、改动复核语法高亮 | ● Codex CLI 常用路径已对齐 |
-| IDE / 协议接入 | IDE 扩展、MCP / app-server、多客户端共享会话 | `badseed-cli app-server`（stdio JSON-RPC `badseed.app-server.v1`）与 **`badseed-cli acp`（v1.28.0，ACP stdio 适配）**：基于 `github.com/coder/acp-go-sdk` v0.20.0，复用 Go SDK/SSE/审批/工作区；支持 `session/new|load|prompt|set_mode|close|cancel`、`text / resource_link / resource` 编辑器上下文、工具步骤流、`session/request_permission` 审批、历史回放与错误码映射；真实本地 Badseed + 假模型 + 独立 ACP 客户端联调通过；v1.42.0/1.43.0 新增 `extensions/vscode/` 轻量扩展壳（`client.js` + 假 app-server 测试）；v1.44.0 新增 `examples/acp`、`examples/app-server` 公开接入示例 | ● 协议适配与扩展壳完成；真实 Zed GUI 验收、客户端 fs/terminal 代理、config options 等扩展能力未宣称完成（见 P2 收口说明） |
+| IDE / 协议接入 | IDE 扩展、MCP / app-server、多客户端共享会话 | `badseed-cli app-server`（stdio JSON-RPC `badseed.app-server.v1`）与 **`badseed-cli acp`（v1.28.0，ACP stdio 适配）**：基于 `github.com/coder/acp-go-sdk` v0.20.0，复用 Go SDK/SSE/审批/工作区；支持 `session/new|load|prompt|set_mode|close|cancel`、`text / resource_link / resource` 编辑器上下文、工具步骤流、`session/request_permission` 审批、历史回放与错误码映射；真实本地 Badseed + 假模型 + 独立 ACP 客户端联调通过；v1.42.0/1.43.0 新增 `extensions/vscode/` 轻量扩展壳（`client.js` + 假 app-server 测试）；v1.44.0 新增 `examples/acp`、`examples/app-server` 公开接入示例；v1.45.0 补 `session/list|delete|resume`、`model` / `reasoning` config options 与客户端 `fs.readTextFile` 资源读取代理；真实 Zed v1.33.0 核心链路冒烟通过（自定义 Agent 入口、配置项展示与推理档位切换、prompt 收发） | ● 协议适配、扩展壳与 ACP 会话/配置/读取代理完成；`fs.writeTextFile` 与 `terminal/*` 代理、VSCode 上架与宿主验收仍属边界（见 P2 收口说明） |
 | 桌面端 | macOS 原生应用、Windows 应用，系统级集成 | Web/PWA 全功能；Windows 轻客户端 v1.0.3（WebView2、托盘、全局热键、未读、自启）；TUI 覆盖 macOS/Linux 终端 | ◐ Windows 已可用；macOS / Linux 原生桌面未做，先让 TUI + PWA 覆盖 |
 | 远程 / 托管执行 | Codex Cloud 托管沙箱、并行任务、网页与移动端查看与审批 | 自托管单机；SSH / Docker / WSL 远程工作区与交互 PTY；工作流、任务队列与断点续跑；v1.44.0 任务云：任务创建可选 `local / worktree / remote`，`cloud_tasks` 记录项目/连接/远程根目录，远程任务自动注入执行约束（逐次审批、pull 回本地），新增任务报告 API（轮数/耗时/测试/审批/Token/费用/变更）与详情抽屉 | ● Phase 3 核心完成：旧任务默认本机兼容；远程长任务真实 SSH 端到端留待部署环境验收 |
 | 代码理解与修改 | 代码库索引、语义检索、LSP、多文件补丁、测试验证 | tree-sitter 增量索引、混合语义搜索、repomap、LSP 全套、`apply_patch`、快照与逐 hunk 复核、工作树；Python/Go/TS 等实测 | ● 核心能力在；继续补更深的多文件重构编排与更多语言服务器的一键安装 |
@@ -65,8 +65,17 @@
 - **审批与取消**：`confirm` 模式等待审批的工具事件转 `session/request_permission`（`allow_once` / `reject_once`），决定复用 `POST /api/agent/tasks/{task}/events/{event}/approval`；重复快照只询问一次；`session/cancel` 与 `session/close` 同时取消后端任务，prompt 返回 `cancelled`；客户端无法交互时自动拒绝避免卡死。
 - **权限模式**：`session/new` 与 `session/load` 返回 `auto / confirm / plan` 三种模式，`session/set_mode` 切换并发送 `current_mode_update`；启动继续支持 `--model / --reasoning / --goal / --offline`。
 - **纯 stdout 约定**：`acp` 只向 stdout 写 JSON-RPC，启动错误、参数错误与 SDK 告警只写 stderr；缺少令牌退出码 3，不输出 `--json` 错误对象污染协议。
-- **未做 / 后续**：VS Code 扩展壳、真实 Zed GUI 截图验收、客户端 fs/terminal 代理、`session/list|delete|resume`、config options 模型面板与 ACP systemPrompt；保留在编辑器深化项中。
+- **未做 / 后续（v1.28.0 当时）**：VS Code 扩展壳、真实 Zed GUI 截图验收、客户端 fs/terminal 代理、`session/list|delete|resume`、config options 模型面板与 ACP systemPrompt；其中 VS Code 扩展壳在 v1.42/v1.43 补出，ACP 会话/配置/文件读取代理在 v1.45.0 补出。
 - **验证**：新增 `internal/acpserver` 单测与 `-race`（初始化能力、会话创建/项目解析、上下文预算与截断、工具映射、权限允许/拒绝、取消挂起审批、加载回放、错误码、SSE 断流回退、CLI stdout 纯净）；`go vet ./...`、全量 `go test ./... -count=1` 通过；真实本地 Badseed + 假上游模型 + 独立 JSON-RPC 客户端驱动编译出的 `badseed-cli acp` 完成 `initialize → session/new → session/prompt`、`write` 审批放行并写入项目工作区（API 回读一致）、`session/load` 回放、退出码 0 且 stderr 为空。
+
+## Phase 2C（v1.45.0，已完成）：ACP 会话管理与客户端文件读取代理
+
+- **会话管理**：`session/list` 先通过 `GET /api/agent/sessions?limit=100&offset=n` 拉取全部工作区会话摘要，再在适配器内按 cwd 过滤并以 50 条分页返回 `nextCursor`；活动会话记录创建/加载/恢复时的 cwd，历史会话回落到适配器启动目录；支持绝对路径校验与非法 cursor `-32602`。`session/delete` 调用 `DELETE /api/sessions/{id}` 删除服务端历史并清理本地会话与运行中任务；`session/resume` 读取会话详情恢复模型/项目、不回放历史，支持 ACP 初始配置项（重复/畸形 `-32602`，未知/非法值忽略）。
+- **配置项**：`session/new`、`session/load`、`session/resume`、`session/set_config_option` 返回 `model`（`auto` + `/api/models` 可用模型）与 `reasoning`（`auto/low/medium/high`）两个选择型配置项；`session/set_config_option` 校验后更新当前会话后续任务参数，发送 `config_option_update` 通知并在未知会话/配置项/非法值分别返回 `-32002` / `-32602`；`session/new` 初始配置项按顺序应用并忽略未知项。
+- **客户端文件读取代理**：初始化时记录客户端 `clientCapabilities`；当声明 `fs.readTextFile` 时，`session/prompt` 里的本地 `file://` `resource_link` 通过 ACP `fs/read_text_file`（1 行起最多 400 行）读取并嵌入上下文（仍受单条 8000 字与总 24000 字护栏），失败/无能力回退普通链接。`fs.writeTextFile` 与 `terminal/*` 不代理，所有读写和执行仍在服务端沙箱。
+- **后端与 SDK**：`GET /api/agent/sessions` 支持 `limit`（默认 50、上限 100）/ `offset` 分页（`store.ListAgentSessionsPage`，旧 `ListAgentSessionsFiltered` 保持 offset=0 兼容）；Go SDK 新增 `ListSessionsPage` 与 `DeleteSession`。
+- **真实 Zed GUI 实机冒烟**：在 Linux 云主机用 Xvfb 软件渲染运行 Zed v1.33.0，自定义 `agent_servers` 指向本地编译的 `badseed-cli acp`，对接本地 Badseed v1.45.0 与本地假模型；验证 `+` 菜单「External Agents → Badseed」入口、新建 Badseed 线程、底部展示模型「本地假模型 Zed」与推理档位「自动 / 低 / 中 / 高」并在界面切换到「高」、发送 prompt 收到完整助手回复（`end_turn`）。截图 `docs/assets/screenshots/zed-acp-v1.45.0.png`。`session/list|delete|resume` 与客户端 `fs.readTextFile` 由单测、独立 JSON-RPC 客户端冒烟与真实后端覆盖，未在 Zed 界面逐项点击验证。
+- **边界**：`systemPrompt` 与 `logout` 仍未支持；`fs.writeTextFile` / `terminal/*` 不代理；VSCode 扩展壳未上架 Marketplace、未入真实宿主验收；不改写服务端工具执行链路，因此不代理客户端终端。
 
 ## Phase 2A 补完（v1.44.0，已完成）：TUI 高频细节
 
@@ -96,13 +105,25 @@
 - **生态接入示例**：新增 `examples/README.md`、`examples/acp/`（编辑器配置与手测命令）、`examples/app-server/minimal-client.mjs`（换行分隔 JSON-RPC 最小 Node 客户端）、`examples/plugin-market/`（Agent Plugins 1.0 目录 `catalog.json` 与本地调试说明）。
 - **工程门禁**：`badseed-cli` 新命令已有假服务/单测覆盖；Windows 桌面端在 `desktop/windows/` 独立 Go 模块独立版本线（v1.0.3），测试与交叉构建单独执行；VSCode 扩展 `npm test` 通过；OpenAPI 单源重新生成（v1.44.0，429 条路由）并通过 `-check`。
 
-## P2 收口说明（v1.44.0）
+## P2 收口说明（v1.45.0）
+
+| 项 | 状态 | 说明 / 边界 |
+|---|---|---|
+| ACP `session/list|delete|resume` | ● v1.45.0 完成 | 后端分页拉取 + cwd 过滤 + 50 条游标分页；删除同步清理服务端历史与本地活动会话；resume 无回放恢复并支持初始配置项；单测覆盖错误码与分页 |
+| ACP config options | ● v1.45.0 完成 | 会话级 `model` / `reasoning` 选择项；支持新建初始值、设置更新、`config_option_update` 通知、后续任务生效与非法值校验 |
+| 客户端 fs 读取代理 | ● v1.45.0 完成（读取） | 声明 `fs.readTextFile` 时 `file://` 资源链接走客户端读取并嵌入上下文；失败/无能力回退链接；不代理写入 |
+| 客户端 terminal 代理与 `systemPrompt` | ○ 未实现 | 任务工具由 Badseed 服务端沙箱执行，无法直接改写到编辑器终端；`systemPrompt` 需要服务端任务字段/持久化语义，未纳入；`logout` 仍返回 `-32601` |
+| 真实 Zed GUI 验收 | ◐ v1.45.0 核心链路实机通过 | Xvfb 软件渲染 + Zed v1.33.0 + 本地 Badseed + 本地假模型：自定义 Badseed Agent 入口、新建线程、模型/推理配置项展示与切换到「高」、prompt 收发通过；截图 `docs/assets/screenshots/zed-acp-v1.45.0.png`；`session/list|delete|resume` 与 fs 读取代理未在界面逐项点击，由协议测试覆盖 |
+| VS Code 扩展壳 | ◐ 代码与测试完成 | `extensions/vscode/` 假 app-server 测试通过；未上架 Marketplace、未完成真实 VSCode 宿主实机验收 |
+| macOS / Linux 原生桌面壳 | ○ 评估后不做 | TUI 覆盖终端，PWA 覆盖浏览器与安装场景，当前不是瓶颈；不新增维护面 |
+
+## P2 收口说明（v1.44.0，历史）
 
 | 项 | 状态 | 说明 / 边界 |
 |---|---|---|
 | VS Code 扩展壳 | ◐ 代码与测试完成 | `extensions/vscode/` 已拆出 `client.js`，用假 app-server 覆盖 initialize/session/task/审批/关闭，`npm test` 通过；未上架 Marketplace、未入真实 VSCode 宿主实机验收 |
 | 真实 Zed GUI 验收 | ○ 未完成 | 当前执行环境无图形桌面与 Zed，仅保留协议单测、独立 JSON-RPC 客户端联调及 `examples/acp` 接入说明；不伪造截图 |
-| ACP config options / 客户端 fs/terminal 代理 / `session/list|delete|resume` | ○ 未纳入本轮声明能力 | 继续明确返回标准 `-32601` 或未声明能力，客户端不会误用；`docs/ACP.zh-CN.md` 与 `examples/acp/README.md` 如实记录 |
+| ACP config options / 客户端 fs/terminal 代理 / `session/list|delete|resume` | ○ 未纳入本轮声明能力 | v1.45.0 已补会话管理、配置项与客户端读取代理；terminal 代理仍不实现 |
 | macOS / Linux 原生桌面壳 | ○ 评估后不做 | TUI 覆盖终端，PWA 覆盖浏览器与安装场景，当前不是瓶颈；不新增维护面 |
 
 ## 当前优先级
@@ -112,8 +133,16 @@
 | P0 | Phase 3 自托管任务云：移动端详情与审批、远程运行环境串联 | ● v1.44.0 完成代码、定向测试与线上界面验收；真实 SSH 长任务端到端待有远程环境时补测 |
 | P1 | TUI 多任务切换、会话重命名、审批完整 diff 预览、子智能体树视图、语法高亮 | ● v1.44.0 完成 |
 | P1 | 真实仓库任务评测与代码审查工作流 | ● v1.44.0 完成（13 场景 + 4 条审查 API） |
-| P2 | 编辑器深化（真实 Zed GUI 验收、ACP config options / fs / terminal、VSCode 上架与宿主验收） | ○ 后续按真实编辑器需求推进 |
+| P2 | ACP 会话管理 / config options / 客户端 fs 读取代理 | ● v1.45.0 完成（见 Phase 2C） |
+| P2 | 编辑器深化（真实 Zed GUI 核心链路已实机通过；客户端 terminal/fs 写入代理、VSCode 上架与宿主验收） | ◐ v1.45.0 实机冒烟通过，剩余项按真实编辑器需求推进 |
 | P2 | macOS / Linux 原生桌面壳 | ○ 评估后不做 |
+
+## v1.45.0 验证与发布实收
+
+- 服务端 `go test ./... -count=1`、`go test -race ./internal/acpserver -count=1`、`go vet ./...`、`go run ./cmd/openapi -check` 全部通过；新增 `sessions_test.go`（105 条会话三页游标、cwd 过滤、初始配置项、resume 无回放与错误码、`config_option_update`、删除与 fs 读取代理）与 `agent_sessions_page_test.go`。
+- 前端 `typecheck / lint / build`、Windows 桌面独立模块测试与 `GOOS=windows GOARCH=amd64` 交叉构建、VSCode 扩展 `npm test` 通过。
+- 真实 Zed v1.33.0 实机冒烟（Xvfb 软件渲染 + 本地 Badseed v1.45.0 + 本地假模型）：自定义 Badseed Agent 入口、新建线程、模型/推理配置项展示与推理档位切换到「高」、prompt 收发通过；截图 `docs/assets/screenshots/zed-acp-v1.45.0.png`。`session/list|delete|resume` 与 fs 读取代理由协议测试与独立 JSON-RPC 客户端冒烟覆盖，未在 Zed 界面逐项点击。
+- 线上 `https://bs.badhope.top` 与 `https://dev.badhope.top` 的 `/api/health` 均为 `1.45.0`（`ok=true`、`sandbox=bwrap`、`resources=cgroup-v2`）；生产唯一 release `/opt/badseed-v2/releases/20261231-111134`，发布包 sha256 `45d89df3b892f7a657dd0357d95412ff979ac79bee6a4dbb3071101ec79c3671`；OpenAPI `1.45.0`（353 paths / 429 operations），线上入口 `assets/index-MbOm_w_R.js` sha256 与本地构建一致（`6fe1071d…`）。
 
 ## v1.44.0 验证与发布实收
 
@@ -127,17 +156,6 @@
 - 不为了“看起来像 Codex”复制其界面或把 Web 工作台删掉；
 - 不让 TUI 绕过审批、沙箱和审计，也不在客户端保存服务端密钥；
 - 不把评测写成营销数字，不用静态截图代替真实终端测试。
-
-## 当前优先级
-
-| 优先级 | 事项 | 理由 |
-|---|---|---|
-| P0 | Phase 3 自托管任务云：移动端审批与远程执行串联 | 把已有远程工作区、任务队列、通知串成 Codex Cloud 式体验 |
-| P1 | TUI 多任务切换、审批 diff 预览、子智能体树视图、语法高亮 | 日常高频，继续打磨终端体验 |
-| P1 | 真实仓库任务评测与代码审查工作流 | 用于判断升级是否真的更强，防止自说自话 |
-| P2 | 编辑器深化：VS Code 扩展壳、真实 Zed GUI 验收、ACP config options 与客户端 fs/terminal 代理 | 协议适配已落地，下一步补编辑器外壳与生态细节 |
-| P2 | macOS / Linux 原生桌面壳 | TUI 与 PWA 已覆盖主要场景，非当前瓶颈 |
-
 ## 复用清单
 
 - 终端 UI：`github.com/charmbracelet/bubbletea`、`bubbles`、`lipgloss`（TUI）；`xterm.js`（Web 终端，已存在）；

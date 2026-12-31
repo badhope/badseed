@@ -471,8 +471,16 @@ func (s *Store) ListAgentSessions(userID int64, limit int) ([]AgentSessionSummar
 // ListAgentSessionsFiltered 按关键词与归档状态列出工作区线程（每个会话取最新任务）。
 // archived 为 "0" 只看未归档，"1" 只看已归档，空字符串不过滤。
 func (s *Store) ListAgentSessionsFiltered(userID int64, q, archived string, limit int, project ...string) ([]AgentSessionSummary, error) {
+	return s.ListAgentSessionsPage(userID, q, archived, limit, 0, project...)
+}
+
+// ListAgentSessionsPage 在 ListAgentSessionsFiltered 基础上支持 offset 分页，供 API 与 ACP 会话列表使用。
+func (s *Store) ListAgentSessionsPage(userID int64, q, archived string, limit, offset int, project ...string) ([]AgentSessionSummary, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	where := []string{
 		"t.user_id = ?",
@@ -501,13 +509,13 @@ func (s *Store) ListAgentSessionsFiltered(userID int64, q, archived string, limi
 			args = append(args, 0)
 		}
 	}
-	args = append(args, limit)
+	args = append(args, limit, offset)
 	rows, err := s.db.Query(`
 SELECT t.session_id, COALESCE(s.title, ''), t.id, t.prompt, t.status, t.updated_at, s.pinned, s.archived, COALESCE(s.tags, ''), COALESCE(s.project_id, '')
 FROM agent_tasks t
 JOIN sessions s ON s.id = t.session_id AND s.user_id = t.user_id
 WHERE `+strings.Join(where, " AND ")+`
-ORDER BY s.pinned DESC, t.rowid DESC LIMIT ?`, args...)
+ORDER BY s.pinned DESC, t.rowid DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
 	}

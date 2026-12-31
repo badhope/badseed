@@ -17,4 +17,4 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 
 4. 把 [`zed-settings.json`](zed-settings.json) 里的 `agent_servers.Badseed` 合并到编辑器设置，重启编辑器后选择 Badseed。把示例令牌换成自己的，密钥不要提交到仓库。
 
-当前 ACP 能力：`initialize / session/new / session/load / session/prompt / session/set_mode / session/close / session/cancel`，支持文本与嵌入资源上下文、工具步骤流、`session/request_permission` 审批与历史回放；`session/list / delete / resume / set_config_option` 与客户端 `fs/terminal` 代理不在当前声明能力内，客户端会收到标准 `-32601`。
+当前 ACP 能力（v1.45.0）：`initialize / session/new / session/load / session/resume / session/list / session/delete / session/prompt / session/set_mode / session/set_config_option / session/close / session/cancel`，支持文本与嵌入资源上下文、工具步骤流、`session/request_permission` 审批、历史回放、模型与推理档位配置项；声明 `fs.readTextFile` 的客户端会让 `file://` 资源链接通过 `fs/read_text_file` 按需读取上下文。`fs.writeTextFile`、`terminal/*`、`systemPrompt` 与 `logout` 不在当前声明能力内。

@@ -2796,7 +2796,15 @@ func (a *API) handleAgentSessions(w http.ResponseWriter, r *http.Request, u stor
 		archived = "0"
 	}
 	project := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	list, err := a.st.ListAgentSessionsFiltered(u.ID, q, archived, 50, project)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	list, err := a.st.ListAgentSessionsPage(u.ID, q, archived, limit, offset, project)
 	if err != nil {
 		writeErr(w, 500, "读取任务列表失败")
 		return

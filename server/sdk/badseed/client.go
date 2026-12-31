@@ -232,10 +232,26 @@ func (c *Client) Me(ctx context.Context) (Me, error) {
 }
 
 func (c *Client) ListSessions(ctx context.Context) ([]SessionSummary, error) {
+	return c.ListSessionsPage(ctx, 0, 0)
+}
+
+// ListSessionsPage 分页读取工作区会话摘要；limit<=100，offset 为结果偏移，0 表示由服务端默认。
+func (c *Client) ListSessionsPage(ctx context.Context, limit, offset int) ([]SessionSummary, error) {
+	q := url.Values{}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
+	}
+	path := "/api/agent/sessions"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
 	var out struct {
 		Sessions []SessionSummary `json:"sessions"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/api/agent/sessions", nil, &out); err != nil {
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return out.Sessions, nil
@@ -604,6 +620,11 @@ type SessionDetail struct {
 // RenameSession 重命名一个会话。
 func (c *Client) RenameSession(ctx context.Context, id, title string) error {
 	return c.do(ctx, http.MethodPatch, "/api/sessions/"+url.PathEscape(id), map[string]any{"title": title}, nil)
+}
+
+// DeleteSession 删除一个会话及其消息历史。
+func (c *Client) DeleteSession(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/api/sessions/"+url.PathEscape(id), nil, nil)
 }
 
 // GetSessionDetail 读取会话摘要与历史消息。

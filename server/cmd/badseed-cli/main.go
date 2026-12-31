@@ -650,6 +650,7 @@ func run(raw []string) int {
 			fmt.Fprintln(os.Stderr, "错误: --reasoning 只能是 low、medium 或 high")
 			return exitUsage
 		}
+		cwd, _ := os.Getwd()
 		// ACP 的 stdout 只承载 JSON-RPC，诊断错误必须走 stderr，不能套用会写 stdout 的 --json 失败输出。
 		err := acpserver.Serve(ctx, os.Stdin, os.Stdout, c, acpserver.Options{
 			Project:   o.flags["project"],
@@ -658,6 +659,7 @@ func run(raw []string) int {
 			Reasoning: reasoning,
 			Goal:      o.bools["goal"],
 			Offline:   o.bools["offline"],
+			Cwd:       cwd,
 		})
 		if err != nil {
 			code, _, _, msg := classify(err)

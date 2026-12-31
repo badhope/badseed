@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,8 @@ type Options struct {
 	Goal bool
 	// Offline 为 true 时在断网沙箱中执行任务。
 	Offline bool
+	// Cwd 是编辑器工作目录的兜底值；留空时取进程当前目录，用于 session/list 展示与 cwd 过滤。
+	Cwd string
 }
 
 type agent struct {
@@ -44,8 +47,9 @@ type agent struct {
 	agentVersion string
 	conn         atomic.Pointer[acp.AgentSideConnection]
 
-	mu       sync.Mutex
-	sessions map[string]*sessionState
+	mu         sync.Mutex
+	sessions   map[string]*sessionState
+	clientCaps acp.ClientCapabilities
 }
 
 type sessionState struct {
@@ -87,6 +91,17 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, client *sdk.Client,
 	opts.Reasoning = strings.ToLower(strings.TrimSpace(opts.Reasoning))
 	if opts.Reasoning != "" && !validReasoning(opts.Reasoning) {
 		return fmt.Errorf("acpserver: 不支持的推理强度 %q", opts.Reasoning)
+	}
+	opts.Cwd = strings.TrimSpace(opts.Cwd)
+	if opts.Cwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			opts.Cwd = wd
+		}
+	}
+	if opts.Cwd != "" && !filepath.IsAbs(opts.Cwd) {
+		if abs, err := filepath.Abs(opts.Cwd); err == nil {
+			opts.Cwd = abs
+		}
 	}
 	a := &agent{
 		client:       client,
@@ -277,6 +292,9 @@ func modeState(mode string) *acp.SessionModeState {
 }
 
 func (a *agent) Initialize(ctx context.Context, params acp.InitializeRequest) (acp.InitializeResponse, error) {
+	a.mu.Lock()
+	a.clientCaps = params.ClientCapabilities
+	a.mu.Unlock()
 	return acp.InitializeResponse{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		AgentInfo: &acp.Implementation{
@@ -290,7 +308,11 @@ func (a *agent) Initialize(ctx context.Context, params acp.InitializeRequest) (a
 				EmbeddedContext: true,
 			},
 			SessionCapabilities: acp.SessionCapabilities{
-				Close: &acp.SessionCloseCapabilities{},
+				Close:   &acp.SessionCloseCapabilities{},
+				List:    &acp.SessionListCapabilities{},
+				Delete:  &acp.SessionDeleteCapabilities{},
+				Resume:  &acp.SessionResumeCapabilities{},
+				Options: &acp.SessionOptionsCapabilities{},
 			},
 		},
 		AuthMethods: []acp.AuthMethod{},
@@ -334,12 +356,15 @@ func (a *agent) NewSession(ctx context.Context, params acp.NewSessionRequest) (a
 		goal:      a.opts.Goal,
 		offline:   a.opts.Offline,
 	}
+	// sessionCapabilities.options：初始配置项按顺序应用，未知 id/类型或不合法值按规范忽略。
+	a.applyConfigOptions(ctx, s, params.ConfigOptions)
 	if old := a.putSession(s); old != nil {
 		a.stopSessionTurn(old)
 	}
 	return acp.NewSessionResponse{
-		SessionId: acp.SessionId(s.id),
-		Modes:     modeState(s.mode),
+		SessionId:     acp.SessionId(s.id),
+		Modes:         modeState(s.mode),
+		ConfigOptions: a.buildConfigOptions(ctx, s),
 	}, nil
 }
 
@@ -415,7 +440,7 @@ func (a *agent) LoadSession(ctx context.Context, params acp.LoadSessionRequest) 
 	if old := a.putSession(s); old != nil {
 		a.stopSessionTurn(old)
 	}
-	return acp.LoadSessionResponse{Modes: modeState(s.mode)}, nil
+	return acp.LoadSessionResponse{Modes: modeState(s.mode), ConfigOptions: a.buildConfigOptions(ctx, s)}, nil
 }
 
 func (a *agent) SetSessionMode(ctx context.Context, params acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
@@ -461,22 +486,6 @@ func (a *agent) CloseSession(ctx context.Context, params acp.CloseSessionRequest
 	a.mu.Unlock()
 	a.stopSessionTurn(s)
 	return acp.CloseSessionResponse{}, nil
-}
-
-func (a *agent) DeleteSession(ctx context.Context, params acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
-	return acp.DeleteSessionResponse{}, acp.NewMethodNotFound("session/delete")
-}
-
-func (a *agent) ListSessions(ctx context.Context, params acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
-	return acp.ListSessionsResponse{}, acp.NewMethodNotFound("session/list")
-}
-
-func (a *agent) ResumeSession(ctx context.Context, params acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
-	return acp.ResumeSessionResponse{}, acp.NewMethodNotFound("session/resume")
-}
-
-func (a *agent) SetSessionConfigOption(ctx context.Context, params acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
-	return acp.SetSessionConfigOptionResponse{}, acp.NewMethodNotFound("session/set_config_option")
 }
 
 // resolveProject 把工作组 ID/名称解析为 Badseed 项目 ID；空值表示主工作区。
@@ -548,4 +557,12 @@ func (a *agent) cancelTaskFunc(taskID string) func() {
 			_ = a.client.CancelTask(ctx, taskID)
 		})
 	}
+}
+
+// defaultCwd 返回 session/list 中历史会话的兜底工作目录。
+func (a *agent) defaultCwd() string {
+	if a.opts.Cwd != "" {
+		return a.opts.Cwd
+	}
+	return "/"
 }

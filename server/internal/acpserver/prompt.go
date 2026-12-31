@@ -54,7 +54,7 @@ func (a *agent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.Promp
 	if s == nil {
 		return acp.PromptResponse{}, sessionNotFound(params.SessionId)
 	}
-	message, err := buildPrompt(params.Prompt)
+	message, err := a.buildPromptForSession(ctx, s.id, params.Prompt)
 	if err != nil {
 		return acp.PromptResponse{}, invalidParams(err.Error())
 	}
@@ -325,6 +325,18 @@ func (a *agent) approveWithTimeout(ctx context.Context, taskID string, eventID i
 
 // buildPrompt 将 ACP 内容块转换为 Badseed 任务描述，并把编辑器上下文收入受严格长度限制的引用区。
 func buildPrompt(blocks []acp.ContentBlock) (string, error) {
+	return buildPromptWithReader(blocks, nil)
+}
+
+// buildPromptForSession 在构造提示词时，如客户端声明了 fs.readTextFile 能力，
+// 会把 file:// 资源链接通过 ACP 客户端代理读取并嵌入上下文。
+func (a *agent) buildPromptForSession(ctx context.Context, sessionID string, blocks []acp.ContentBlock) (string, error) {
+	return buildPromptWithReader(blocks, func(uri string) (string, bool) {
+		return a.readClientTextFile(ctx, sessionID, uri)
+	})
+}
+
+func buildPromptWithReader(blocks []acp.ContentBlock, readFile func(uri string) (string, bool)) (string, error) {
 	if len(blocks) == 0 {
 		return "", fmt.Errorf("prompt 不能为空")
 	}
@@ -348,6 +360,15 @@ func buildPrompt(blocks []acp.ContentBlock) (string, error) {
 			}
 			if link.Description != nil && strings.TrimSpace(*link.Description) != "" {
 				entry += "：" + strings.TrimSpace(*link.Description)
+			}
+			if readFile != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(link.Uri)), "file://") {
+				if content, ok := readFile(strings.TrimSpace(link.Uri)); ok && strings.TrimSpace(content) != "" {
+					if utf8.RuneCountInString(content) > maxContextEntryRunes {
+						content = clipRunes(content, maxContextEntryRunes)
+					}
+					contextEntries = append(contextEntries, entry+"\n```text\n"+content+"\n```")
+					continue
+				}
 			}
 			contextEntries = append(contextEntries, clipRunes(entry, 1200))
 		case block.Resource != nil:
