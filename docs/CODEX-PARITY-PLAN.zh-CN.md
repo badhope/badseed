@@ -96,7 +96,7 @@
 - **确定性代码审查**：新增 `POST /api/agent/tasks/{id}/review/analyze`、`POST /api/review/analyze`、`POST /api/projects/{id}/review/analyze`；按敏感路径、依赖配置、改动规模、动态执行、凭据日志、SQL 拼接、危险权限/递归删除、XSS sink、无超时 HTTP、空 catch、TODO 等规则打分分级，输出逐文件 findings、补丁建议与建议验证命令，始终 `requires_human_merge=true`，不替代人工合并。
 - **Web / 移动端任务详情**：任务中心点击任务打开右侧详情抽屉（移动端全屏），展示状态/运行环境/远程目录/模型/轮数/耗时/Token/费用/审批/结果；待确认事件直接允许/拒绝；展示测试列表、子智能体、步骤日志（参数与输出可折叠）、逐文件 diff 与接受/拒绝；可触发代码审查预检并查看风险 badge/findings/补丁建议；运行中每 4 秒轮询，支持 Esc 关闭与 `bs:tasks-changed` 刷新。
 - **工作区 Agent 远程模式**：工具栏新增「远程」开关（无项目或项目未绑定远程时禁用并提示），开启后发送 `runtime:"remote"`，自动关闭并行工作树/断网选项，输入区与按钮状态同步提示。
-- **验证边界**：后端单测覆盖任务报告/任务中心 runtime、任务审查路由、审查规则与 diff 拆分、远程提示注入；前端 typecheck/lint/build 通过；真实线上界面见截图验收。当前无图形界面云主机未执行真实 SSH 长任务 + 真机手机审批的端到端验收，代码复用既有已实测远程执行与审批链路，但本计划不把它记作已完成实机验收。
+- **验证边界**：后端单测覆盖任务报告/任务中心 runtime、任务审查路由、审查规则与 diff 拆分、远程提示注入；前端 typecheck/lint/build 通过；真实线上界面见截图验收。v1.44.0 时未执行真实 SSH 长任务 + 真机手机审批的端到端验收；**v1.47.0 已补**：`web/e2e/remote_task_e2e.py` 用真实 SSH/SFTP 测试服务器（`cmd/badseed-sshtest`）+ 本地 Badseed + 假模型脚本化 `remote write/exec` + 390×844 移动浏览器任务中心两次「允许执行」走通，校验远程文件内容与任务结果一致。
 
 ## Phase 4（v1.44.0，已完成）：质量基准、代码审查与生态
 
@@ -112,9 +112,11 @@
 | ACP `session/list|delete|resume` | ● v1.45.0 完成 | 后端分页拉取 + cwd 过滤 + 50 条游标分页；删除同步清理服务端历史与本地活动会话；resume 无回放恢复并支持初始配置项；单测覆盖错误码与分页 |
 | ACP config options | ● v1.45.0 完成 | 会话级 `model` / `reasoning` 选择项；支持新建初始值、设置更新、`config_option_update` 通知、后续任务生效与非法值校验 |
 | 客户端 fs 读取代理 | ● v1.45.0 完成（读取） | 声明 `fs.readTextFile` 时 `file://` 资源链接走客户端读取并嵌入上下文；失败/无能力回退链接；不代理写入 |
-| 客户端 terminal 代理与 `systemPrompt` | ○ 未实现 | 任务工具由 Badseed 服务端沙箱执行，无法直接改写到编辑器终端；`systemPrompt` 需要服务端任务字段/持久化语义，未纳入；`logout` 仍返回 `-32601` |
+| ACP `systemPrompt` append 模式 | ● v1.47.0 完成 | 仅接受 `append` + 文本块（≤8000 字），追加为系统级额外指令，不覆盖内置规则/工具约束/沙箱策略；`session/new/load/resume` 生效，持久化到任务 `extra_system_prompt`；`override`/非法内容返回 `-32602` 且不创建会话 |
+| 客户端 terminal 代理与 `fs.writeTextFile` 代理 | ○ 评估后不做 | 任务工具由 Badseed 服务端沙箱与工作区执行，无法安全改写到编辑器终端/文件；保留 `fs.readTextFile` 只读资源代理，读写与命令执行边界清晰 |
+| ACP `logout` | ○ 不适用 | 令牌在启动时由环境变量/参数提供，未声明 API 认证能力，按协议返回 `-32601` |
 | 真实 Zed GUI 验收 | ◐ v1.45.0 核心链路实机通过 | Xvfb 软件渲染 + Zed v1.33.0 + 本地 Badseed + 本地假模型：自定义 Badseed Agent 入口、新建线程、模型/推理配置项展示与切换到「高」、prompt 收发通过；截图 `docs/assets/screenshots/zed-acp-v1.45.0.png`；`session/list|delete|resume` 与 fs 读取代理未在界面逐项点击，由协议测试覆盖 |
-| VS Code 扩展壳 | ◐ 代码与测试完成 | `extensions/vscode/` 假 app-server 测试通过；未上架 Marketplace、未完成真实 VSCode 宿主实机验收 |
+| VS Code 扩展壳 | ● v1.47.0 完成（真实宿主 + VSIX） | `extensions/vscode/` v0.2.0 假 app-server 协议测试 + 真实 VSCode 1.151.1（Xvfb）扩展宿主测试通过（连接、会话、新建任务、审批通知、`task.approve`、断开）；VSIX 打包并验证 `code --install-extension` 安装成功；Marketplace 上架需外部发布者账号，未发布 |
 | macOS / Linux 原生桌面壳 | ○ 评估后不做 | TUI 覆盖终端，PWA 覆盖浏览器与安装场景，当前不是瓶颈；不新增维护面 |
 
 ## P2 收口说明（v1.44.0，历史）
@@ -130,11 +132,11 @@
 
 | 优先级 | 事项 | 状态 |
 |---|---|---|
-| P0 | Phase 3 自托管任务云：移动端详情与审批、远程运行环境串联 | ● v1.44.0 完成代码、定向测试与线上界面验收；真实 SSH 长任务端到端待有远程环境时补测 |
+| P0 | Phase 3 自托管任务云：移动端详情与审批、远程运行环境串联 | ● v1.44.0 完成代码与线上界面验收；v1.47.0 完成真实 SSH 长任务 + 移动端浏览器两次审批端到端（`web/e2e/remote_task_e2e.py`） |
 | P1 | TUI 多任务切换、会话重命名、审批完整 diff 预览、子智能体树视图、语法高亮 | ● v1.44.0 完成 |
 | P1 | 真实仓库任务评测与代码审查工作流 | ● v1.44.0 完成（13 场景 + 4 条审查 API） |
 | P2 | ACP 会话管理 / config options / 客户端 fs 读取代理 | ● v1.45.0 完成（见 Phase 2C） |
-| P2 | 编辑器深化（真实 Zed GUI 核心链路已实机通过；客户端 terminal/fs 写入代理、VSCode 上架与宿主验收） | ◐ v1.45.0 实机冒烟通过，剩余项按真实编辑器需求推进 |
+| P2 | 编辑器深化（真实 Zed GUI 核心链路已实机通过；VSCode 真实宿主验收与 VSIX；ACP systemPrompt） | ● v1.45.0 真实 Zed 冒烟，v1.47.0 完成 ACP systemPrompt append、VSCode 真实宿主与 VSIX；terminal/fs 写入代理不做，Marketplace 发布需外部账号 |
 | P2 | macOS / Linux 原生桌面壳 | ○ 评估后不做 |
 
 ## v1.45.0 验证与发布实收
@@ -149,6 +151,17 @@
 - `go test ./... -count=1`、`go vet ./...`、新增关键测试 `-race`、`go run ./cmd/openapi -check`、前端 `typecheck / lint / build`、Windows 桌面独立模块测试与交叉构建、VSCode 扩展 `npm test` 全部通过。
 - 线上 `https://bs.badhope.top` 与 `https://dev.badhope.top` 均为 `1.44.0`（`ok=true`、`sandbox=bwrap`、`resources=cgroup-v2`）；生产唯一 release `/opt/badseed-v2/releases/20261231-100612`，发布包 sha256 `9fdc22d548c028ef532c8d56a484b4e9e86f3138c5cef82d33ec1b2d22c3d863`；入口 JS/CSS 哈希与本地构建一致。
 - 真实登录会话验收桌面/移动首页、设置、任务中心、真实失败与已完成任务详情抽屉、代码审查预检（线上真实任务返回 200，展示高风险与 findings）；截图 `docs/assets/screenshots/tasks-desktop.png`、`task-detail-desktop.png`、`task-detail-mobile.png`、`task-review-desktop.png`，无 pageerror、无横向溢出；账号邮箱已隐藏。验收中发现并修复移动端概览网格截断（`grid-auto-rows: max-content`）。
+
+## v1.47.0 剩余工作一次性收口（2026-12-31）
+
+- **剩余清单权威文档**：新增 [`docs/REMAINING-WORK-PLAN.zh-CN.md`](REMAINING-WORK-PLAN.zh-CN.md)，汇总 Codex/ZCode 计划、README 路线图、维护审计与部署/文档站边界中尚未完成或需收口的全部项目，逐项给出设计、验收标准与结果。
+- **ACP systemPrompt append**：`sessionCapabilities.systemPrompt` 声明；`session/new/load/resume` 解析 `append` 文本块（≤8000 字），`override`/非文本/空白/超长返回 `-32602` 且不创建服务端会话；任务请求带 `extra_system_prompt`，服务端持久化并在内置/角色提示后追加为系统级额外指令；新增 `systemprompt_test.go` 与 `agent_extra_prompt_test.go`。
+- **移动远控配对持久化**：新增 `store.RemotePairing` 与 `remote_pairings` SQLite 表；配对创建、审批、拒绝、查询走持久化，过期清理、断开删除与重启保留均有测试（`remote_pairing_persist_test.go`），消除 v1.42.0「重启失效」边界。
+- **教学场景工作流模板**：`workflow_templates.go` 新增 `lesson-plan`（备课与教案）、`exam-review`（试卷讲评）、`mistake-coach`（错题巩固教练）、`class-analysis`（班级成绩分析）4 个 `teaching` 分类模板，前端 Workflows 分类与筛选同步；模板目录校验测试通过。
+- **真实 SSH 长任务 + 移动审批 E2E**：新增 `web/e2e/remote_task_e2e.py` 并增强 `mock_upstream.py` 流式/非流式 tool_calls 脚本；实测 409 主机指纹探测 → 保存连接 → 绑定项目 → `runtime=remote` 任务 → 390×844 移动端任务中心两次「允许执行」→ 远程文件内容核验通过。同时暴露并修复真实缺陷：`argStr` 的 `TrimSpace` 会裁剪 `write/edit/apply_patch/remote write` 文件内容首尾空白，新增 `argRawStr` 保留原始内容并补回归测试；远程审批摘要与说明文案改为可读、避免误写成 Git 推送。
+- **VSCode 扩展真实宿主验收**：新增 `extensions/vscode/test/host-suite.js` 与 `test/run-host-test.sh`，在真实 VSCode 1.151.1（Linux x64、Xvfb）扩展宿主内激活并走通连接、会话列表、新建任务、通知审批、`task.approve`、断开；`@vscode/vsce` 打包 v0.2.0 VSIX 并验证 `code --install-extension` 安装成功。Marketplace 发布需外部发布者账号，不在本轮冒充完成。
+- **部署脚本与离线文档站**：新增 `deploy/badseed-v2.service`、`deploy/install.sh`（systemd / docker / docs 三模式）、`deploy/build_docs_site.py`（生成 `docs-site/` 静态站）；`deploy/nginx.badseed.conf` 增加 `/docs/` 静态 alias；本轮在无 systemd/docker 的云主机上验证脚本语法、docs 模式生成产物与 nginx 配置语法，真实 systemd/docker 安装仍需在目标主机运行（文档已注明）。
+- **版本/基线与发布**：版本升至 `1.47.0`，OpenAPI 重新生成，黄金评测基线刷新为 1.47.0；详见本文件发布记录与 `docs/CHANGELOG.zh-CN.md`。
 
 ## 不做什么
 

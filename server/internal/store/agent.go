@@ -23,6 +23,7 @@ type AgentTask struct {
 	Reasoning         string       `json:"reasoning,omitempty"`
 	Goal              bool         `json:"goal,omitempty"`
 	SandboxOffline    bool         `json:"sandbox_offline,omitempty"`
+	ExtraSystemPrompt string       `json:"extra_system_prompt,omitempty"`
 	BudgetTokens      int          `json:"budget_tokens,omitempty"`
 	BudgetCostMicro   int64        `json:"budget_cost_micro,omitempty"`
 	BudgetRounds      int          `json:"budget_rounds,omitempty"`
@@ -107,6 +108,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_task ON agent_events(task_id, id);
 		`ALTER TABLE agent_tasks ADD COLUMN reasoning TEXT NOT NULL DEFAULT 'auto'`,
 		`ALTER TABLE agent_tasks ADD COLUMN goal INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN sandbox_offline INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE agent_tasks ADD COLUMN extra_system_prompt TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agent_tasks ADD COLUMN budget_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN budget_cost_micro INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE agent_tasks ADD COLUMN budget_rounds INTEGER NOT NULL DEFAULT 0`,
@@ -168,6 +170,12 @@ func (s *Store) CreateAgentTask(userID int64, sessionID, prompt, model, modelNam
 		return t, err
 	}
 	return t, nil
+}
+
+// SetAgentTaskExtraSystemPrompt 保存任务级额外系统指令（仅追加，不覆盖内置系统提示词）。
+func (s *Store) SetAgentTaskExtraSystemPrompt(taskID, prompt string) error {
+	_, err := s.db.Exec(`UPDATE agent_tasks SET extra_system_prompt=?, updated_at=? WHERE id=?`, prompt, time.Now().Unix(), taskID)
+	return err
 }
 
 // SetAgentTaskOptions 记录任务的推理强度、目标模式与任务级断网开关。
@@ -297,7 +305,7 @@ func (s *Store) ListAgentTasksBySpecialty(userID int64, specialty string, limit 
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	rows, err := s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND specialty=? ORDER BY rowid DESC LIMIT ?`, userID, specialty, limit)
+	rows, err := s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds, extra_system_prompt FROM agent_tasks WHERE user_id=? AND specialty=? ORDER BY rowid DESC LIMIT ?`, userID, specialty, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +314,7 @@ func (s *Store) ListAgentTasksBySpecialty(userID int64, specialty string, limit 
 	for rows.Next() {
 		var t AgentTask
 		var rolled, merged, discarded, goal, offline int
-		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds, &t.ExtraSystemPrompt); err != nil {
 			return nil, err
 		}
 		t.RolledBack = rolled != 0
@@ -399,8 +407,8 @@ func (s *Store) GetAgentTask(userID int64, id string) (AgentTask, error) {
 	var t AgentTask
 	var rolled int
 	var merged, discarded, goal, offline int
-	err := s.db.QueryRow(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, callback_secret, callback_at, callback_error, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE id=? AND user_id=?`, id, userID).
-		Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.CallbackSecret, &t.CallbackAt, &t.CallbackError, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds)
+	err := s.db.QueryRow(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, callback_secret, callback_at, callback_error, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds, extra_system_prompt FROM agent_tasks WHERE id=? AND user_id=?`, id, userID).
+		Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.CallbackSecret, &t.CallbackAt, &t.CallbackError, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds, &t.ExtraSystemPrompt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, errors.New("任务不存在")
 	}
@@ -423,9 +431,9 @@ func (s *Store) ListAgentTasks(userID int64, sessionID string, limit int, withEv
 	var rows *sql.Rows
 	var err error
 	if sessionID != "" {
-		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? AND session_id=? ORDER BY rowid ASC LIMIT ?`, userID, sessionID, limit)
+		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds, extra_system_prompt FROM agent_tasks WHERE user_id=? AND session_id=? ORDER BY rowid ASC LIMIT ?`, userID, sessionID, limit)
 	} else {
-		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds FROM agent_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT ?`, userID, limit)
+		rows, err = s.db.Query(`SELECT id, user_id, session_id, prompt, model, model_name, status, result, error, rounds, permission_mode, role, rolled_back, created_at, updated_at, finished_at, callback_url, workdir, worktree, worktree_merged, worktree_discarded, reasoning, goal, sandbox_offline, budget_tokens, budget_cost_micro, budget_rounds, budget_seconds, extra_system_prompt FROM agent_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT ?`, userID, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -435,7 +443,7 @@ func (s *Store) ListAgentTasks(userID int64, sessionID string, limit int, withEv
 	for rows.Next() {
 		var t AgentTask
 		var rolled, merged, discarded, goal, offline int
-		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.SessionID, &t.Prompt, &t.Model, &t.ModelName, &t.Status, &t.Result, &t.Error, &t.Rounds, &t.PermissionMode, &t.Role, &rolled, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt, &t.CallbackURL, &t.Workdir, &t.Worktree, &merged, &discarded, &t.Reasoning, &goal, &offline, &t.BudgetTokens, &t.BudgetCostMicro, &t.BudgetRounds, &t.BudgetSeconds, &t.ExtraSystemPrompt); err != nil {
 			return nil, err
 		}
 		t.RolledBack = rolled != 0

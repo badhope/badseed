@@ -1,10 +1,13 @@
 // 供 node:test 使用的假 app-server：按行 JSON-RPC，验证客户端解析、通知与审批往返。
+const fs = require("fs")
 const readline = require("readline")
+const LOG = process.env.BADSEED_FAKE_LOG || ""
 const rl = readline.createInterface({ input: process.stdin })
 let subscribed = ""
 rl.on("line", (line) => {
   if (!line.trim()) return
   const msg = JSON.parse(line)
+  if (LOG) { try { fs.appendFileSync(LOG, JSON.stringify(msg) + "\n") } catch { /* 忽略 */ } }
   const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n")
   if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { serverInfo: { name: "fake" } } })
   if (msg.method === "ping") return send({ jsonrpc: "2.0", id: msg.id, result: { pong: true } })

@@ -393,6 +393,8 @@ func schemas() map[string]any {
 				"budget_rounds": map[string]any{"type": "integer"}, "budget_seconds": map[string]any{"type": "integer"},
 				"role": map[string]any{"type": "string"}, "callback_url": map[string]any{"type": "string", "format": "uri"},
 				"project_id": map[string]any{"type": "string"}, "isolated": map[string]any{"type": "boolean"},
+				"runtime":             map[string]any{"type": "string", "enum": []string{"local", "worktree", "remote"}, "description": "执行环境；remote 需项目已绑定远程工作区"},
+				"extra_system_prompt": map[string]any{"type": "string", "maxLength": 8000, "description": "额外系统指令（ACP systemPrompt append 等来源），追加在内置/角色提示之后，不得覆盖安全规则"},
 			},
 		},
 		"CreateTaskResponse": map[string]any{

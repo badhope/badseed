@@ -219,6 +219,9 @@ type CreateTaskInput struct {
 	Isolated bool `json:"isolated,omitempty"`
 	// CallbackURL 可选：任务完成/失败/取消后向这个公网地址 POST task.finished 事件（带 HMAC 签名）。
 	CallbackURL string `json:"callback_url,omitempty"`
+	// ExtraSystemPrompt 可选：追加到系统提示词末尾的额外指令（例如 ACP 编辑器 systemPrompt append 模式）。
+	// 只能补充，不能覆盖内置安全规则与工具约束。
+	ExtraSystemPrompt string `json:"extra_system_prompt,omitempty"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {

@@ -154,8 +154,8 @@ const TIMEZONE_OPTIONS: [string, string][] = [
   ["America/Los_Angeles", "洛杉矶"],
 ]
 const TRIGGER_DEFAULTS = { timezone: "Asia/Shanghai", webhook_enabled: false, webhook_token: "", webhook_secret: "", trigger_watch_ids: [] as number[], trigger_on_task_done: false }
-const TEMPLATE_CATEGORY_TEXT: Record<string, string> = { reporting: "汇报总结", research: "资料研究", automation: "自动监控", writing: "写作润色", learning: "学习效率", engineering: "工程审查" }
-const TEMPLATE_CATEGORIES: [string, string][] = [["all", "全部"], ["reporting", "汇报总结"], ["research", "资料研究"], ["automation", "自动监控"], ["writing", "写作润色"], ["learning", "学习效率"], ["engineering", "工程审查"]]
+const TEMPLATE_CATEGORY_TEXT: Record<string, string> = { reporting: "汇报总结", research: "资料研究", automation: "自动监控", writing: "写作润色", learning: "学习效率", teaching: "教学场景", engineering: "工程审查" }
+const TEMPLATE_CATEGORIES: [string, string][] = [["all", "全部"], ["reporting", "汇报总结"], ["research", "资料研究"], ["automation", "自动监控"], ["writing", "写作润色"], ["learning", "学习效率"], ["teaching", "教学场景"], ["engineering", "工程审查"]]
 const TEMPLATE_ICONS: Record<string, typeof GitBranch> = {
   file: FileText, list: ListChecks, shield: ShieldCheck, search: Search, clock: Clock3, rss: Rss, globe: Globe,
   notes: NotebookPen, sparkles: Sparkles, mail: Mail, book: BookOpen, code: Code2,

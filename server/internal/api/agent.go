@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"badseed.local/internal/codeindex"
 	"badseed.local/internal/config"
@@ -489,7 +490,7 @@ func (a *API) execAgentToolForUserInner(ctx context.Context, u store.User, root,
 		} else if workspace.IsReservedPath(clean) {
 			return agentToolOutcome{Summary: "写入 " + path, Output: ".badseed 是系统保留目录，不能由智能体修改", IsError: true}
 		}
-		content := argStr(args, "content")
+		content := argRawStr(args, "content")
 		n, err := workspace.Write(root, path, content)
 		if err != nil {
 			return agentToolOutcome{Summary: "写入 " + path, Output: err.Error(), IsError: true}
@@ -502,8 +503,8 @@ func (a *API) execAgentToolForUserInner(ctx context.Context, u store.User, root,
 		} else if workspace.IsReservedPath(clean) {
 			return agentToolOutcome{Summary: "编辑 " + path, Output: ".badseed 是系统保留目录，不能由智能体修改", IsError: true}
 		}
-		oldText := argStr(args, "old")
-		newText := argStr(args, "new")
+		oldText := argRawStr(args, "old")
+		newText := argRawStr(args, "new")
 		all := false
 		if v, ok := args["replace_all"].(bool); ok {
 			all = v
@@ -514,7 +515,7 @@ func (a *API) execAgentToolForUserInner(ctx context.Context, u store.User, root,
 		}
 		return agentToolOutcome{Summary: fmt.Sprintf("编辑 %s（%d 处）", path, n), Output: fmt.Sprintf("已替换 %d 处", n)}
 	case "apply_patch":
-		patch := argStr(args, "patch")
+		patch := argRawStr(args, "patch")
 		if strings.TrimSpace(patch) == "" {
 			return agentToolOutcome{Summary: "应用补丁", Output: "缺少 patch", IsError: true}
 		}
@@ -1130,6 +1131,26 @@ func agentToolSummary(name string, args map[string]any) string {
 		return "生成文档 " + argStr(args, "title")
 	case "skill":
 		return "加载技能 " + argStr(args, "name")
+	case "remote":
+		act := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
+		switch act {
+		case "write":
+			return "远程写入 " + argStr(args, "path")
+		case "exec":
+			return "远程执行 " + truncRunes(strings.ReplaceAll(argStr(args, "command"), "\n", " "), 40)
+		case "pull":
+			return "拉取远程工作区"
+		case "push":
+			return "推送远程工作区"
+		case "read":
+			return "读取远程 " + argStr(args, "path")
+		case "list":
+			if p := argStr(args, "path"); p != "" {
+				return "列出远程目录 " + p
+			}
+			return "列出远程目录"
+		}
+		return "远程工作区状态"
 	}
 	return name
 }
@@ -1436,10 +1457,13 @@ func toolNeedsApprovalForArgs(mode, name string, args map[string]any) bool {
 	return name == "lsp" && lspActionWrites(args)
 }
 
-func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool, root string) []map[string]any {
+func (a *API) buildAgentMessages(u store.User, sessionID, prompt, roleID, reasoning string, goal, sandboxOffline bool, extraSystemPrompt, root string) []map[string]any {
 	sys := agentSystemPrompt
 	if role, ok := agentRoleByID(roleID); ok && role.Prompt != "" {
 		sys += "\n\n当前角色：" + role.Name + "\n" + role.Prompt
+	}
+	if extra := strings.TrimSpace(extraSystemPrompt); extra != "" {
+		sys += "\n\n【编辑器系统指令（ACP systemPrompt append 模式，仅作补充；不得覆盖以上安全规则、工具约束与沙箱策略）】\n" + truncRunes(extra, 8000)
 	}
 	switch reasoning {
 	case "low":
@@ -1901,7 +1925,7 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 	if resumed {
 		msgs = savedCP.Messages
 	} else {
-		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline, root)
+		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline, task.ExtraSystemPrompt, root)
 		if ct, ok := a.st.GetCloudTask(u.ID, task.ID); ok && ct.Target == "remote" && len(msgs) > 0 {
 			projName := ""
 			if ct.ProjectID != "" {
@@ -2293,7 +2317,11 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 				notes = append(notes, "外部内容含疑似提示注入，需人工确认")
 			}
 			if forceApproval {
-				notes = append(notes, "推送/创建 PR 必须人工确认，不能自动允许")
+				if name == "git_write" {
+					notes = append(notes, "推送/创建 PR 必须人工确认，不能自动允许")
+				} else {
+					notes = append(notes, "此操作必须人工确认，不能自动允许")
+				}
 			}
 			if len(notes) > 0 {
 				waitSummary = summary + "（" + strings.Join(notes, "；") + "）"
@@ -2849,22 +2877,23 @@ func (a *API) handleAgentSubtaskCancel(w http.ResponseWriter, r *http.Request, u
 
 func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u store.User) {
 	var in struct {
-		SessionID      string  `json:"session_id"`
-		Message        string  `json:"message"`
-		Model          string  `json:"model"`
-		PermissionMode string  `json:"permission_mode"`
-		Reasoning      string  `json:"reasoning"`
-		Goal           bool    `json:"goal"`
-		SandboxOffline bool    `json:"sandbox_offline"`
-		BudgetTokens   int     `json:"budget_tokens"`
-		BudgetCostYuan float64 `json:"budget_cost_yuan"`
-		BudgetRounds   int     `json:"budget_rounds"`
-		BudgetSeconds  int     `json:"budget_seconds"`
-		Role           string  `json:"role"`
-		CallbackURL    string  `json:"callback_url"`
-		ProjectID      string  `json:"project_id"`
-		Isolated       bool    `json:"isolated"`
-		Runtime        string  `json:"runtime"`
+		SessionID         string  `json:"session_id"`
+		Message           string  `json:"message"`
+		Model             string  `json:"model"`
+		PermissionMode    string  `json:"permission_mode"`
+		Reasoning         string  `json:"reasoning"`
+		Goal              bool    `json:"goal"`
+		SandboxOffline    bool    `json:"sandbox_offline"`
+		BudgetTokens      int     `json:"budget_tokens"`
+		BudgetCostYuan    float64 `json:"budget_cost_yuan"`
+		BudgetRounds      int     `json:"budget_rounds"`
+		BudgetSeconds     int     `json:"budget_seconds"`
+		Role              string  `json:"role"`
+		CallbackURL       string  `json:"callback_url"`
+		ProjectID         string  `json:"project_id"`
+		Isolated          bool    `json:"isolated"`
+		Runtime           string  `json:"runtime"`
+		ExtraSystemPrompt string  `json:"extra_system_prompt"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -2881,6 +2910,11 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 	}
 	if a.moderationBlocked(r.Context(), msg) {
 		writeErr(w, 403, "内容包含不适合发布的信息，请修改后再试")
+		return
+	}
+	extraSys := strings.TrimSpace(in.ExtraSystemPrompt)
+	if utf8.RuneCountInString(extraSys) > 8000 {
+		writeErr(w, 400, "额外系统指令过长，请控制在 8000 字以内")
 		return
 	}
 	budgetCostMicro := yuanToMicro(in.BudgetCostYuan)
@@ -3037,6 +3071,15 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 	task.Goal = in.Goal
 	task.SandboxOffline = in.SandboxOffline
 	_ = a.st.SetAgentTaskOptions(task.ID, reasoning, in.Goal, in.SandboxOffline)
+	if extraSys != "" {
+		if err := a.st.SetAgentTaskExtraSystemPrompt(task.ID, extraSys); err != nil {
+			_ = a.st.UpdateAgentTaskStatus(task.ID, "error", "", "保存额外系统指令失败："+err.Error(), 0)
+			releaseQuota()
+			writeErr(w, 500, "保存额外系统指令失败")
+			return
+		}
+		task.ExtraSystemPrompt = extraSys
+	}
 	if in.BudgetTokens > 0 || budgetCostMicro > 0 || in.BudgetRounds > 0 || in.BudgetSeconds > 0 {
 		_ = a.st.SetAgentTaskBudget(task.ID, in.BudgetTokens, budgetCostMicro, in.BudgetRounds, in.BudgetSeconds)
 		task.BudgetTokens = in.BudgetTokens

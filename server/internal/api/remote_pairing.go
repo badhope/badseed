@@ -12,7 +12,7 @@ import (
 )
 
 // 移动远控配对：电脑端生成短期二维码令牌，手机扫码后发起绑定请求，电脑端点击允许才完成配对。
-// 状态只保存在内存中（进程重启即失效），避免把临时配对凭据写进数据库。
+// 生产环境持久化到 SQLite（TTL 10 分钟，重启不丢未过期配对）；单元测试无 store 时退回进程内状态机。
 type remotePairing struct {
 	Token      string `json:"token"`
 	Code       string `json:"code"`
@@ -88,15 +88,24 @@ func (a *API) handleCreateRemotePairing(w http.ResponseWriter, r *http.Request, 
 	now := time.Now()
 	p := &remotePairing{Token: token, Code: remotePairCode(), UserID: u.ID, Workspace: ws, Status: "waiting", CreatedAt: now.Unix(), ExpiresAt: now.Add(remotePairTTL).Unix()}
 	remotePairingMu.Lock()
-	remotePairSweepLocked(now.Unix())
-	// 同一用户只保留最近一个未过期的待确认配对，避免旧二维码被误扫。
-	for k, old := range remotePairings {
-		if old.UserID == u.ID && old.Status != "approved" {
-			delete(remotePairings, k)
+	var perr error
+	if a.st != nil {
+		perr = a.st.CreateRemotePairing(p.toStore())
+	} else {
+		remotePairSweepLocked(now.Unix())
+		// 同一用户只保留最近一个未过期的待确认配对，避免旧二维码被误扫。
+		for k, old := range remotePairings {
+			if old.UserID == u.ID && old.Status != "approved" {
+				delete(remotePairings, k)
+			}
 		}
+		remotePairings[token] = p
 	}
-	remotePairings[token] = p
 	remotePairingMu.Unlock()
+	if perr != nil {
+		writeErr(w, 500, "保存配对状态失败")
+		return
+	}
 	writeJSON(w, 200, map[string]any{"pairing": remotePairView(p), "ttl_seconds": int(remotePairTTL.Seconds())})
 }
 
@@ -109,6 +118,19 @@ func (a *API) remotePairGet(w http.ResponseWriter, r *http.Request, u store.User
 	now := time.Now().Unix()
 	remotePairingMu.Lock()
 	defer remotePairingMu.Unlock()
+	if a.st != nil {
+		_ = a.st.SweepRemotePairings(now)
+		sp, err := a.st.GetRemotePairing(token)
+		if err != nil || sp.ExpiresAt <= now {
+			writeErr(w, 410, "配对二维码已过期，请在电脑端重新生成")
+			return nil, false
+		}
+		if sp.UserID != u.ID {
+			writeErr(w, 403, "这个配对码不属于当前账号，请登录同一账号后再扫码")
+			return nil, false
+		}
+		return remotePairingFromStore(sp), true
+	}
 	remotePairSweepLocked(now)
 	p, ok := remotePairings[token]
 	if !ok || p.ExpiresAt <= now {
@@ -120,6 +142,30 @@ func (a *API) remotePairGet(w http.ResponseWriter, r *http.Request, u store.User
 		return nil, false
 	}
 	return p, true
+}
+
+func (p *remotePairing) toStore() store.RemotePairing {
+	return store.RemotePairing{Token: p.Token, Code: p.Code, UserID: p.UserID, Workspace: p.Workspace, DeviceName: p.DeviceName, Status: p.Status, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt}
+}
+
+func remotePairingFromStore(p store.RemotePairing) *remotePairing {
+	return &remotePairing{Token: p.Token, Code: p.Code, UserID: p.UserID, Workspace: p.Workspace, DeviceName: p.DeviceName, Status: p.Status, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt}
+}
+
+// remotePairSaveLocked 持久化状态变化；内存模式不需要写入，调用方持有 remotePairingMu。
+func (a *API) remotePairSaveLocked(p *remotePairing) error {
+	if a.st == nil {
+		return nil
+	}
+	return a.st.UpdateRemotePairing(p.toStore())
+}
+
+func (a *API) remotePairDeleteLocked(token string) error {
+	if a.st != nil {
+		return a.st.DeleteRemotePairing(token)
+	}
+	delete(remotePairings, token)
+	return nil
 }
 
 // handleGetRemotePairing 手机端/电脑端轮询配对状态。
@@ -170,8 +216,13 @@ func (a *API) handleRequestRemotePairing(w http.ResponseWriter, r *http.Request,
 	}
 	p.DeviceName = name
 	p.Status = "requested"
+	err := a.remotePairSaveLocked(p)
 	view := remotePairView(p)
 	remotePairingMu.Unlock()
+	if err != nil {
+		writeErr(w, 500, "保存配对状态失败")
+		return
+	}
 	writeJSON(w, 200, map[string]any{"pairing": view})
 }
 
@@ -188,8 +239,13 @@ func (a *API) handleApproveRemotePairing(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	p.Status = "approved"
+	err := a.remotePairSaveLocked(p)
 	view := remotePairView(p)
 	remotePairingMu.Unlock()
+	if err != nil {
+		writeErr(w, 500, "保存配对状态失败")
+		return
+	}
 	writeJSON(w, 200, map[string]any{"pairing": view})
 }
 
@@ -199,13 +255,19 @@ func (a *API) handleRejectRemotePairing(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	remotePairingMu.Lock()
+	var err error
 	if p.Status != "approved" {
 		p.Status = "rejected"
+		err = a.remotePairSaveLocked(p)
 	} else {
 		// 已连接后断开：直接作废该配对，手机端轮询会收到过期/失效并回到选择电脑。
-		delete(remotePairings, p.Token)
+		err = a.remotePairDeleteLocked(p.Token)
 	}
 	view := remotePairView(p)
 	remotePairingMu.Unlock()
+	if err != nil {
+		writeErr(w, 500, "保存配对状态失败")
+		return
+	}
 	writeJSON(w, 200, map[string]any{"pairing": view})
 }

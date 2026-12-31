@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.46.1`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.47.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -63,7 +63,7 @@
 | ⚖️ 多模型对比 | 同一问题并排问两个模型，支持交换、评判；不可用模型明确禁用并引导到设置添加；**对比记录保存/历史/删除、72 小时只读公开分享与撤回、按输入字数与模型单价的成本粗估**（v1.19.0）；设置页展示快速/深度/看图三档自动路由规则与实际模型 |
 | ⚙️ 设置与能力 | **ZCode Neutral 中性主题**（浅色 `#FAFAFA` 默认 + 中性深色，设置页可切界面密度「舒适 / 紧凑」与「减少动效」，PWA manifest 同步中性色）、**自定义快捷键**（6 个动作、按键捕获、冲突检测、恢复默认）、**快捷指令管理**（示例/变量、排序、启用禁用）、**外部 Agent 配置导入**（AGENTS.md / skills / commands 粘贴或选文件，不执行脚本）、账号、**余额与充值**（动态档位/渠道、待支付订单续付与取消/过期时间、已退款原因、部分退款进度、**资金汇总**（累计入账/消耗/近 30 天）、**资金明细流水**分页与变动后余额、账单 CSV 导出，v1.25.0）、API 令牌（CLI / SDK）、通知推送、问题反馈、数据导出、快捷指令、模型 / 语音 / 图像 / 实时语音 / 搜索配置、**逐项真实能力自检**、**快速/深度/看图三档自动路由可视化**（v1.19.0）、PWA 安装 |
 | 🪟 Windows 桌面端 | **Badseed Desktop v1.0.3**（`desktop/windows/`，GitHub Release `desktop-v1.0.3`）：约 8 MB 单 EXE + 系统 WebView2，不捆绑 Chromium、不复制前端；连接页 `/api/health` 校验与最近服务器、启动预检与离线回退、中文友好网络/证书错误、切换服务器确认、子路径部署未读通知与隐藏窗口宿主动轮询、窗口最小尺寸与位置记忆、托盘当前站点标记/长地址压缩/关于对话框、托盘常驻、`Ctrl+Alt+B` 全局热键（前台隐藏/遮挡前置）、未读托盘气泡与退出清未读、单实例前置、开机自启与离线自动重试、站外链接交给系统浏览器、GitHub Releases 更新检查、`--self-check` / `--ui-smoke`（真实 Windows 覆盖离线回退、自动重试与 `/badseed` 子路径）|
-| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`、`acp`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0 起，v1.27.0 进阶：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；`@` 工作区文件补全、运行中输入排队并自动续跑、会话关键词搜索与按标题恢复、`/review` 逐文件改动复核；v1.44.0 补 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览、复核语法高亮；截图见下）、**ACP 编辑器接入 `badseed-cli acp`**（v1.28.0：基于 `github.com/coder/acp-go-sdk` v0.20.0 的 stdio Agent，支持 `initialize / session/new|load|prompt|set_mode|close|cancel`、文本与嵌入上下文、工具步骤流、`session/request_permission` 审批、权限模式与历史回放；v1.45.0 补 `session/list|delete|resume`、`model` / `reasoning` config options 与客户端 `fs.readTextFile` 资源读取代理，复用 Go SDK/SSE/审批/工作区，仅扩展会话列表分页参数，详见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md)，对标 ZCode 的全量能力矩阵与自主待办队列见 [docs/ZCODE-PARITY-PLAN.zh-CN.md](docs/ZCODE-PARITY-PLAN.zh-CN.md) |
+| 🔌 客户端与开发接入 | `badseed-cli`（任务 `run/watch/task/resume/cancel/approve`、工作区 `workspace/git`、`workflow/memory/models`、`completion`、`app-server`、`acp`，统一 `--json` 与 0–7 退出码）、**交互式终端工作台 `badseed-cli tui`**（v1.26.0 起，v1.27.0 进阶：Bubble Tea 全屏界面、流式任务与工具步骤、审批 `y/n`、斜杠命令、会话恢复、模型/模式/项目切换；`@` 工作区文件补全、运行中输入排队并自动续跑、会话关键词搜索与按标题恢复、`/review` 逐文件改动复核；v1.44.0 补 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览、复核语法高亮；截图见下）、**ACP 编辑器接入 `badseed-cli acp`**（v1.28.0：基于 `github.com/coder/acp-go-sdk` v0.20.0 的 stdio Agent，支持 `initialize / session/new|load|prompt|set_mode|close|cancel`、文本与嵌入上下文、工具步骤流、`session/request_permission` 审批、权限模式与历史回放；v1.45.0 补 `session/list|delete|resume`、`model` / `reasoning` config options 与客户端 `fs.readTextFile` 资源读取代理，v1.47.0 支持 `systemPrompt` append 模式（仅追加、≤8000 字、系统级注入），复用 Go SDK/SSE/审批/工作区，详见 [docs/ACP.zh-CN.md](docs/ACP.zh-CN.md)）、Go SDK、**OpenAPI 3.1 契约**（`GET /api/openapi.json` / `docs/openapi.json`，SSE 版本头 `X-Badseed-SSE-Schema: badseed.sse.v1`、回调签名与令牌作用域写入文档）、stdio JSON-RPC app-server（`badseed.app-server.v1`）、智能体 `generate_doc` 文档生成工具（Word / PPT / Excel / PDF，v1.17.0）；对标 Codex 的分阶段路线见 [docs/CODEX-PARITY-PLAN.zh-CN.md](docs/CODEX-PARITY-PLAN.zh-CN.md)，对标 ZCode 的全量能力矩阵与自主待办队列见 [docs/ZCODE-PARITY-PLAN.zh-CN.md](docs/ZCODE-PARITY-PLAN.zh-CN.md) |
 | 🛡️ 管理后台 `/admin` | 概览、**可观测性**（实时指标、分钟趋势、慢请求/5xx、trace 查询、外部探测与告警、客户端错误/Web Vitals、备份演练与上传清理状态）、邀请发码、用户、模型通道、外部服务、价目表、**兑换码**（有效期/备注/停用恢复）、**支付订单**（动态充值档位、状态/邮箱/订单号筛选分页、金额笔数汇总、网关查单补入账、关闭、多次部分退款扣回/仅登记、退款记录、CSV 导出）、**资金流水**（全站五类流水与搜索分页、CSV 导出）、调用日志、站点与反馈、审计日志 |
 | 📈 可观测性与运维 | OpenTelemetry Go SDK + Prometheus `/metrics`（管理员令牌保护）：HTTP 请求/延迟/错误率、SSE 连接、任务时长、模型耗时/首字延迟、工具失败率；`X-Trace-Id` 贯穿请求→任务→工具/模型调用，`agent_tasks.trace_id` 持久化，管理后台按 trace id / 任务 ID 查 span 树；JSON 结构化日志（`log/slog` 自动脱敏令牌/Key/密码，10MB 滚动保留 5 份）；慢请求与 5xx 滚动持久化（`logs/slow-requests.jsonl`），客户端错误持久化（`logs/client-events.jsonl`）；外部健康入口/隧道/备份定时探测，状态变化与持续失败通过站内通知/Webhook/Web Push/邮件告警；每日自动备份演练（可恢复校验 + AES-256-GCM 加密回环 + 旧备份清理）；孤儿上传清理策略与可配置配额；Agent 黄金评测集 13 场景基线（9 个基础 + 4 个真实 Go 仓库任务，均执行真实 `go test ./...`；`badseed-ops eval` / `docs/eval/golden-baseline.json`）；`govulncheck`、`npm audit`、Dependabot、固定摘要基础镜像、Go/npm CycloneDX SBOM 与发布包 SHA-256 校验（v1.18.0） |
 
@@ -156,7 +156,20 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 
 `deploy/nginx.badseed.conf` 提供反向代理与安全响应头模板，部署前请将其中的 `badseed.example.com` 换成你的域名。
 
-### 方式三：Windows 桌面客户端
+### 方式三：一键安装脚本与离线文档站
+
+```bash
+# systemd 主机安装（自动生成 /etc/badseed-v2/badseed.env 随机密钥；可选同时写入 Nginx 配置）
+sudo bash deploy/install.sh systemd --domain badseed.example.com --with-nginx
+# 已有 Docker Engine 的主机（生成 deploy/.env 后 compose 构建启动）
+bash deploy/install.sh docker
+# 仅构建离线静态文档站到 docs-site/（无外部 CDN，需 Python markdown 包）
+python3 deploy/build_docs_site.py --out docs-site --clean
+```
+
+`deploy/install.sh` 只含通用部署步骤，不包含任何服务器地址或密钥；`deploy/badseed-v2.service` 为最小权限 systemd 单元（`bsv2` 用户、`ReadWritePaths=/var/lib/badseed`、cgroup v2 委派），`deploy/nginx.badseed.conf` 含 `/docs/` 静态站点 alias。systemd 模式需在目标主机以 root 执行。
+
+### 方式四：Windows 桌面客户端
 
 从 GitHub Releases 下载 `BadseedDesktop-windows-amd64.exe`（标签 `desktop-v1.0.3`），校验 SHA-256 后双击运行即可，无需安装。客户端使用 Windows 自带的 WebView2，首启会显示连接页，输入官方地址或你的自托管实例地址并确认 `/api/health` 即可进入；若上次服务器暂不可达会自动回到连接页显示原因。源码、构建脚本与详细说明见 [`desktop/windows/README.md`](desktop/windows/README.md)。
 
@@ -218,7 +231,7 @@ cd server
 go vet ./...
 go run ./cmd/openapi -check
 CGO_ENABLED=1 go test ./... -count=1
-go run ./cmd/badseed-ops eval                # 9 个 Agent 黄金场景 + 基线比较
+go run ./cmd/badseed-ops eval                # 13 个 Agent 黄金场景 + 基线比较
 go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -json -output /tmp/go-sbom.cdx.json .
 
 # 前端
@@ -231,6 +244,19 @@ npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
 
 # 端到端（需先启动服务；真实账号 E2E 会读取 BS_E2E_* 环境变量）
 python3 web/e2e/smoke.py
+# 本地全链路（假上游 + 临时 Badseed，不写线上；含 smoke / 多模态 / 视觉）
+python3 web/e2e/local_e2e.py
+# 真实 SSH 长任务 + 390×844 移动端两次审批 E2E
+python3 web/e2e/remote_task_e2e.py
+```
+
+VSCode 扩展（独立模块，真实宿主验收）：
+
+```bash
+cd extensions/vscode
+npm test                                     # 假 app-server 协议往返
+npm run test:host                            # 真实 VSCode 扩展宿主（默认 /tmp/vscode/code，可用 VSCODE_BIN 指定）
+npx --yes @vscode/vsce package --no-dependencies -o badseed-vscode.vsix
 ```
 
 运维与排查（部署、升级、回滚、备份恢复、模型、插件、可观测性、告警、故障处理）见 [docs/RUNBOOK.zh-CN.md](docs/RUNBOOK.zh-CN.md)。
@@ -328,13 +354,13 @@ badseed/
 
 ## 路线图
 
-- [ ] 更多开箱即用的专项模板与教学场景工作流
-- [ ] 移动端离线队列与多端同步增强
-- [ ] 更细粒度的团队 / 协作空间权限
+- [x] 更多开箱即用的专项模板与教学场景工作流（v1.47.0：备课教案 / 试卷讲评 / 错题巩固 / 班级成绩分析 4 个教学模板）
+- [x] 移动端离线阅读与待发队列（v1.47.0 复核：IndexedDB 离线缓存 + 按账号隔离的 localStorage outbox，最多 20 条，联网自动续发；多端以服务端会话历史为准，不做跨端 outbox 合并）
+- [x] 文档站与部署方案（v1.47.0：systemd / Docker / 静态文档站一键脚本与 Nginx `/docs/` 配置）
 - [x] 官方插件市场与 MCP 目录浏览
-- [ ] 文档站与部署方案（Docker / systemd / 反向代理一键脚本）
+- 明确不做：团队成员与细粒度 RBAC / 多租户企业云（个人工作台定位；协作保留会话只读分享，可选密码与有效期）
 
-后续维护与收口记录见 [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md) 与 [docs/MAINTENANCE-AUDIT.zh-CN.md](docs/MAINTENANCE-AUDIT.zh-CN.md)。
+剩余工作清单、逐项设计与验收结果见 [docs/REMAINING-WORK-PLAN.zh-CN.md](docs/REMAINING-WORK-PLAN.zh-CN.md)；版本记录见 [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md)，维护审计见 [docs/MAINTENANCE-AUDIT.zh-CN.md](docs/MAINTENANCE-AUDIT.zh-CN.md)。
 
 ## 参与贡献
 

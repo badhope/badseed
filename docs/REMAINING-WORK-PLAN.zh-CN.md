@@ -1,0 +1,103 @@
+# 剩余工作一次性收口计划与验收（v1.47.0）
+
+更新时间：2026-12-31  
+起点：`v1.46.1`（`f828098`）  
+目标：把 Codex 对标计划、ZCode 对标计划、README 路线图与维护审计中尚未完成、仍标边界或表述过时的项目全部列出，逐项展开设计、实现、验证并完成一轮发布；无法做或按产品定位不做的项目明确列为“非目标/外部边界”，不伪装成已完成。
+
+## 1. 清单来源与收口结论
+
+| 编号 | 来源 | 原状态 | 本轮结果 |
+|---|---|---|---|
+| R-01 | `docs/CODEX-PARITY-PLAN.zh-CN.md` P2：ACP `systemPrompt` | ○ 未实现 | ● v1.47.0 完成 append 模式与服务端系统级注入 |
+| R-02 | 同上：客户端 `terminal/*` 与 `fs.writeTextFile` 代理、`logout` | ○ 未实现 | 明确不做 / 不适用，写入边界；`fs.readTextFile` 保留 |
+| R-03 | 同上：VS Code 扩展宿主验收与 Marketplace | ◐ 假服务端测试；未上架、未入真实宿主 | ● v1.47.0 真实 VSCode 1.151.1 宿主测试通过 + VSIX 打包/安装验证；Marketplace 需外部发布者账号，未发布 |
+| R-04 | 同上 P0：真实 SSH 长任务 + 移动端审批 E2E | ○ 无远程环境，未实机执行 | ● v1.47.0 `web/e2e/remote_task_e2e.py` 实跑通过；顺带发现并修复文件内容空白裁剪缺陷 |
+| R-05 | `docs/ZCODE-PARITY-PLAN.zh-CN.md`：移动远控配对持久化 | ◐ 内存 TTL，重启失效 | ● v1.47.0 SQLite `remote_pairings` 持久化，重启/过期/断开测试通过 |
+| R-06 | README 路线图：教学场景工作流 | ○ 未做 | ● v1.47.0 新增 4 个 `teaching` 工作流模板 + 前端分类 |
+| R-07 | README 路线图：部署方案与文档站 | ○ 仅基础 compose/nginx 模板 | ● v1.47.0 新增 systemd 单元、一键 `install.sh`（systemd/docker/docs）、离线静态文档站构建与 nginx `/docs/` |
+| R-08 | README 路线图：移动端离线队列与多端同步增强 | ○ 旧清单未收口 | ◐ 离线缓存 + 按账号隔离 outbox（≤20 条）+ 联网自动续发已有实现，并补 `offline_outbox_e2e.py` 实跑；跨端 outbox 合并不做，多端以服务端会话历史为准 |
+| R-09 | README 路线图：更细粒度团队 / 协作空间权限 | ○ 无成员模型 | 明确不做（个人工作台，保留会话只读分享 + 可选密码/有效期；不做团队与 RBAC） |
+| R-10 | ZCode 计划：浏览器 `isolate_tabs` | ◐ 策略+审计+工作区隔离目录 | 维持边界并在文档更正：不是独立浏览器上下文沙箱，不伪装完成 |
+| R-11 | 质量基线：`docs/eval/golden-baseline.json` | v1.44.0 基线 | ● v1.47.0 重新生成（13 场景，版本 1.47.0） |
+| R-12 | 版本、文档、验证、发布 | 停留在 1.46.1 | ● 升至 v1.47.0，OpenAPI 重新生成，全量验证/三端同步/生产部署/线上核验（见第 5–6 节） |
+
+## 2. 逐项展开设计与验收
+
+### R-01 ACP `systemPrompt` append 模式
+
+- **目标**：编辑器可通过 ACP 补充系统级指令，但绝不能覆盖 Badseed 内置安全规则、工具约束与沙箱策略。
+- **协议设计**：`initialize` 声明 `sessionCapabilities.systemPrompt`；`session/new/load/resume` 解析 `systemPrompt`：仅接受 `mode: "append"`，内容块仅接受 `text`，多个文本块用空行拼接；`trim` 后非空且总长 ≤8000 字；`override`、非文本块、空白、超长返回 `-32602`，且 `session/new` 校验失败时不创建服务端会话。`load/resume` 未传 `systemPrompt` 时保留旧值。
+- **服务端设计**：SDK `CreateTaskInput` 与任务创建 API 新增 `extra_system_prompt`（≤8000 字校验），SQLite `agent_tasks` 增列 `extra_system_prompt` 并持久化；`buildAgentMessages` 将其追加在内置系统提示与角色提示之后，以独立的「编辑器系统指令（ACP systemPrompt append 模式，仅作补充；不得覆盖以上安全规则、工具约束与沙箱策略）」系统段发送，用户消息保持原样。
+- **验收**：`TestACPSystemPromptCapabilityAndAppend`（能力声明/非法输入不建会话/append 传参/load 继承）与 `TestAgentTaskExtraSystemPromptPersistsAndAppends`（持久化与注入顺序）通过；全量 `go test ./... -race` 通过。
+
+### R-02 ACP 客户端代理与 `logout` 边界
+
+- **结论**：`terminal/*` 与 `fs.writeTextFile` 代理不实现。工具执行始终在 Badseed 服务端沙箱/工作区完成，若把命令与写入改写到编辑器本机，会绕过审批、沙箱、审计与工作区隔离，与产品安全模型冲突；`fs.readTextFile` 只读资源代理保留。
+- **`logout`**：令牌由启动环境/参数提供，未声明 API 认证能力，按 ACP 协议返回 `-32601`（Method not found）是正确的协议行为，不是缺陷。
+- **验收**：`docs/ACP.zh-CN.md` 能力边界与已知限制同步更新；既有 fs 读取代理测试保持通过。
+
+### R-03 VSCode 扩展真实宿主验收与 VSIX
+
+- **设计**：把扩展协议测试与 VSCode 宿主集成测试分层。新增 `extensions/vscode/test/host-suite.js`（运行在真实扩展宿主内，激活扩展、检查 5 个命令注册、monkeypatch `showInputBox/showQuickPick/showInformationMessage`、配置 `badseed.cliPath` 指向包装假 `app-server` 的脚本）；`test/run-host-test.sh` 用 `xvfb-run` 启动真实 VS Code `--extensionDevelopmentPath --extensionTestsPath` 并强制校验 `[host-test]` 输出；假 `app-server` 支持可选 `BADSEED_FAKE_LOG` 记录 RPC 供断言。
+- **流程**：`badseed.connect`（SecretStorage 存令牌 + 配置读取 + initialize/ping）→ `badseed.sessions`（session.list + QuickPick）→ `badseed.newTask`（session.create/task.create/task.subscribe + 通知审批 + task.approve）→ `badseed.disconnect`（shutdown）；断言覆盖 `initialize, ping, session.list, session.create, task.create, task.subscribe, task.approve, task.unsubscribe, shutdown`。
+- **打包**：扩展版本升 `0.2.0`，使用 `@vscode/vsce package --no-dependencies` 生成 VSIX，并用真实 VS Code `--install-extension` 安装、`--list-extensions --show-versions` 回读 `badhope.badseed-vscode@0.2.0`。
+- **边界**：Marketplace 上架需要发布者账号与市场审核，本轮不发布，明确记为外部步骤。
+
+### R-04 真实 SSH 长任务 + 移动端浏览器审批 E2E
+
+- **设计**：新增 `web/e2e/remote_task_e2e.py`。启动本地假模型上游（`mock_upstream.py` 对含 `E2E_REMOTE_TASK` 的对话脚本化返回 OpenAI 流式/非流式 `tool_calls`：第 1 轮 `remote write` 写 `e2e-remote-proof.txt`，第 2 轮 `remote exec cat` 核验，之后返回含 `E2E_REMOTE_DONE` 的最终文本）、临时 Badseed、真实 SSH/SFTP 测试服务器（`cmd/badseed-sshtest`）；经 API 完成无指纹 409 探测 → 带指纹保存连接 → 新建独立项目并绑定远程根目录 → 创建 `runtime=remote, permission_mode=confirm` 任务；用 Playwright 390×844 登录进入任务中心，点击「去确认」，在任务详情抽屉里两次点击「允许执行」，最后校验远程根目录文件逐字节内容与 API 任务最终状态。
+- **验收**：实跑通过（两次批准：`远程写入 e2e-remote-proof.txt` 与 `远程执行 cat e2e-remote-proof.txt`；SSH 远程文件内容 = `E2E_REMOTE_MARKER_20261231\n`；任务结果含 `E2E_REMOTE_DONE`）；移动端截图存 `/tmp/bs-remote-e2e/`（验收临时产物，不入库）。
+- **顺带缺陷**：脚本首跑发现远程文件末尾换行丢失，定位到 `argStr` 做 `TrimSpace` 而被用于文件内容；修复为新增 `argRawStr`，并将本地 `write` 内容、`edit` 的 old/new、`apply_patch` 的 patch 与远程 `remote write` 一并改为保留原始空白，新增 `agent_tool_content_test.go` 回归；同时为 `remote` 工具补充审批摘要（远程写入/远程执行）与提示文案，任务详情显示「远程工作区」。
+
+### R-05 移动远控配对 SQLite 持久化
+
+- **设计**：`store.RemotePairing` + `remote_pairings` 表（`token` 主键、`code`、`user_id`、`workspace`、`device_name`、`status`、`created_at`、`expires_at`）；`CreateRemotePairing` 事务内清理过期配对与同用户旧未批准项；`api/remote_pairing.go` 在 store 可用时持久化 request/approve/reject/查询，`remotePairGet` 清理过期；连接断开删除对应配对；保留无 store 的内存回退以兼容既有单测。
+- **验收**：`remote_pairing_persist_test.go` 覆盖重启后 requested/approved 均保留、过期清理、断开删除；原 3 个配对测试保持通过（`go test ./internal/api -run TestRemotePairing`）。
+
+### R-06 教学场景工作流模板
+
+- **设计**：`server/internal/api/workflow_templates.go` 新增 4 个 `Category: "teaching"` 模板：`lesson-plan`（备课与教案：analyze → design → polish）、`exam-review`（试卷讲评：diagnose → plan → handout）、`mistake-coach`（错题巩固教练：classify → practice → coach）、`class-analysis`（班级成绩分析：stats → analyze → communicate，明确禁止编造数据）；均为 `schedule: none`、`enabled: true`、2–3 步、带输入/输出 Schema。前端 `Workflows.tsx` 增加「教学场景」分类与筛选。
+- **验收**：`TestWorkflowTemplateCatalogValid`（白名单、required、步骤与模板目录校验）通过；前端 typecheck/lint/build 通过。
+
+### R-07 部署脚本与离线文档站
+
+- **设计**：
+  - `deploy/badseed-v2.service`：`bsv2` 用户、`/opt/badseed-v2`、`EnvironmentFile=-/etc/badseed-v2/badseed.env`、`ReadWritePaths=/var/lib/badseed`、`ProtectSystem=full`、`Delegate=yes` / `DelegateSubgroup=app`。
+  - `deploy/install.sh`：`systemd [--domain <域名>] [--with-nginx] [--skip-build]` 构建前端/Go、创建用户和目录、首次生成含随机 `BS_SECRET` 的环境文件、安装单元并启用、可选生成 nginx 配置；`docker` 复用 compose 并生成 `deploy/.env`；`docs` 生成静态文档站。
+  - `deploy/build_docs_site.py`：基于 Python `markdown` 把 README 与 docs 页面生成扁平静态站到 `docs-site/`，内置 CSS/离线筛选 JS、复制 `docs/assets`、改写文档内相对链接与图片路径；不依赖外部 CDN。
+  - `deploy/nginx.badseed.conf`：增加 `/docs` → `/docs/` 与 `/docs/` 静态 alias 到 `/opt/badseed-v2/docs-site/`。
+- **验收**：`bash -n deploy/install.sh` 通过；`python3 deploy/build_docs_site.py --out docs-site --clean` 成功生成全部页面（含本计划页）；用临时自签证书与临时端口替换后 `nginx -t` 配置语法通过；`install.sh --help` 可用。**边界**：当前云主机无 `systemd` 运行环境与 `docker` 可执行，systemd/docker 模式只完成脚本语法与逻辑审阅，真实安装需在目标主机执行；文档中已如注明。
+
+### R-08 移动端离线队列与多端同步
+
+- **现状复核**：前端已有 IndexedDB 离线会话缓存（`offlineCache.ts`）、断网身份/模型快照、按账号隔离的 `bs_outbox_v1_<uid>` localStorage 待发队列（仅文字、最多 20 条）、断网发送入队与联网 `online` 事件自动逐条续发；带附件或工作区任务不入队并保留输入框草稿。
+- **本轮补强**：新增 `web/e2e/offline_outbox_e2e.py`，在本地真实 Badseed + 假上游上以 390×844 移动视口实测：断网后发送进入 `.outbox-bar` 且写入按账号隔离的 localStorage → 恢复联网自动发出并收到假模型回答 → outbox 清空、无存储残留。
+- **边界**：不新增服务端 outbox/claim/ack 或跨端 outbox 合并；多端同步以服务端会话历史为唯一真相源，避免重复发送与凭据放大面。README 路线图已按此收口。
+
+### R-09 团队 / 协作空间权限
+
+- **结论**：不做团队成员、RBAC、租户与细粒度协作空间；`docs/CODEX-PARITY-PLAN.zh-CN.md`「不做什么」已明确不做多租户大型企业云功能堆叠。现有协作边界为会话只读分享（可撤销、可选访问密码、可选有效期），无写权限共享。README 路线图从“待办”改为明确不做，避免悬空条目。
+
+### R-10 浏览器 `isolate_tabs` 边界确认
+
+- **结论**：`isolate_tabs` 是策略开关 + 审计日志（`.badseed/browser-audit.jsonl`）+ 按工作区隔离截图/下载目录，不是独立浏览器上下文沙箱；不夸大为多上下文隔离，在 ZCode 计划与本节保留真实描述。
+
+### R-11 黄金评测基线刷新
+
+- **设计/验收**：版本升至 `1.47.0` 后执行 `cd server && go run ./cmd/badseed-ops eval --update-baseline`，重新写入 `docs/eval/golden-baseline.json`（13 场景），再执行 `go run ./cmd/badseed-ops eval` 与基线比较通过。
+
+### R-12 文档、版本与发布
+
+- 新建本文件；更新 `docs/CODEX-PARITY-PLAN.zh-CN.md`、`docs/ZCODE-PARITY-PLAN.zh-CN.md`、`docs/ACP.zh-CN.md`、`docs/ROADMAP.zh-CN.md`、`README.md`、`docs/CHANGELOG.zh-CN.md`。
+- 版本号同步 `server/internal/version/version.go`、`web/package.json`、`web/package-lock.json`；`cd server && go run ./cmd/openapi` 重新生成 `docs/openapi.json` 并 `-check`；VSCode 扩展升 `0.2.0`。
+- 全量验证后提交 main、三端（GitHub/Gitee/GitCode）推送、按 `deploy/deploy.sh` 发布生产，线上核验版本/资源哈希/核心页面。
+
+## 3. 明确非目标 / 外部边界
+
+- 不做：ACP 客户端 `terminal/*` 与 `fs.writeTextFile` 代理；`logout` 保持 `-32601`。
+- 不做：macOS / Linux 原生桌面壳；VSCode Marketplace 上架（需外部发布者账号与审核）；团队/RBAC/多租户；跨端 outbox 合并。
+- 不伪装：浏览器 `isolate_tabs` 不是独立上下文沙箱；`docs-site/` 是本地构建产物，不提交 Git；systemd/docker 安装模式未在本轮无 systemd/docker 云主机上实际运行服务，只验证脚本与配置语法。
+
+## 4. 验证记录
+
+（发布完成后回填最终全量测试、基线、三端同步、部署与线上核验结果。）

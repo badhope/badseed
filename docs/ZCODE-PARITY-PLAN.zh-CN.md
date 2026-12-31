@@ -129,6 +129,7 @@
 
 - 已完成：v1.42.0 一次性收口剩余全部 ZC 项（详见第 0 节）；v1.29.0 ZCode Neutral 全站主题（含登录/首页/后台/清理旧素材）；v1.30.0 运行中排队 + 工作区执行模式/Goal；v1.31.0 设置独立 URL 子页面 + 本计划书；v1.32.0 全局项目/工作区侧栏（ZC-01）；v1.33.0 设置中心左侧目录布局与设置搜索（ZC-02b）；v1.34.0 Chat 内嵌工作区任务面板核心版（ZC-03）；v1.35.0 Chat `@`/`$` 提及 + 选区引用/命令搜索历史/快捷键帮助（ZC-04、ZC-05）；v1.36.0 移动端长按钮裁切修复与首页卡片密度优化（ZC-06）；v1.37.0 WorkPanel 产物/终端/浏览器截图 Tab（ZC-03b）；v1.38.0 Agent 浏览器侧栏、Playwright 截图画廊与站点白名单后端拦截（ZC-07）；v1.39.0 重做整条应用壳层：project-sidebar 结构、48px 顶栏、ZCode 时间问候水印空态（ZC-24）；v1.39.1 访客登录 CTA 下移修复；v1.40.0 移动端按 ZCode Remote 重做全屏任务首页/44px 聊天顶栏/返回条（ZC-25）；v1.41.0 工作区 Agent 移动端改动：44px 顶栏、右侧工具抽屉、干净 composer（ZC-26）。
 - v1.42.0（2026-12-31）一次性收口：ZC-08/09/10/11/12/15/17/18/19/20 + P2 ZC-14/16/21/22/23 全部落地（见第 0 节一次性收口计划与第 3 节各项验收记录），计划书复选框清零。
+- v1.47.0：完成移动远控配对 SQLite 持久化、VSCode 扩展真实宿主验收与 VSIX、教学场景工作流模板、部署脚本与离线文档站；历史边界更正见第 9 节。
 - 下一步：无未勾选计划项；后续按维护/缺陷修复处理，继续遵守「只比 ZCode 多、不比 ZCode 少」与每轮真实截图验收。
 
 ## 7. v1.42.0 一次性收口发布实收（2026-12-31）
@@ -150,3 +151,12 @@
 - 验证：`go test ./...`、`go vet ./...`、桌面单测与 Windows 交叉编译、OpenAPI `-check`（1.43.0 / 425 条路由）、前端 typecheck/lint 0 警告/build、VSCode `npm test` 全过；真实线上登录会话 Playwright 桌面/移动验收无 pageerror、无横向溢出。
 - 提交与发布：功能提交 `1e930ed` 三端 main 同步；release `/opt/badseed-v2/releases/20261231-092455`，包 sha256 `b078f43b6cd32816f184fd161d4530e265584b4b4ad15231d02c08761f2e2f2c`；主备 `/api/health` 均 `1.43.0` 且 `ok=true`；入口 `index-iuVMNBVK.js` / `index-B5blNzmj.css` 与本地 sha256 一致；
 文档与线上真实截图在后续 docs 提交（`docs: v1.43.0 线上截图与发布实收`）。
+
+
+## 9. v1.47.0 对历史边界的收口与更正
+
+- **VSCode 扩展**：v1.42.0 记录「仅 `node --check`、未在 VSCode 内实机跑」已过时——v1.43.0 拆出 `client.js` 并补假 app-server 协议测试；v1.47.0 新增真实 VSCode 1.151.1（Linux x64、Xvfb）扩展宿主测试 `extensions/vscode/test/host-suite.js` / `run-host-test.sh`，在宿主内激活扩展并走通连接、会话列表、新建任务、通知审批、`task.approve` 与断开；打包 v0.2.0 VSIX 并验证 `code --install-extension` 安装成功。Marketplace 发布仍需外部发布者账号，未上架。
+- **移动远控配对持久化**：v1.42.0 的「内存态 10 分钟 TTL（重启失效）」已在 v1.47.0 改为 SQLite `remote_pairings` 表（`store/remote_pairing.go` + `api/remote_pairing.go`），重启后保留待批准/已批准配对，过期自动清理，断开连接删除；新增 `remote_pairing_persist_test.go`，保留无 store 单测的内存回退。
+- **浏览器 `isolate_tabs`**：仍为策略开关 + 审计（`.badseed/browser-audit.jsonl`）+ 按工作区隔离截图/下载目录，不是独立浏览器上下文沙箱；本项维持明确边界，不伪装成浏览器多上下文隔离。
+- **Chat 附件标注**：v1.42.0 的「Chat 附件入口暂未接入」已在 v1.43.0 修复（`ImageAnnotator` 抽为可复用标注器，Chat 待发送图片新增「标注」并回填待发送 Blob，不写资料库、不覆盖原图）；本处更正旧记录。
+- **真实 SSH 长任务与移动审批 E2E**：新增 `web/e2e/remote_task_e2e.py`，使用真实 SSH/SFTP 测试服务器与 390×844 移动端浏览器走通两次「允许执行」审批，核验远程文件内容；同时修复 `write/edit/apply_patch/remote write` 内容被 `TrimSpace` 裁剪的缺陷（`argRawStr`）。

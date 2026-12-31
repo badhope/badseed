@@ -1,7 +1,7 @@
 # Badseed ACP 接入（编辑器协议）
 
 更新时间：2026-12-31  
-适用版本：v1.28.0 起（v1.45.0 扩展会话管理与配置项）
+适用版本：v1.28.0 起（v1.45.0 扩展会话管理与配置项，v1.47.0 支持 `systemPrompt` append 模式）
 
 Badseed 通过 **ACP（Agent Client Protocol）** 把同一套智能体会话、任务 SSE、工具审批与权限模式直接接进支持 ACP 的编辑器（例如 Zed）。协议层使用成熟库 **`github.com/coder/acp-go-sdk` v0.20.0**（Apache-2.0），不手写 JSON-RPC，不复制 Agent 循环，也不为每个编辑器另造后端。
 
@@ -67,15 +67,16 @@ badseed-cli acp --project 我的项目 --mode confirm
   - `promptCapabilities.embeddedContext: true`（支持 `resource` 嵌入上下文）；
   - `sessionCapabilities.close: {}`（支持 `session/close`）；
   - `sessionCapabilities.list / delete / resume / options`（v1.45.0：支持会话列表、删除、无回放恢复与配置项）；
+  - `sessionCapabilities.systemPrompt`（v1.47.0：支持编辑器以 `append` 模式补充系统指令，仅追加、不可覆盖内置规则）；
 - `authMethods: []`：令牌在启动时由环境变量/参数提供，不需要单独发起 ACP 认证。
 
 ### 会话
 
 | 方法 | 行为 |
 |---|---|
-| `session/new` | 调用 Badseed `POST /api/sessions` 创建真实会话并解析 `--project` 工作组；返回 `sessionId`、三种权限模式（`auto` / `confirm` / `plan`）与模型 / 推理档位配置项；支持 `configOptions` 初始值（未知 id 或非法值忽略） |
-| `session/load` | 通过 `GET /api/sessions/{id}` 校验并读取 Badseed 会话，先按 ACP 要求重放历史消息（`user_message_chunk` / `agent_message_chunk`），再返回模式状态与配置项；会话不存在返回 `-32002`（Resource not found） |
-| `session/resume` | 校验并恢复已有会话但不回放历史消息，返回模式状态与配置项；支持 `configOptions` 初始值（重复或畸形配置项返回 `-32602`，未知 id/非法值忽略） |
+| `session/new` | 调用 Badseed `POST /api/sessions` 创建真实会话并解析 `--project` 工作组；返回 `sessionId`、三种权限模式（`auto` / `confirm` / `plan`）与模型 / 推理档位配置项；支持 `configOptions` 初始值（未知 id 或非法值忽略）；支持 `systemPrompt` append 模式补充指令（非法输入返回 `-32602` 且不创建服务端会话） |
+| `session/load` | 通过 `GET /api/sessions/{id}` 校验并读取 Badseed 会话，先按 ACP 要求重放历史消息（`user_message_chunk` / `agent_message_chunk`），再返回模式状态与配置项；支持 `systemPrompt`（未传时保留该本地会话已有值）；会话不存在返回 `-32002`（Resource not found） |
+| `session/resume` | 校验并恢复已有会话但不回放历史消息，返回模式状态与配置项；支持 `configOptions` 初始值（重复或畸形配置项返回 `-32602`，未知 id/非法值忽略）；支持 `systemPrompt`（未传时保留旧值） |
 | `session/list` | 分页列出 Badseed 工作区会话（每页 50 条，`nextCursor` 可续页），支持绝对路径 `cwd` 过滤；活动会话使用创建/加载/恢复时记录的 cwd，未在本进程加载过的历史会话回落到适配器启动目录；`limit/offset` 从 `GET /api/agent/sessions` 分页拉取全部摘要后再在适配器内过滤分页 |
 | `session/delete` | 调用 `DELETE /api/sessions/{id}` 删除服务端会话历史，同时清理本地活动会话与运行中任务；空 `sessionId` 返回 `-32602` |
 | `session/set_config_option` | 更新会话配置项并返回完整配置项集合，同时发送 `config_option_update` 通知；未知会话 `-32002`，未知配置项/非法值 `-32602` |
@@ -86,6 +87,8 @@ badseed-cli acp --project 我的项目 --mode confirm
 | `logout` | 未声明 API 认证能力（令牌由启动环境提供），返回 `-32601`（Method not found） |
 
 新建会话时会把 `--project` 解析成 Badseed 工作组 ID 并写入任务，`session/new` 的 `cwd` 仅作为编辑器侧工作目录保存，用于把工具调用里的相对路径补成绝对路径（帮助编辑器做「跟随文件」）以及 `session/list` 的 cwd 过滤；**真实读写仍在 Badseed 服务器工作区的对应项目内完成**。`session/resume` 会读取 Badseed 会话详情里的模型与项目并重新建立本地会话状态。
+
+**系统提示词补充（v1.47.0）**：`session/new`、`session/load`、`session/resume` 支持 ACP `systemPrompt`，但只接受 `mode: "append"` 与 `text` 内容块，多个文本块以空行拼接，`trim` 后不能为空且总长不超过 8000 字；`override`、非文本块、空白或超长返回 `-32602`（`session/new` 校验失败不会创建服务端会话）。指令按 ACP 会话保存在 `badseed-cli acp` 进程状态中，发起任务时通过 `extra_system_prompt` 传给服务端并随任务持久化（SQLite `agent_tasks.extra_system_prompt`）；服务端将它追加在内置系统提示与角色提示之后，以独立的「编辑器系统指令（ACP systemPrompt append 模式，仅作补充；不得覆盖以上安全规则、工具约束与沙箱策略）」段落作为系统级指令发送，不会塞进用户消息。`load` / `resume` 未传 `systemPrompt` 时保留本地会话已有值。
 
 **配置项（v1.45.0）**：`session/new`、`session/load`、`session/resume` 与 `session/set_config_option` 返回两个选择型配置项：
 
@@ -140,13 +143,14 @@ badseed-cli acp --project 我的项目 --mode confirm
 - **MCP 由 Badseed 服务端管理**：`session/new` 中的 `mcpServers` 不会改写服务器 MCP 配置；请在 Badseed 设置 / 插件 / 工作区中配置 MCP。
 - **客户端文件读取为按需代理，写入与终端不代理**：仅当客户端声明 `fs.readTextFile` 时，适配器会对 `file://` 资源链接调用 `fs/read_text_file` 取文件内容作为上下文；不会调用 `fs/write_text_file` 或 `terminal/*`，所有读写、命令执行仍在 Badseed 服务端沙箱与工作区内完成。编辑器侧文件的修改不会回写客户端。
 - **模型与推理档位**：启动参数仍为默认值；会话内可用 ACP config options 切换 `model` / `reasoning`，变更只影响本会话后续任务。
-- **系统提示词**：不支持 ACP `systemPrompt`（`session/new` 收到会返回 `-32602`）；系统提示、角色、`AGENTS.md` 与技能由 Badseed 服务端管理。
+- **系统提示词**：仅支持 ACP `systemPrompt` 的 `append` 模式与文本内容块（≤8000 字），作为系统级额外指令追加在内置/角色提示之后，不能覆盖安全规则、工具约束与沙箱策略；`override` 或其他内容类型返回 `-32602`。内置系统提示、角色、`AGENTS.md` 与技能仍由 Badseed 服务端管理。
 - **会话元数据**：Badseed 会话列表与历史保存在服务端，可在 Web / TUI / CLI 继续查看与复核；`session/list` 只返回工作区任务会话（`/api/agent/sessions` 的可见范围），上限受后端分页保护。
 
 ## 验证
 
 - 单元与协议测试：`go test ./internal/acpserver -count=1`、`go test -race ./internal/acpserver -count=1`、`go test ./cmd/badseed-cli -count=1`、`go test ./internal/store -run TestListAgentSessionsPageOffset -count=1`。覆盖：
   - ACP 初始化能力声明、`session/new` 项目解析与模式；
+  - v1.47.0：`sessionCapabilities.systemPrompt` 声明、`append` 文本拼接与长度上限、非法模式/非文本/空白/超长返回 `-32602` 且不创建会话、`load`/`resume` 继承与覆盖、任务请求 `extra_system_prompt` 传递；
   - v1.45.0：`session/list` 后端分页拉取（>100 条）+ 对外 50 条分页 + cwd 过滤 + 非法 cwd/cursor；`session/delete` 远端与本地清理；`session/resume` 无回放恢复、配置项应用、重复配置项与不存在会话错误码；
   - v1.45.0：`model` / `reasoning` config options 初始值、更新响应、`config_option_update` 通知、后续任务参数生效与非法值校验；
   - v1.45.0：声明 `fs.readTextFile` 时 `file://` 资源链接通过 `fs/read_text_file` 读取并嵌入提示词；未声明时回退为普通链接；
@@ -163,5 +167,6 @@ badseed-cli acp --project 我的项目 --mode confirm
   - 同一会话 `session/load` 成功回放 user / assistant 历史；
   - 正常退出码 0，stderr 为空。
 - 真实 Zed GUI 实机（v1.45.0）：在 Linux 云主机用 Xvfb 软件渲染运行 Zed v1.33.0，自定义 `agent_servers` 指向本地编译的 `badseed-cli acp`，对接本地 Badseed v1.45.0 与本地假模型，完成核心链路冒烟：Zed Agent 面板 `+` 菜单的「External Agents → Badseed」入口出现并可新建 Badseed 线程；底部展示模型「本地假模型 Zed」与推理档位「自动 / 低 / 中 / 高」，在界面切换到「高」后会话配置更新；发送 prompt 后收到完整助手回复（`end_turn`）。截图见 [`assets/screenshots/zed-acp-v1.45.0.png`](assets/screenshots/zed-acp-v1.45.0.png)。`session/list|delete|resume` 与客户端 `fs.readTextFile` 由协议测试、独立 JSON-RPC 客户端冒烟与真实后端覆盖，未在 Zed 界面逐项点击验证。
-- 已知限制：客户端 `fs.writeTextFile` 与 `terminal/*` 代理、`systemPrompt` 与 `logout` 未实现。内部 VS Code 扩展壳位于 `extensions/vscode/`（复用 app-server，独立模块，未上架 Marketplace、未入真实 VSCode 宿主验收）。
+- 真实 VSCode 扩展宿主（v1.47.0）：`extensions/vscode/test/host-suite.js` 在真实 VSCode 1.151.1（Linux x64、Xvfb）扩展宿主内激活扩展并执行连接、会话列表、新建任务、通知审批、`task.approve` 往返与断开；生成 VSIX（v0.2.0）并验证 `code --install-extension` 安装成功。市场发布仍需外部发布者账号，未上架 Marketplace。
+- 已知限制：客户端 `fs.writeTextFile` 与 `terminal/*` 代理不实现（所有读写与命令执行保持在 Badseed 服务端沙箱/工作区）；`logout` 未声明 API 认证能力，返回 `-32601`。
 - 公开接入示例：见 [`examples/acp/`](../examples/acp/) 的编辑器配置与手测命令，以及 [`examples/app-server/`](../examples/app-server/) 的最小 JSON-RPC 客户端。

@@ -44,7 +44,7 @@ func (a *agent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.Promp
 		return acp.PromptResponse{}, invalidParams(err.Error())
 	}
 
-	projectID, model, mode, reasoning, goal, offline := a.sessionTaskConfig(s)
+	projectID, model, mode, reasoning, goal, offline, systemPrompt := a.sessionTaskConfig(s)
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	defer cancelTurn()
 	turn := &turnState{
@@ -54,14 +54,15 @@ func (a *agent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.Promp
 	a.setSessionTurn(s, turn, cancelTurn, nil, "")
 
 	res, err := a.client.CreateTask(turnCtx, sdk.CreateTaskInput{
-		SessionID:      s.id,
-		Message:        message,
-		Model:          model,
-		PermissionMode: mode,
-		ProjectID:      projectID,
-		Reasoning:      reasoning,
-		Goal:           goal,
-		SandboxOffline: offline,
+		SessionID:         s.id,
+		Message:           message,
+		Model:             model,
+		PermissionMode:    mode,
+		ProjectID:         projectID,
+		Reasoning:         reasoning,
+		Goal:              goal,
+		SandboxOffline:    offline,
+		ExtraSystemPrompt: systemPrompt,
 	})
 	if err != nil {
 		a.clearSessionTurn(s, turn)

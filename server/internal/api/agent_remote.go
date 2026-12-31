@@ -151,7 +151,7 @@ func (a *API) execRemoteAgentTool(ctx context.Context, u store.User, root string
 		if pathArg == "" {
 			return agentToolOutcome{Summary: "写入远程文件", Output: "缺少 path", IsError: true}
 		}
-		content := argStr(args, "content")
+		content := argRawStr(args, "content")
 		if len(content) > remote.MaxWriteBytes {
 			return agentToolOutcome{Summary: "写入远程文件 " + pathArg, Output: "内容超过 2MB，超过远程在线写入上限", IsError: true}
 		}

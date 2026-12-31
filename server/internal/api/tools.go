@@ -553,6 +553,17 @@ func argStr(args map[string]any, key string) string {
 	return ""
 }
 
+// argRawStr 读取不做 TrimSpace 的字符串参数：文件内容、补丁与替换文本的首尾空白、
+// 换行具有语义，不能沿用路径/命令用的 argStr。
+func argRawStr(args map[string]any, key string) string {
+	if v, ok := args[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
 func argInt(args map[string]any, key string) int {
 	switch v := args[key].(type) {
 	case float64:

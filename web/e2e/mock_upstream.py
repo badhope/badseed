@@ -69,18 +69,51 @@ def start_realtime_thread(host: str, port: int) -> None:
     threading.Thread(target=run, name="mock-realtime", daemon=True).start()
 
 
+REMOTE_TASK_MARKER = "E2E_REMOTE_TASK"
+REMOTE_PROOF_TEXT = "E2E_REMOTE_MARKER_20261231"
+
+
+def message_text(msg: dict) -> str:
+    c = msg.get("content", "")
+    if isinstance(c, list):
+        c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
+    return str(c or "").strip()
+
+
 def reply_text(messages: list[dict]) -> str:
     last = ""
     for m in reversed(messages or []):
         if m.get("role") == "user":
-            c = m.get("content", "")
-            if isinstance(c, list):
-                c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
-            last = str(c or "").strip()
+            last = message_text(m)
             break
     if last.startswith("只回复："):
         return last[len("只回复："):].strip() or "已完成"
     return "E2E 假模型回答：已收到请求。"
+
+
+def remote_task_script(messages: list[dict]) -> dict | None:
+    """含 E2E_REMOTE_TASK 的对话：先 remote write，等待工具结果后 remote exec 核验，再给最终回答。"""
+    idx = -1
+    for i, m in enumerate(messages or []):
+        if m.get("role") == "user" and REMOTE_TASK_MARKER in message_text(m):
+            idx = i
+    if idx < 0:
+        return None
+    steps = sum(
+        1 for m in (messages or [])[idx + 1:]
+        if m.get("role") == "assistant" and m.get("tool_calls")
+    )
+    if steps == 0:
+        return {
+            "kind": "tool", "id": "call_e2e_remote_write", "name": "remote",
+            "args": {"action": "write", "path": "e2e-remote-proof.txt", "content": REMOTE_PROOF_TEXT + "\n"},
+        }
+    if steps == 1:
+        return {
+            "kind": "tool", "id": "call_e2e_remote_exec", "name": "remote",
+            "args": {"action": "exec", "command": "cat e2e-remote-proof.txt"},
+        }
+    return {"kind": "text", "content": f"E2E_REMOTE_DONE 远程文件已写入并核验：{REMOTE_PROOF_TEXT}"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -131,14 +164,64 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": {"message": "only /chat/completions and /images/generations are mocked"}})
             return
         model = str(body.get("model") or "mock-fast")
-        content = reply_text(body.get("messages") or [])
+        messages = body.get("messages") or []
+        script = remote_task_script(messages)
         stream = bool(body.get("stream"))
         cid = f"chatcmpl-e2e-{int(time.time() * 1000)}"
+        usage = {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
+        if script and script.get("kind") == "tool":
+            call = {
+                "id": script["id"], "type": "function",
+                "function": {"name": script["name"], "arguments": json.dumps(script["args"], ensure_ascii=False)},
+            }
+            if not stream:
+                self._json(200, {
+                    "id": cid, "object": "chat.completion", "created": int(time.time()), "model": model,
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": None, "tool_calls": [call]}, "finish_reason": "tool_calls"}],
+                    "usage": usage,
+                })
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            args = call["function"]["arguments"]
+            third = max(1, len(args) // 3)
+            chunks = [{
+                "id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": None, "tool_calls": [{
+                    "index": 0, "id": call["id"], "type": "function",
+                    "function": {"name": call["function"]["name"], "arguments": ""},
+                }]}, "finish_reason": None}],
+            }]
+            for i in range(0, len(args), third):
+                chunks.append({
+                    "id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+                    "choices": [{"index": 0, "delta": {"tool_calls": [{
+                        "index": 0, "function": {"arguments": args[i:i + third]},
+                    }]}, "finish_reason": None}],
+                })
+            chunks.append({
+                "id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                "usage": usage,
+            })
+            try:
+                for chunk in chunks:
+                    self.wfile.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            return
+        content = script["content"] if script else reply_text(messages)
         if not stream:
             self._json(200, {
                 "id": cid, "object": "chat.completion", "created": int(time.time()), "model": model,
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+                "usage": usage,
             })
             return
         self.send_response(200)
@@ -156,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         chunks.append({
             "id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+            "usage": usage,
         })
         try:
             for chunk in chunks:

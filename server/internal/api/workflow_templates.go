@@ -628,6 +628,314 @@ triggers:
 `,
 	},
 	{
+		Key: "lesson-plan", Tagline: "从课标与学情出发，生成一节完整教案、课堂提问与板书设计。",
+		Meta: "教学场景 · 教案 Schema · 学情适配", Category: "teaching", Icon: "book", Featured: true,
+		Setup: "填写课题、年级、课时与课标要求；可补充班级学情，系统会按课时结构展开教案。",
+		YAML: `format: badseed.workflow
+version: 1
+name: 备课与教案
+description: 根据课题、课标要求与班级学情生成可上课的教案
+schedule: none
+hour: 9
+minute: 0
+timezone: Asia/Shanghai
+enabled: true
+max_parallel: 2
+input_schema:
+  type: object
+  properties:
+    topic:
+      type: string
+      description: 课题名称
+    grade:
+      type: string
+      description: 年级与学科
+    duration:
+      type: integer
+      description: 课时长度（分钟）
+    standard:
+      type: string
+      description: 课标要求或教学目标
+    student_profile:
+      type: string
+      description: 班级学情（可选）
+  required: [topic, grade]
+steps:
+  - id: analyze
+    name: 拆解教学目标
+    depends_on: []
+    timeout_seconds: 300
+    prompt: |
+      根据启动输入 {{input}}（JSON），明确本节课的核心目标、重难点、学生容易卡住的地方与可评价的学习表现。只依据输入信息推断，不编造教材页码或政策条文。
+  - id: design
+    name: 设计教学流程
+    depends_on: [analyze]
+    timeout_seconds: 300
+    prompt: |
+      基于 {{steps.analyze.output}} 与启动输入 {{input}} 设计教学流程，只输出 JSON：{"title":"课题","objectives":["目标"],"key_points":["重点"],"difficulties":["难点"],"stages":[{"name":"环节","minutes":10,"teacher":"教师活动","student":"学生活动","assessment":"评价方式"}],"board":"板书设计","homework":"分层作业"}。各环节分钟数之和应等于 duration；未提供 duration 时按 45 分钟。
+    output_schema:
+      type: object
+      properties:
+        title:
+          type: string
+        objectives:
+          type: array
+          items:
+            type: string
+        stages:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              minutes:
+                type: integer
+              teacher:
+                type: string
+              student:
+                type: string
+              assessment:
+                type: string
+            required: [name, minutes]
+      required: [title, objectives, stages]
+  - id: polish
+    name: 生成课堂执行稿
+    depends_on: [design]
+    timeout_seconds: 300
+    prompt: |
+      把 {{steps.design.output}} 整理成教师可直接照着上课的教案：先列目标与重难点，再按环节写清时间、教师话术、学生活动与评价，补 3 个课堂追问和 2 个分层作业选项。不要输出 JSON，不要堆砌理论。
+triggers:
+  webhook_enabled: false
+  trigger_on_task_done: false
+`,
+	},
+	{
+		Key: "exam-review", Tagline: "从错题分布定位薄弱点，生成一节讲评课与针对性巩固练习。",
+		Meta: "教学场景 · 错因归类 · 讲评课", Category: "teaching", Icon: "list",
+		Setup: "填写考试名称、学科和班级错题情况；可粘贴题目失分率或典型错误，系统会按「讲评—变式—跟进」展开。",
+		YAML: `format: badseed.workflow
+version: 1
+name: 试卷讲评
+description: 根据考试错题情况设计讲评课与巩固练习
+schedule: none
+hour: 9
+minute: 0
+timezone: Asia/Shanghai
+enabled: true
+max_parallel: 2
+input_schema:
+  type: object
+  properties:
+    exam:
+      type: string
+      description: 考试名称与学科
+    mistakes:
+      type: string
+      description: 错题题号、失分率或典型错误
+    duration:
+      type: integer
+      description: 讲评课时长（分钟）
+  required: [exam, mistakes]
+steps:
+  - id: diagnose
+    name: 归类错因与优先级
+    depends_on: []
+    timeout_seconds: 300
+    prompt: |
+      根据启动输入 {{input}}（JSON）分析错题：按知识性、方法性、审题与计算习惯归类，指出最值得课堂集中讲评的 2–3 个共性问题，并说明理由。数据不足时明确说明假设。
+  - id: plan
+    name: 设计讲评课
+    depends_on: [diagnose]
+    timeout_seconds: 300
+    prompt: |
+      基于 {{steps.diagnose.output}} 与启动输入 {{input}} 设计讲评课流程，只输出 JSON：{"focus":["共性问题"],"stages":[{"name":"环节","minutes":10,"activity":"师生活动"}],"variants":[{"based_on":"原题","prompt":"变式题","answer":"答案与评分点"}],"follow_up":["课后跟进"]}。课时总分钟数按 duration，未提供时按 45 分钟。
+    output_schema:
+      type: object
+      properties:
+        focus:
+          type: array
+          items:
+            type: string
+        stages:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              minutes:
+                type: integer
+              activity:
+                type: string
+            required: [name, minutes, activity]
+        variants:
+          type: array
+          items:
+            type: object
+            properties:
+              based_on:
+                type: string
+              prompt:
+                type: string
+              answer:
+                type: string
+            required: [prompt, answer]
+      required: [focus, stages, variants]
+  - id: handout
+    name: 生成讲评课执行稿
+    depends_on: [plan]
+    timeout_seconds: 300
+    prompt: |
+      把 {{steps.plan.output}} 写成教师可直接使用的讲评课稿：开场用数据说明问题，按环节写清提问、学生活动与小结，逐题给出变式题和答案要点，最后列出 3 项课后跟进。语言简洁，避免空泛鼓励。
+triggers:
+  webhook_enabled: false
+  trigger_on_task_done: false
+`,
+	},
+	{
+		Key: "mistake-coach", Tagline: "把零散错题变成可执行的巩固计划，配变式练习和复盘节奏。",
+		Meta: "教学场景 · 错因分析 · 变式练习", Category: "teaching", Icon: "shield",
+		Setup: "粘贴学生错题、答案与大致错因；适合课后个别辅导或班级错题整理。",
+		YAML: `format: badseed.workflow
+version: 1
+name: 错题巩固教练
+description: 把错题归类成可执行的巩固计划与变式练习
+schedule: none
+hour: 9
+minute: 0
+timezone: Asia/Shanghai
+enabled: true
+max_parallel: 2
+input_schema:
+  type: object
+  properties:
+    subject:
+      type: string
+      description: 学科与年级
+    mistakes:
+      type: string
+      description: 错题原文、学生答案与错因线索
+    days:
+      type: integer
+      description: 巩固周期（天）
+  required: [subject, mistakes]
+steps:
+  - id: classify
+    name: 归类错因
+    depends_on: []
+    timeout_seconds: 300
+    prompt: |
+      阅读启动输入 {{input}}（JSON）中的错题，判断每道题的主要错因（概念不清、方法不会、审题遗漏、计算失误等），不能确定的标注「待确认」，并给出需要回看的知识点。
+  - id: practice
+    name: 生成变式与巩固计划
+    depends_on: [classify]
+    timeout_seconds: 300
+    prompt: |
+      基于 {{steps.classify.output}} 与启动输入 {{input}} 制定巩固计划，只输出 JSON：{"diagnosis":[{"mistake":"错题要点","cause":"错因","review":"回看知识点"}],"drills":[{"goal":"训练目标","question":"变式题","answer":"答案与解析"}],"plan":[{"day":1,"task":"任务","check":"验收方式"}]}。巩固周期按 days，未提供时按 7 天。
+    output_schema:
+      type: object
+      properties:
+        diagnosis:
+          type: array
+          items:
+            type: object
+            properties:
+              mistake:
+                type: string
+              cause:
+                type: string
+              review:
+                type: string
+            required: [mistake, cause]
+        drills:
+          type: array
+          items:
+            type: object
+            properties:
+              goal:
+                type: string
+              question:
+                type: string
+              answer:
+                type: string
+            required: [question, answer]
+      required: [diagnosis, drills]
+  - id: coach
+    name: 生成辅导建议
+    depends_on: [practice]
+    timeout_seconds: 300
+    prompt: |
+      根据 {{steps.practice.output}} 写一份给学生和家长的简明反馈：先肯定已掌握的部分，再说明最关键的 2 个改进点，按天列出可执行任务与自检方式。不要贴出整份答案，保留学生先独立做的空间。
+triggers:
+  webhook_enabled: false
+  trigger_on_task_done: false
+`,
+	},
+	{
+		Key: "class-analysis", Tagline: "从成绩表提炼班级共性问题与分层教学建议，不编造数据。",
+		Meta: "教学场景 · 成绩分析 · 分层建议", Category: "teaching", Icon: "file",
+		Setup: "把成绩表（CSV/表格文本）粘贴到 score_table，或先上传到资料库再引用；缺失字段会明确标注，不会补造。",
+		YAML: `format: badseed.workflow
+version: 1
+name: 班级成绩分析
+description: 基于真实成绩数据生成班级分析与教学改进建议
+schedule: none
+hour: 9
+minute: 0
+timezone: Asia/Shanghai
+enabled: true
+max_parallel: 2
+input_schema:
+  type: object
+  properties:
+    grade:
+      type: string
+      description: 年级与学科
+    score_table:
+      type: string
+      description: 成绩表文本（建议 CSV，含题号或总分）
+    focus:
+      type: string
+      description: 想重点分析的问题（可选）
+  required: [grade, score_table]
+steps:
+  - id: stats
+    name: 统计与校验
+    depends_on: []
+    timeout_seconds: 300
+    prompt: |
+      只根据启动输入 {{input}}（JSON）里的 score_table 做统计，不编造任何分数或人数。先检查数据是否完整，列出样本数、缺考/缺失与异常值，再计算可得的总分/均分/及格率/优秀率或各题得分率。只输出 JSON：{"sample_size":0,"missing":"缺失说明","metrics":{"均分":0,"及格率":"","优秀率":""},"item_rates":[{"item":"题号或维度","rate":"得分率","note":"说明"}],"limits":["统计限制"]}；无法计算的指标省略，不要填假数。
+    output_schema:
+      type: object
+      properties:
+        sample_size:
+          type: integer
+        metrics:
+          type: object
+        item_rates:
+          type: array
+          items:
+            type: object
+      required: [sample_size, metrics]
+  - id: analyze
+    name: 归因与分层建议
+    depends_on: [stats]
+    timeout_seconds: 300
+    prompt: |
+      基于 {{steps.stats.output}} 与启动输入 {{input}} 写班级成绩分析：先列 3–5 条有数据支撑的结论，再按基础层/提升层/拔高层给出可操作的教学建议和下一次检查方式。每个数字必须能追溯到统计结果，数据不足时直接说明，不要猜测。
+  - id: communicate
+    name: 生成可发送版本
+    depends_on: [analyze]
+    timeout_seconds: 300
+    prompt: |
+      把 {{steps.analyze.output}} 整理成两版：一版给教研组（数据、归因、改进措施与复测计划），一版给家长（整体情况、共同问题、家庭可配合的 3 件事）。避免公开任何学生个人分数排名。
+triggers:
+  webhook_enabled: false
+  trigger_on_task_done: false
+`,
+	},
+	{
 		Key: "code-review", Tagline: "只读分析代码变更，检查兼容性、安全与测试缺口，输出分级审查意见。",
 		Meta: "只读规划 · 审查 Schema", Category: "engineering", Icon: "code", Setup: "把 git diff、变更文件列表或 PR 描述粘贴为 JSON 输入；所有步骤只读，不会改动代码。",
 		YAML: `format: badseed.workflow

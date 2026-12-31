@@ -753,9 +753,9 @@ func TestACPLoadSessionReplayAndErrors(t *testing.T) {
 	}
 	if code := errorCodeOf(t, w.call(t, "session/new", map[string]any{
 		"cwd": "/workspace/x", "mcpServers": []any{},
-		"systemPrompt": map[string]any{"mode": "append", "content": []any{map[string]any{"type": "text", "text": "x"}}},
+		"systemPrompt": map[string]any{"mode": "override", "content": []any{map[string]any{"type": "text", "text": "x"}}},
 	})); code != -32602 {
-		t.Fatalf("不支持的 systemPrompt 应返回 -32602：%d", code)
+		t.Fatalf("systemPrompt override 应返回 -32602：%d", code)
 	}
 	if code := errorCodeOf(t, w.call(t, "session/set_mode", map[string]any{"sessionId": "sess-new", "modeId": "invalid"})); code != -32002 {
 		t.Fatalf("未知会话 set_mode 应返回 -32002：%d", code)

@@ -1,0 +1,28 @@
+[Unit]
+Description=Badseed v2 self-hosted AI workspace
+Documentation=https://github.com/badhope/badseed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bsv2
+Group=bsv2
+WorkingDirectory=/opt/badseed-v2
+EnvironmentFile=-/etc/badseed-v2/badseed.env
+ExecStart=/opt/badseed-v2/badseed
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/badseed
+# 与 deploy.sh 的发布 drop-in 对齐：严格沙箱与 cgroup v2 资源委派。
+Delegate=yes
+DelegateSubgroup=app
+
+[Install]
+WantedBy=multi-user.target

@@ -143,8 +143,8 @@ func TestProjectIsolatesPolicyAgentsSkillsAndCodeIndex(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("write AGENTS: %d %s", rec.Code, rec.Body.String())
 	}
-	msgsA := a.buildAgentMessages(u, "", "hi", "general", "auto", false, false, rootA)
-	msgsB := a.buildAgentMessages(u, "", "hi", "general", "auto", false, false, rootB)
+	msgsA := a.buildAgentMessages(u, "", "hi", "general", "auto", false, false, "", rootA)
+	msgsB := a.buildAgentMessages(u, "", "hi", "general", "auto", false, false, "", rootB)
 	if !strings.Contains(toString(msgsA[0]["content"]), "只用中文注释") {
 		t.Fatalf("project A system prompt missing its AGENTS.md")
 	}

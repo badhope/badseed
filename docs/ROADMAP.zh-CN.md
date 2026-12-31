@@ -1,20 +1,36 @@
 # Badseed 路线图
 
 更新时间：2026-12-31
-基线版本：`v1.43.0`
-定位：轻量个人 AI 工作台；近期主线为 **维护收口、旧内容清理、模块化与质量补强**，不再堆叠重复壳层。
+
+基线版本：`v1.47.0`
+
+定位：轻量个人 AI 工作台；主线为 **维护收口、真实闭环验收、模块化与质量补强**，不堆叠重复壳层或多租户企业功能。
 
 ## 当前状态
 
-- ZCode 全量对标计划（`docs/ZCODE-PARITY-PLAN.zh-CN.md`）全部复选框已清零，v1.43.0 完成全仓审计与清理（详见 `docs/MAINTENANCE-AUDIT.zh-CN.md`）。
-- Codex 对标主线（`docs/CODEX-PARITY-PLAN.zh-CN.md`）已交付 CLI/TUI/ACP/app-server/OpenAPI；剩余方向按该文档的后续阶段推进。
-- 交互式终端工作台截图保留在 `docs/assets/screenshots/cli-tui*.png`。
+- ZCode 全量对标计划（`docs/ZCODE-PARITY-PLAN.zh-CN.md`）全部复选框已清零；v1.43.0 完成全仓审计与清理（详见 `docs/MAINTENANCE-AUDIT.zh-CN.md`），v1.47.0 完成历史边界更正（移动远控配对持久化、VSCode 真实宿主、离线队列定位）。
+- Codex 对标主线（`docs/CODEX-PARITY-PLAN.zh-CN.md`）已交付 CLI/TUI/ACP/app-server/OpenAPI；v1.47.0 收口剩余项：ACP `systemPrompt` append 模式、真实 SSH 长任务 + 移动端审批 E2E、VSCode 扩展真实宿主验收与 VSIX、部署脚本与离线文档站、黄金评测基线刷新。
+- 剩余工作清单、逐项设计与验收结果见 `docs/REMAINING-WORK-PLAN.zh-CN.md`；交互式终端工作台截图保留在 `docs/assets/screenshots/cli-tui*.png`。
+
+## 已完成里程碑（摘要）
+
+- v1.44.0：自托管任务云（`local / worktree / remote`）、任务详情与移动端审批、确定性代码审查、13 场景真实仓库评测、TUI 进阶、生态示例。
+- v1.45.0：ACP 会话管理（`list/delete/resume`）、`model/reasoning` 配置项、`fs.readTextFile` 读取代理、真实 Zed 冒烟。
+- v1.46.0：GPT/豆包式对话首页与输入栏、侧栏分组、移动端 44px 触控与 `+` 能力菜单。
+- v1.46.1：全仓缺陷清查、依赖升级（Vite 7 / esbuild / `pkg/sftp`）、手写 HTML 剥离/分享密码哈希/版本比较/diff 替换为成熟库、视觉回归基线冻结时钟。
+- v1.47.0：教学场景工作流模板、移动远控配对 SQLite 持久化、ACP `systemPrompt` append、真实 SSH 长任务 + 移动端审批 E2E（修复文件内容空白裁剪缺陷）、VSCode 真实宿主验收与 VSIX、systemd/Docker/文档站部署脚本。
 
 ## 后续方向
 
-1. **维护与质量**：继续补关键接口回归测试（导入、远控、浏览器审计、Git 高级操作）、清理旧样式与死代码、保持大组件可拆分。
-2. **体验一致性**：以 `docs/DESIGN.zh-CN.md` 的 ZCode Neutral 为唯一视觉基线，后台/分享/打印/客户端连接页共用中性色令牌。
-3. **智能体可靠性**：子智能体预算联动、真实浏览器回放与审计、移动远控从配对扩展为更完整的跨端会话接管。
-4. **客户端**：VSCode 扩展壳已有假服务端协议测试，后续在真实 VSCode 环境验收并评估上架；Windows 桌面连接页已改为中性主题。
+1. **维护与质量**：保持全量 Go/前端/移动 E2E 与安全扫描绿灯；新增接口同时补测试与 OpenAPI。
+2. **体验一致性**：以 `docs/DESIGN.zh-CN.md` 的 ZCode Neutral 为唯一视觉基线，桌面与移动统一触控与无障碍标准。
+3. **智能体可靠性**：继续补真实远程/沙箱/审批闭环与失败恢复测试，不伪造“看起来完成”的状态。
 
-历史版本与发布实收见 `docs/CHANGELOG.zh-CN.md`，不再在路线图中堆积过时计划。
+## 明确不做
+
+- 团队成员模型、细粒度 RBAC、多租户企业云与计费平台堆叠（保留会话只读分享，可选密码与有效期）。
+- 跨端 outbox 合并或把 Git 当图床/素材库/备份盘。
+- macOS / Linux 原生桌面壳（TUI + PWA 已覆盖），ACP 客户端 `terminal/*` 与 `fs.writeTextFile` 代理（工具仍在服务端沙箱执行）。
+- 不把评测写成营销数字，不用静态截图代替真实终端/浏览器测试。
+
+历史版本与发布实收见 `docs/CHANGELOG.zh-CN.md`。

@@ -2,9 +2,13 @@
   "name": "badseed-vscode",
   "displayName": "Badseed",
   "description": "轻量 Badseed 扩展壳：复用 badseed-cli app-server / acp 协议连接远程智能体，支持新建任务、会话列表与审批",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "badhope",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/badhope/badseed"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -66,7 +70,8 @@
     }
   },
   "scripts": {
-    "test": "node --test test/client.test.js"
+    "test": "node --test test/client.test.js",
+    "test:host": "bash test/run-host-test.sh"
   },
   "files": [
     "extension.js",

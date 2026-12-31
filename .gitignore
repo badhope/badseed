@@ -37,3 +37,7 @@ __pycache__/
 # Windows desktop client build outputs
 desktop/windows/dist/
 desktop/windows/cmd/badseed-desktop/*.syso
+
+# generated docs site and VSIX packages
+docs-site/
+*.vsix

@@ -53,14 +53,15 @@ type agent struct {
 }
 
 type sessionState struct {
-	id        string
-	cwd       string
-	projectID string
-	model     string
-	mode      string
-	reasoning string
-	goal      bool
-	offline   bool
+	id           string
+	cwd          string
+	projectID    string
+	model        string
+	mode         string
+	reasoning    string
+	goal         bool
+	offline      bool
+	systemPrompt string // ACP session/systemPrompt append 模式内容；仅作为额外系统指令，不覆盖内置规则
 
 	// sendMu 让同一会话的 session/update 通知按顺序写出（例如 load 回放不会与实时更新交错）。
 	// 锁顺序：sendMu → agent.mu；持锁期间不调用需要等待客户端响应的 ACP 方法。
@@ -308,11 +309,12 @@ func (a *agent) Initialize(ctx context.Context, params acp.InitializeRequest) (a
 				EmbeddedContext: true,
 			},
 			SessionCapabilities: acp.SessionCapabilities{
-				Close:   &acp.SessionCloseCapabilities{},
-				List:    &acp.SessionListCapabilities{},
-				Delete:  &acp.SessionDeleteCapabilities{},
-				Resume:  &acp.SessionResumeCapabilities{},
-				Options: &acp.SessionOptionsCapabilities{},
+				Close:        &acp.SessionCloseCapabilities{},
+				List:         &acp.SessionListCapabilities{},
+				Delete:       &acp.SessionDeleteCapabilities{},
+				Resume:       &acp.SessionResumeCapabilities{},
+				Options:      &acp.SessionOptionsCapabilities{},
+				SystemPrompt: &acp.SessionSystemPromptCapabilities{},
 			},
 		},
 		AuthMethods: []acp.AuthMethod{},
@@ -328,8 +330,9 @@ func (a *agent) Logout(ctx context.Context, params acp.LogoutRequest) (acp.Logou
 }
 
 func (a *agent) NewSession(ctx context.Context, params acp.NewSessionRequest) (acp.NewSessionResponse, error) {
-	if params.SystemPrompt != nil {
-		return acp.NewSessionResponse{}, invalidParams("当前不支持 ACP systemPrompt；请在 Badseed 侧配置系统提示词")
+	systemPrompt, err := parseSystemPrompt(params.SystemPrompt)
+	if err != nil {
+		return acp.NewSessionResponse{}, err
 	}
 	projectID, err := a.resolveProject(ctx, a.opts.Project)
 	if err != nil {
@@ -347,14 +350,15 @@ func (a *agent) NewSession(ctx context.Context, params acp.NewSessionRequest) (a
 		return acp.NewSessionResponse{}, acp.NewInternalError(map[string]any{"error": "Badseed 创建会话未返回 session id"})
 	}
 	s := &sessionState{
-		id:        out.Session.ID,
-		cwd:       params.Cwd,
-		projectID: projectID,
-		model:     a.opts.Model,
-		mode:      a.opts.Mode,
-		reasoning: a.opts.Reasoning,
-		goal:      a.opts.Goal,
-		offline:   a.opts.Offline,
+		id:           out.Session.ID,
+		cwd:          params.Cwd,
+		projectID:    projectID,
+		model:        a.opts.Model,
+		mode:         a.opts.Mode,
+		reasoning:    a.opts.Reasoning,
+		goal:         a.opts.Goal,
+		offline:      a.opts.Offline,
+		systemPrompt: systemPrompt,
 	}
 	// sessionCapabilities.options：初始配置项按顺序应用，未知 id/类型或不合法值按规范忽略。
 	a.applyConfigOptions(ctx, s, params.ConfigOptions)
@@ -373,6 +377,17 @@ func (a *agent) LoadSession(ctx context.Context, params acp.LoadSessionRequest) 
 	id := strings.TrimSpace(string(params.SessionId))
 	if id == "" {
 		return acp.LoadSessionResponse{}, invalidParams("缺少 sessionId")
+	}
+	systemPrompt, err := parseSystemPrompt(params.SystemPrompt)
+	if err != nil {
+		return acp.LoadSessionResponse{}, err
+	}
+	if params.SystemPrompt == nil {
+		if old := a.getSession(id); old != nil {
+			a.mu.Lock()
+			systemPrompt = old.systemPrompt
+			a.mu.Unlock()
+		}
 	}
 	detail, err := a.client.GetSessionDetail(ctx, id)
 	if err != nil {
@@ -394,14 +409,15 @@ func (a *agent) LoadSession(ctx context.Context, params acp.LoadSessionRequest) 
 		model = strings.TrimSpace(detail.Session.ModelID)
 	}
 	s := &sessionState{
-		id:        id,
-		cwd:       params.Cwd,
-		projectID: projectID,
-		model:     model,
-		mode:      a.opts.Mode,
-		reasoning: a.opts.Reasoning,
-		goal:      a.opts.Goal,
-		offline:   a.opts.Offline,
+		id:           id,
+		cwd:          params.Cwd,
+		projectID:    projectID,
+		model:        model,
+		mode:         a.opts.Mode,
+		reasoning:    a.opts.Reasoning,
+		goal:         a.opts.Goal,
+		offline:      a.opts.Offline,
+		systemPrompt: systemPrompt,
 	}
 
 	// 回放期间持有 sendMu，保证历史消息与后续实时更新不会交错。
@@ -512,10 +528,10 @@ func (a *agent) resolveProject(ctx context.Context, ref string) (string, error) 
 }
 
 // mapState 复制会话当前配置，供任务创建使用，避免长时间持锁。
-func (a *agent) sessionTaskConfig(s *sessionState) (projectID, model, mode, reasoning string, goal, offline bool) {
+func (a *agent) sessionTaskConfig(s *sessionState) (projectID, model, mode, reasoning string, goal, offline bool, systemPrompt string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return s.projectID, s.model, s.mode, s.reasoning, s.goal, s.offline
+	return s.projectID, s.model, s.mode, s.reasoning, s.goal, s.offline, s.systemPrompt
 }
 
 func (a *agent) setSessionTurn(s *sessionState, turn *turnState, cancel context.CancelFunc, backend func(), taskID string) {

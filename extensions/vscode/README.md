@@ -21,7 +21,9 @@
 ```bash
 node --check extensions/vscode/extension.js
 node --check extensions/vscode/client.js
-cd extensions/vscode && npm test   # 使用 test/fake-app-server.js 验证 initialize/session/task/subscribe/approve/通知/退出
+cd extensions/vscode && npm test             # 假 app-server 协议往返（node:test）
+cd extensions/vscode && npm run test:host    # 真实 VSCode 扩展宿主内激活、命令、审批与断开
+cd extensions/vscode && npx --yes @vscode/vsce package --no-dependencies -o badseed-vscode.vsix
 ```
 
-`test/client.test.js` 通过假 app-server 走通完整 JSON-RPC 往返；真实 VSCode 环境仍建议在发布前实机验收。
+`test/client.test.js` 通过假 app-server 走通完整 JSON-RPC 往返；`test/host-suite.js` 在真实 VSCode 1.151.1（Linux x64，Xvfb）扩展宿主内激活扩展，执行 `badseed.connect / sessions / newTask / disconnect`，覆盖 SecretStorage、配置读取、子进程 app-server、通知审批与 `task.approve` 往返。`run-host-test.sh` 默认使用 `/tmp/vscode/code`，也可用 `VSCODE_BIN=/path/to/code` 指定本机 VS Code。VSIX 打包已验证可用 `code --install-extension` 安装；市场发布仍需在发布者账号下执行（见根目录 `docs/CODEX-PARITY-PLAN.zh-CN.md` 的发布边界）。

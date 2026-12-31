@@ -22,9 +22,10 @@ func TestWorkflowTemplateCatalogValid(t *testing.T) {
 	required := map[string]bool{
 		"weekly-report": false, "daily-brief": false, "review-publish": false,
 		"material-organize": false, "backup-check": false, "rss-summary": false, "web-change-notice": false,
+		"lesson-plan": false, "exam-review": false, "mistake-coach": false, "class-analysis": false,
 	}
 	keys, names := map[string]bool{}, map[string]bool{}
-	categories := map[string]bool{"reporting": true, "research": true, "automation": true, "writing": true, "learning": true, "engineering": true}
+	categories := map[string]bool{"reporting": true, "research": true, "automation": true, "writing": true, "learning": true, "teaching": true, "engineering": true}
 	featured := 0
 	for _, tpl := range tpls {
 		if tpl.Key == "" || tpl.Title == "" || tpl.Tagline == "" || tpl.Meta == "" || tpl.Icon == "" {

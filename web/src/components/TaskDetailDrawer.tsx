@@ -174,6 +174,10 @@ function DiffView({ diff }: { diff: string }) {
   )
 }
 
+function toolDisplayName(name?: string): string {
+  return name === "remote" ? "远程工作区" : (name || "")
+}
+
 export function TaskDetailDrawer({
   taskId,
   onClose,
@@ -269,7 +273,7 @@ export function TaskDetailDrawer({
         method: "POST",
         body: JSON.stringify({ decision: allow ? "allow" : "deny" }),
       })
-      setNotice(allow ? `已允许：${ev.summary || ev.name}` : `已拒绝：${ev.summary || ev.name}`)
+      setNotice(allow ? `已允许：${ev.summary || toolDisplayName(ev.name)}` : `已拒绝：${ev.summary || toolDisplayName(ev.name)}`)
       window.dispatchEvent(new Event("bs:tasks-changed"))
       await loadAll(true)
       onChanged()
@@ -384,7 +388,7 @@ export function TaskDetailDrawer({
                   {pending.map((ev) => (
                     <div key={ev.id} className="task-detail-approval">
                       <div>
-                        <b>{ev.name}</b>
+                        <b>{toolDisplayName(ev.name)}</b>
                         <span>{ev.summary || "这个高风险操作需要确认后才会执行"}</span>
                       </div>
                       <div className="task-detail-approval-btns">
@@ -438,7 +442,7 @@ export function TaskDetailDrawer({
                     {events.map((ev) => (
                       <li key={ev.id} className={`task-detail-event ${statusTone(ev.status)}`}>
                         <div className="task-detail-event-head">
-                          <span className="task-detail-event-name">{ev.name || ev.type}</span>
+                          <span className="task-detail-event-name">{ev.name === "remote" ? "远程工作区" : (ev.name || ev.type)}</span>
                           <span className={`task-detail-ev-status ${statusTone(ev.status)}`}>{statusLabel(ev.status)}{ev.approval === "allow" ? " · 已允许" : ev.approval === "deny" ? " · 已拒绝" : ""}</span>
                           {ev.created_at > 0 && <span className="muted">{fmtDateTime(ev.created_at)}</span>}
                         </div>

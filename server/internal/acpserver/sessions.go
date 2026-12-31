@@ -132,19 +132,31 @@ func (a *agent) ResumeSession(ctx context.Context, params acp.ResumeSessionReque
 	if err := validateInitialConfigOptions(params.ConfigOptions); err != nil {
 		return acp.ResumeSessionResponse{}, err
 	}
+	systemPrompt, err := parseSystemPrompt(params.SystemPrompt)
+	if err != nil {
+		return acp.ResumeSessionResponse{}, err
+	}
+	if params.SystemPrompt == nil {
+		if old := a.getSession(id); old != nil {
+			a.mu.Lock()
+			systemPrompt = old.systemPrompt
+			a.mu.Unlock()
+		}
+	}
 	detail, err := a.client.GetSessionDetail(ctx, id)
 	if err != nil {
 		return acp.ResumeSessionResponse{}, mapErr(err)
 	}
 	s := &sessionState{
-		id:        detail.Session.ID,
-		cwd:       filepath.Clean(cwd),
-		projectID: strings.TrimSpace(detail.Session.ProjectID),
-		model:     strings.TrimSpace(detail.Session.ModelID),
-		mode:      a.opts.Mode,
-		reasoning: a.opts.Reasoning,
-		goal:      a.opts.Goal,
-		offline:   a.opts.Offline,
+		id:           detail.Session.ID,
+		cwd:          filepath.Clean(cwd),
+		projectID:    strings.TrimSpace(detail.Session.ProjectID),
+		model:        strings.TrimSpace(detail.Session.ModelID),
+		mode:         a.opts.Mode,
+		reasoning:    a.opts.Reasoning,
+		goal:         a.opts.Goal,
+		offline:      a.opts.Offline,
+		systemPrompt: systemPrompt,
 	}
 	if s.id == "" {
 		s.id = id
