@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.45.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.46.0`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -52,7 +52,7 @@
 
 | 模块 | 你能做什么 |
 | --- | --- |
-| 💬 对话 | 多模型流式对话、附件与图片、联网搜索、资料 / 笔记 / 记忆统一检索与可点击引用、助手、语音输入 / 语音对话（低延迟 Realtime WebSocket，自动回退轮次通话）、`/image` 图片生成、消息分支 / 回退 / 分享 / 导出、对话内润色 |
+| 💬 对话 | **GPT / 豆包式对话首页与输入栏（v1.46.0）**：品牌标 + 问候空态、大圆角单卡输入栏、常驻「+ / 深度思考 / 联网搜索 / 工作区」开关、模型选择与发送靠右；上传 / 资料库 / 助手 / 润色 / 多模型对比 / AI 绘图 / 语音等能力收进「+」双列菜单；消息操作图标化（复制 / 朗读 / 重答 / 赞 / 踩）并把分支 / 存笔记 / 导出收进更多菜单；侧栏「最近」按置顶 / 今天 / 昨天 / 7 天内 / 更早分组；多模型流式对话、附件与图片、联网搜索、资料 / 笔记 / 记忆统一检索与可点击引用、助手、语音输入 / 语音对话（低延迟 Realtime WebSocket，自动回退轮次通话）、`/image` 图片生成、消息分支 / 回退 / 分享 / 导出、对话内润色 |
 | 🧰 工作区 · 智能体 | 每用户隔离目录，**多项目工作区**（每个项目独立目录、`AGENTS.md`、策略、hooks、插件、技能、LSP 配置、索引、快照与产物；工作区项目切换器，旧项目兼容主工作区）；`ls / read / write / edit / grep / glob / bash / webfetch / skill / lsp / format / todowrite / apply_patch / diagnose / generate_doc / task / repomap / codeindex / MCP`；**基于 tree-sitter 的增量代码索引**（Go / TypeScript / TSX / JavaScript / Python，按文件 hash 只解析变化文件，符号 / 调用与类型引用 / import 入独立 SQLite，忽略规则与 2 万文件上限，重启不丢）；`codeindex search` 支持自然语言/关键词代码搜索（默认本地 SQLite FTS5 + 中文二元分词，结果带文件、行号、符号与片段；用户可在设置里用自带 embedding 模型开启关键词 + 向量混合检索，关闭或失败自动退回关键词，代码块只发给用户自己的模型地址）；`repomap` 已升级为索引驱动，输出模块摘要、入口文件、测试映射、热点调用/依赖与文件符号地图；**LSP 能力补齐**（v1.7.0：诊断缓存、workspace/document symbols、跨文件 rename、codeAction 预览/应用、批量 references，6 类语言服务器配置向导与安装指引；`format` 优先 LSP edits，无 LSP 时符号/大纲回退 codeindex）；内置官方 Playwright MCP 浏览器（`mcp__browser__*`，支持导航 / 点击 / 输入 / 快照 / 截图，截图落到 `browser-output/`）；**Git 与协作闭环**（v1.9.0：复用现有 Git 沙箱与仓库面板，新增 fetch / 快进 pull / 普通 push，push 必须人工确认且自动模式、策略放行和“全部允许”都不能绕过；分支对比显示领先/落后、提交、文件统计与差异；确定性生成可编辑的 PR/MR 草稿；GitHub 支持 `gh auth login` / `GH_TOKEN`，GitLab 支持 `glab auth login` / `GITLAB_TOKEN`，Gitee / GitCode 支持环境变量令牌 API；不在服务端保存明文密码，无凭据时给出中文配置指引）；**按工作区配置沙箱网络（允许 / 白名单代理 / 断网）与 CPU、内存、PID、命令超时、磁盘配额**，cgroup v2 限制并返回中文限制原因；**工具输出统一标记为不可信数据并隔离提示注入**，疑似注入后高风险操作强制人工确认；**单任务可设 Token / 金额 / 轮数 / 时长预算**，超预算自动停止并说明原因；模型返回非法工具调用或空响应自动纠正重试，仍失败给出中文报错；**文件与差异体验**（v1.10.0：大文本超过 256KB 截断预览并可下载原文件，二进制文件展示前 256 字节十六进制摘要，图片显示类型与像素尺寸，HTML/PDF 流式预览；任务改动按文件折叠、逐文件与逐差块接受/拒绝、全选批量处理与冲突提示；删除文件进入最近删除回收站，可恢复并提示同名冲突）；自动 / 确认 / 先规划模式；后台任务、实时事件、超时取消、快照回滚、逐编辑版本历史、产物预览下载 |
 | 🛰️ 任务云 · 代码审查 | 任务创建支持 `local / worktree / remote`，远程任务复用 SSH/Docker/WSL 连接与审计并自动注入远程执行守则；`GET /api/agent/tasks/{id}/report` 汇总轮数、耗时、测试/构建检查、审批、Token、预算费用与改动；任务详情抽屉展示待确认审批、步骤日志、子智能体、逐文件 diff 复核；`POST /api/agent/tasks/{id}/review/analyze`、`/api/review/analyze`、`/api/projects/{id}/review/analyze` 做确定性风险分级、逐文件 findings、补丁建议与建议测试命令（始终 `requires_human_merge=true`，不替代人工合并） |
 | 🧠 上下文与记忆 | 系统提示、`AGENTS.md`、助手提示词、个人资料、自动记忆提取、**记忆治理**（归档 / 恢复 / 回收站、版本历史与回退、来源对话/文件链接、置信度、重复合并建议、项目级与全局隔离，v1.15.0）、**知识库混合检索**（资料 / 笔记 / 记忆统一 SQLite FTS5 关键词 + 可选 BYOK embedding 向量 + 同义词召回，引用带偏移 / 片段并可定位高亮；上传 / 重新解析 / 删除 / 笔记与记忆变更自动增量更新，索引状态、分块配置、重建与向量生成，v1.15.0）、资料库 RAG、长上下文自动压缩 |
@@ -69,23 +69,27 @@
 
 ## 界面预览
 
-> 截图取自 v1.44.0 线上真实界面（ZCode Neutral 中性主题，v1.45.0 未改前端界面），桌面与手机分别适配；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
+> 截图取自线上真实界面（ZCode Neutral 中性主题）：桌面首页、手机首屏与输入栏「+」菜单为 v1.46.0 打磨后界面，其余沿用 v1.44.0 线上界面；图片位于 [`docs/assets/screenshots/`](docs/assets/screenshots/)。
 
 | 桌面首页 | 手机首屏 |
 | --- | --- |
 | ![桌面首页](docs/assets/screenshots/home-desktop.png) | ![手机首屏](docs/assets/screenshots/home-mobile.png) |
 
-| 设置页 · 外观与无障碍 | 管理后台 · 登录页 |
+| 输入栏「+」能力菜单（v1.46.0） | 设置页 · 外观与无障碍 |
 | --- | --- |
-| ![设置页](docs/assets/screenshots/settings-desktop.png) | ![管理后台](docs/assets/screenshots/admin-login.png) |
+| ![输入栏能力菜单](docs/assets/screenshots/chat-more-menu-v1.46.0.png) | ![设置页](docs/assets/screenshots/settings-desktop.png) |
 
-| 任务中心 · 桌面 | 任务详情 · 移动端 |
+| 管理后台 · 登录页 | 任务中心 · 桌面 |
 | --- | --- |
-| ![任务中心](docs/assets/screenshots/tasks-desktop.png) | ![任务详情](docs/assets/screenshots/task-detail-mobile.png) |
+| ![管理后台](docs/assets/screenshots/admin-login.png) | ![任务中心](docs/assets/screenshots/tasks-desktop.png) |
 
-| 任务详情 · 桌面抽屉 | 代码审查预检（真实任务） |
+| 任务详情 · 移动端 | 任务详情 · 桌面抽屉 |
 | --- | --- |
-| ![任务详情](docs/assets/screenshots/task-detail-desktop.png) | ![代码审查预检](docs/assets/screenshots/task-review-desktop.png) |
+| ![任务详情](docs/assets/screenshots/task-detail-mobile.png) | ![任务详情](docs/assets/screenshots/task-detail-desktop.png) |
+
+| 代码审查预检（真实任务） |
+| --- |
+| ![代码审查预检](docs/assets/screenshots/task-review-desktop.png) |
 
 ## 架构
 
