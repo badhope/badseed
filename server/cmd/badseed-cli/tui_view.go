@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -94,6 +95,19 @@ func (m *tuiModel) View() string {
 	}
 	header := m.renderHeader(w)
 	divider := lipgloss.NewStyle().Foreground(tuiFaint).Render(strings.Repeat("─", maxInt(1, w)))
+	if m.tasksPanel != nil {
+		bodyH := m.tasksBodyHeight()
+		lines := m.tasksLines(w)
+		visible := make([]string, 0, bodyH)
+		for i := 0; i < bodyH; i++ {
+			if i < len(lines) {
+				visible = append(visible, lines[i])
+			} else {
+				visible = append(visible, "")
+			}
+		}
+		return strings.Join([]string{header, divider, strings.Join(visible, "\n"), m.renderTasksFooter(w), m.renderTasksStatusLine(w)}, "\n")
+	}
 	if m.review != nil {
 		bodyH := m.reviewBodyHeight()
 		lines := m.reviewLines(w)
@@ -212,6 +226,9 @@ func (m *tuiModel) renderHeader(w int) string {
 	state := "空闲"
 	stateColor := tuiSub
 	switch {
+	case m.tasksPanel != nil:
+		state = "切换任务"
+		stateColor = tuiAccent
 	case m.review != nil:
 		state = "复核改动"
 		stateColor = tuiWarn
@@ -332,6 +349,82 @@ func (m *tuiModel) renderPalette(w int) string {
 	return b.String()
 }
 
+// tuiApprovalPreviewLines 为审批条生成预览：apply_patch 显示完整补丁，write 显示写入内容，其余显示参数摘要。
+func tuiApprovalPreviewLines(ev *sdk.Event, inner int) []string {
+	raw := strings.TrimSpace(ev.Input)
+	var args map[string]any
+	_ = json.Unmarshal([]byte(raw), &args)
+	strField := func(key string) string {
+		if args == nil {
+			return ""
+		}
+		if v, ok := args[key].(string); ok {
+			return v
+		}
+		return ""
+	}
+	out := make([]string, 0, 24)
+	sub := lipgloss.NewStyle().Foreground(tuiSub)
+	faint := lipgloss.NewStyle().Foreground(tuiFaint)
+	if patch := strField("patch"); patch != "" {
+		plines := strings.Split(strings.TrimRight(patch, "\n"), "\n")
+		out = append(out, faint.Render(fmt.Sprintf("完整补丁预览（%d 行）", len(plines))))
+		limit := len(plines)
+		if limit > 60 {
+			limit = 60
+		}
+		for i := 0; i < limit; i++ {
+			l := clipPlain(strings.ReplaceAll(plines[i], "\t", "  "), maxInt(10, inner))
+			switch {
+			case strings.HasPrefix(plines[i], "***"):
+				out = append(out, lipgloss.NewStyle().Foreground(tuiInfo).Bold(true).Render(l))
+			case strings.HasPrefix(plines[i], "+") && len(l) > 1:
+				out = append(out, lipgloss.NewStyle().Foreground(tuiGood).Render("+")+tuiHighlightCode(clipPlain(plines[i][1:], maxInt(10, inner-1))))
+			case strings.HasPrefix(plines[i], "-") && len(l) > 1:
+				out = append(out, lipgloss.NewStyle().Foreground(tuiErr).Render("-")+tuiHighlightCode(clipPlain(plines[i][1:], maxInt(10, inner-1))))
+			case strings.HasPrefix(plines[i], "+"):
+				out = append(out, lipgloss.NewStyle().Foreground(tuiGood).Render(l))
+			case strings.HasPrefix(plines[i], "-"):
+				out = append(out, lipgloss.NewStyle().Foreground(tuiErr).Render(l))
+			case strings.HasPrefix(plines[i], "@@"):
+				out = append(out, lipgloss.NewStyle().Foreground(tuiWarn).Render(l))
+			default:
+				out = append(out, sub.Render(l))
+			}
+		}
+		if limit < len(plines) {
+			out = append(out, faint.Render(fmt.Sprintf("… 余下 %d 行请见任务详情", len(plines)-limit)))
+		}
+		return out
+	}
+	if content, ok := args["content"].(string); ok && strField("path") != "" {
+		clines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+		out = append(out, faint.Render(fmt.Sprintf("完整写入预览 %s（%d 行）", strField("path"), len(clines))))
+		limit := len(clines)
+		if limit > 40 {
+			limit = 40
+		}
+		for i := 0; i < limit; i++ {
+			l := clipPlain("+ "+strings.ReplaceAll(clines[i], "\t", "  "), maxInt(10, inner))
+			out = append(out, lipgloss.NewStyle().Foreground(tuiGood).Render(l))
+		}
+		if limit < len(clines) {
+			out = append(out, faint.Render(fmt.Sprintf("… 余下 %d 行请见任务详情", len(clines)-limit)))
+		}
+		return out
+	}
+	inLines := wrapPlainLines(raw, inner)
+	max := 8
+	for i, l := range inLines {
+		if i >= max {
+			out = append(out, faint.Render("…（输入较长，完整内容见任务详情）"))
+			break
+		}
+		out = append(out, sub.Render(l))
+	}
+	return out
+}
+
 func (m *tuiModel) renderApprovalBox(w int) string {
 	ev := m.pendingApproval
 	if ev == nil {
@@ -348,15 +441,7 @@ func (m *tuiModel) renderApprovalBox(w int) string {
 	var lines []string
 	lines = append(lines, clipANSI(title, boxW-2))
 	if strings.TrimSpace(ev.Input) != "" && strings.TrimSpace(ev.Input) != "{}" {
-		inLines := wrapPlainLines(strings.TrimSpace(ev.Input), inner)
-		max := 4
-		for i, l := range inLines {
-			if i >= max {
-				lines = append(lines, lipgloss.NewStyle().Foreground(tuiFaint).Render("…（输入较长，完整内容见任务详情）"))
-				break
-			}
-			lines = append(lines, lipgloss.NewStyle().Foreground(tuiSub).Render(l))
-		}
+		lines = append(lines, tuiApprovalPreviewLines(ev, inner)...)
 	}
 	hint := lipgloss.NewStyle().Foreground(tuiAccent).Bold(true).Render("y") + lipgloss.NewStyle().Foreground(tuiSub).Render(" 允许  ") +
 		lipgloss.NewStyle().Foreground(tuiErr).Bold(true).Render("n") + lipgloss.NewStyle().Foreground(tuiSub).Render(" 拒绝  ") +

@@ -22,6 +22,9 @@ type taskCenterItem struct {
 	SessionID    string `json:"session_id,omitempty"`
 	SessionTitle string `json:"session_title,omitempty"`
 	Model        string `json:"model,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
+	RuntimeLabel string `json:"runtime_label,omitempty"`
+	RemoteRoot   string `json:"remote_root,omitempty"`
 	Progress     string `json:"progress,omitempty"`
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
@@ -110,7 +113,23 @@ func (a *API) handleTaskCenter(w http.ResponseWriter, r *http.Request, u store.U
 	}
 
 	if list, err := a.st.ListAgentTasks(u.ID, "", 100, false); err == nil {
+		ids := make([]string, 0, len(list))
 		for _, t := range list {
+			ids = append(ids, t.ID)
+		}
+		cloudMap := a.st.ListCloudTasks(u.ID, ids)
+		for _, t := range list {
+			runtime := "local"
+			remoteRoot := ""
+			if ct, ok := cloudMap[t.ID]; ok && ct.Target != "" {
+				runtime = ct.Target
+				remoteRoot = ct.RemoteRoot
+			} else if t.Worktree != "" {
+				runtime = "worktree"
+			}
+			if runtime != "remote" {
+				remoteRoot = ""
+			}
 			item := taskCenterItem{
 				ID:           "agent:" + t.ID,
 				Kind:         "agent",
@@ -121,6 +140,9 @@ func (a *API) handleTaskCenter(w http.ResponseWriter, r *http.Request, u store.U
 				SessionID:    t.SessionID,
 				SessionTitle: truncRunesText(sessTitles[t.SessionID], 40),
 				Model:        t.ModelName,
+				Runtime:      runtime,
+				RuntimeLabel: cloudRuntimeLabel(runtime),
+				RemoteRoot:   remoteRoot,
 				CreatedAt:    t.CreatedAt,
 				UpdatedAt:    t.UpdatedAt,
 				FinishedAt:   t.FinishedAt,

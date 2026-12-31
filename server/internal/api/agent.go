@@ -1922,6 +1922,15 @@ func (a *API) runAgentTask(u store.User, task store.AgentTask, am agentModel, pa
 		msgs = savedCP.Messages
 	} else {
 		msgs = a.buildAgentMessages(u, task.SessionID, task.Prompt, task.Role, task.Reasoning, task.Goal, task.SandboxOffline, root)
+		if ct, ok := a.st.GetCloudTask(u.ID, task.ID); ok && ct.Target == "remote" && len(msgs) > 0 {
+			projName := ""
+			if ct.ProjectID != "" {
+				if proj, perr := a.st.GetProject(u.ID, ct.ProjectID); perr == nil {
+					projName = proj.Name
+				}
+			}
+			appendRemoteCloudPrompt(msgs, ct, projName)
+		}
 		if planOnly {
 			if sys, ok := msgs[0]["content"].(string); ok {
 				msgs[0]["content"] = sys + "\n\n当前运行在「先规划」只读模式：你只能使用只读工具调研（ls / read / grep / glob / webfetch / diagnose / lsp / task / skill / todowrite），不能写文件、执行命令或调用 MCP。请读完相关文件和项目约定后，给出清晰、可执行的实施计划（步骤、涉及文件、验证方式），不要假装已经修改；用户确认后会切到自动或确认模式再执行。"
@@ -2727,6 +2736,21 @@ func (a *API) agentTaskMap(u store.User, t store.AgentTask) map[string]any {
 	if tid := a.st.GetAgentTaskTrace(t.ID); tid != "" {
 		m["trace_id"] = tid
 	}
+	ct, hasCloud := a.st.GetCloudTask(u.ID, t.ID)
+	if !hasCloud {
+		ct.Target = "local"
+		if t.Worktree != "" {
+			ct.Target = "worktree"
+		}
+	}
+	m["runtime"] = ct.Target
+	m["runtime_label"] = cloudRuntimeLabel(ct.Target)
+	if ct.ProjectID != "" {
+		m["project_id"] = ct.ProjectID
+	}
+	if ct.Target == "remote" && ct.RemoteRoot != "" {
+		m["remote_root"] = ct.RemoteRoot
+	}
 	mainRoot := workspace.Root(a.cfg.DataDir, u.ID)
 	root := agentTaskRoot(mainRoot, t)
 	snap := workspace.SnapshotDir(root, t.ID)
@@ -2852,6 +2876,7 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		CallbackURL    string  `json:"callback_url"`
 		ProjectID      string  `json:"project_id"`
 		Isolated       bool    `json:"isolated"`
+		Runtime        string  `json:"runtime"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -2907,6 +2932,24 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		writeErr(w, 400, "未知的智能体角色")
 		return
 	}
+	runtimeTarget := strings.ToLower(strings.TrimSpace(in.Runtime))
+	if runtimeTarget == "" {
+		if in.Isolated {
+			runtimeTarget = "worktree"
+		} else {
+			runtimeTarget = "local"
+		}
+	}
+	if runtimeTarget != "local" && runtimeTarget != "worktree" && runtimeTarget != "remote" {
+		writeErr(w, 400, "执行环境只能是 local / worktree / remote")
+		return
+	}
+	if runtimeTarget == "worktree" {
+		in.Isolated = true
+	} else if in.Isolated && runtimeTarget != "worktree" {
+		writeErr(w, 400, "并行工作树与远程环境只能二选一")
+		return
+	}
 	// 额度：沿用平台聊天的规则——平台模型免费版每天 N 条，超出后需有余额；自带模型不占额度。
 	// 与对话共用同一套在途名额，防止并发创建任务绕过免费条数或预算上限。
 	paying := false
@@ -2947,6 +2990,26 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		if proj.Dir != "" {
 			workdir, _ = cleanProjectRelDir(proj.Dir)
 		}
+	}
+	var cloudProj store.Project
+	if runtimeTarget == "remote" {
+		if projectID == "" {
+			releaseQuota()
+			writeErr(w, 400, "远程任务需要先选择已绑定远程工作区的项目")
+			return
+		}
+		proj, perr := a.st.GetProject(u.ID, projectID)
+		if perr != nil {
+			releaseQuota()
+			writeErr(w, 400, "项目不存在")
+			return
+		}
+		if strings.TrimSpace(proj.RemoteConnectionID) == "" || strings.TrimSpace(proj.RemoteRoot) == "" {
+			releaseQuota()
+			writeErr(w, 400, "当前项目还没有绑定远程工作区；请先在远程工作区为项目绑定 SSH 连接和远程根目录")
+			return
+		}
+		cloudProj = proj
 	}
 	_, _ = a.st.AddMessage(sess.ID, "user", msg, "")
 	if projectID != "" {
@@ -2993,6 +3056,10 @@ func (a *API) handleAgentTaskCreate(w http.ResponseWriter, r *http.Request, u st
 		task.BudgetRounds = in.BudgetRounds
 		task.BudgetSeconds = in.BudgetSeconds
 	}
+	_ = a.st.SetCloudTask(store.CloudTask{
+		TaskID: task.ID, UserID: u.ID, Target: runtimeTarget, ProjectID: projectID,
+		ConnectionID: cloudProj.RemoteConnectionID, RemoteRoot: cloudProj.RemoteRoot,
+	})
 	if in.Isolated {
 		rel := reuseWt
 		if rel == "" {

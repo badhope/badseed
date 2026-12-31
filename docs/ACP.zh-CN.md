@@ -145,4 +145,5 @@ badseed-cli acp --project 我的项目 --mode confirm
   - 工作区 API 回读写入结果一致，最终 `agent_message_chunk` 完整，`stopReason: "end_turn"`；
   - 同一会话 `session/load` 成功回放 user / assistant 历史；
   - 正常退出码 0，stderr 为空。
-- 已知限制：本仓库测试环境没有安装真实 Zed GUI，因此验收以协议级独立客户端 + 真实 Badseed 后端完成；VS Code 扩展壳尚未编写，可按 ACP / MCP 路线后续补充。
+- 已知限制：本仓库测试环境没有安装真实 Zed GUI，因此验收以协议级独立客户端 + 真实 Badseed 后端完成；真实 Zed GUI 实机与 ACP 客户端 fs/terminal 代理、config options、`session/list|delete|resume` 仍属后续项。内部 VS Code 扩展壳位于 `extensions/vscode/`（复用 app-server，独立模块，未上架 Marketplace）。
+- 公开接入示例：见 [`examples/acp/`](../examples/acp/) 的编辑器配置与手测命令，以及 [`examples/app-server/`](../examples/app-server/) 的最小 JSON-RPC 客户端。

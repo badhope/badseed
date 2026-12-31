@@ -1,0 +1,20 @@
+# ACP 编辑器接入示例
+
+1. 安装 `badseed-cli`（v1.28.0+），在网页「设置 → API 令牌」创建 `full` 或 `tasks` 作用域令牌。
+2. 设置环境变量：
+
+```bash
+export BADSEED_URL="https://bs.badhope.top"
+export BADSEED_TOKEN="bsk_..."
+```
+
+3. 先手工确认协议能启动（stdout 只输出 ACP JSON-RPC，诊断写 stderr）：
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+  | badseed-cli acp --project "我的项目" --mode confirm
+```
+
+4. 把 [`zed-settings.json`](zed-settings.json) 里的 `agent_servers.Badseed` 合并到编辑器设置，重启编辑器后选择 Badseed。把示例令牌换成自己的，密钥不要提交到仓库。
+
+当前 ACP 能力：`initialize / session/new / session/load / session/prompt / session/set_mode / session/close / session/cancel`，支持文本与嵌入资源上下文、工具步骤流、`session/request_permission` 审批与历史回放；`session/list / delete / resume / set_config_option` 与客户端 `fs/terminal` 代理不在当前声明能力内，客户端会收到标准 `-32601`。

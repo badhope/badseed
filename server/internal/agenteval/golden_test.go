@@ -35,8 +35,8 @@ func TestGoldenEvalBaseline(t *testing.T) {
 	if diffs := CompareBaseline(sum, base); len(diffs) > 0 {
 		t.Fatalf("golden eval regression:\n- %v\nregenerate baseline with UPDATE_GOLDEN_BASELINE=1 if intentional", diffs)
 	}
-	if sum.Passed != sum.Total || sum.Total != 9 {
-		t.Fatalf("expected all 9 deterministic golden cases to pass, got %d/%d: %v", sum.Passed, sum.Total, sum.FailureReasons)
+	if sum.Passed != sum.Total || sum.Total != 13 {
+		t.Fatalf("expected all 13 deterministic golden cases to pass, got %d/%d: %v", sum.Passed, sum.Total, sum.FailureReasons)
 	}
 }
 

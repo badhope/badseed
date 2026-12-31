@@ -1,0 +1,12 @@
+{
+  "agent_servers": {
+    "Badseed": {
+      "command": "badseed-cli",
+      "args": ["acp", "--project", "我的项目", "--mode", "confirm"],
+      "env": {
+        "BADSEED_URL": "https://bs.badhope.top",
+        "BADSEED_TOKEN": "bsk_替换为你的 API 令牌"
+      }
+    }
+  }
+}

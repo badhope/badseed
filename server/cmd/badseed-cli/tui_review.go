@@ -294,6 +294,11 @@ func reviewDiffLine(line string, width int) string {
 		style = lipgloss.NewStyle().Foreground(tuiFaint)
 	case strings.HasPrefix(clean, "@@"):
 		style = lipgloss.NewStyle().Foreground(tuiWarn).Bold(true)
+	case strings.HasPrefix(clean, "+") && len(clean) > 1:
+		// 增行：符号与代码语法分别着色。
+		return "  " + lipgloss.NewStyle().Foreground(tuiGood).Render("+") + tuiHighlightCode(clipPlain(clean[1:], width-3))
+	case strings.HasPrefix(clean, "-") && len(clean) > 1:
+		return "  " + lipgloss.NewStyle().Foreground(tuiErr).Render("-") + tuiHighlightCode(clipPlain(clean[1:], width-3))
 	case strings.HasPrefix(clean, "+"):
 		style = lipgloss.NewStyle().Foreground(tuiGood)
 	case strings.HasPrefix(clean, "-"):

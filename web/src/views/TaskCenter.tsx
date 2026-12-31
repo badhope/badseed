@@ -4,6 +4,7 @@ import { fmtDateTime } from "../utils"
 import { IconBell, IconRefresh, IconRobot, IconTask } from "../components/Icons"
 import { EmptyState, ErrorState, PageSkeleton } from "../components/PageState"
 import { uiConfirm } from "../components/DialogHost"
+import { TaskDetailDrawer } from "../components/TaskDetailDrawer"
 
 type TaskItem = {
   id: string
@@ -16,6 +17,9 @@ type TaskItem = {
   session_id?: string
   session_title?: string
   model?: string
+  runtime?: string
+  runtime_label?: string
+  remote_root?: string
   progress?: string
   created_at: number
   updated_at: number
@@ -81,6 +85,7 @@ export function TaskCenter({
   const [actionErr, setActionErr] = useState("")
   const [notice, setNotice] = useState("")
   const [busyId, setBusyId] = useState("")
+  const [detailId, setDetailId] = useState("")
   const seqRef = useRef(0)
 
   async function load(quiet = false) {
@@ -157,6 +162,7 @@ export function TaskCenter({
   function openTask(t: TaskItem) {
     setActionErr(""); setNotice("")
     if (t.kind === "exam") { onOpenExam(); return }
+    if (t.kind === "agent" && t.id.startsWith("agent:")) { setDetailId(t.id.slice("agent:".length)); return }
     onOpenAgentSession(t.session_id || "")
   }
 
@@ -243,21 +249,28 @@ export function TaskCenter({
                     <div className="task-card-head">
                       <span className="task-kind">{t.kind_label}</span>
                       <span className={`task-status ${statusTone(t.status)}`}><i aria-hidden="true" />{t.status_label}</span>
+                      {t.runtime_label && <span className="task-runtime">{t.runtime_label}</span>}
                       {t.progress && <span className="task-progress">{t.progress}</span>}
                       <span className="task-time" title={fmtDateTime(t.updated_at)}>{fmtDateTime(t.updated_at)}</span>
                     </div>
                     <h3 className="task-title">{t.title || "未命名任务"}</h3>
-                    {(t.session_title || t.model) && (
+                    {(t.session_title || t.model || t.remote_root) && (
                       <div className="task-meta">
                         {t.session_title && <span>会话：{t.session_title}</span>}
                         {t.model && <span>模型：{t.model}</span>}
+                        {t.remote_root && <span>远程目录：{t.remote_root}</span>}
                       </div>
                     )}
                     {t.summary && <p className="task-summary">{t.summary}</p>}
                     <div className="task-actions">
                       <button type="button" className="btn small primary" onClick={() => openTask(t)}>
-                        {t.status === "waiting" ? "去确认" : t.kind === "exam" ? "打开改试卷" : "打开任务"}
+                        {t.status === "waiting" ? "去确认" : t.kind === "exam" ? "打开改试卷" : "查看详情"}
                       </button>
+                      {t.kind === "agent" && !!t.session_id && (
+                        <button type="button" className="btn small ghost" onClick={() => onOpenAgentSession(t.session_id || "")}>
+                          打开会话
+                        </button>
+                      )}
                       {t.can_cancel && (
                         <button type="button" className="btn small ghost" disabled={busyId === t.id} onClick={() => void cancelTask(t)}>
                           {busyId === t.id ? "正在停止…" : "停止"}
@@ -296,6 +309,14 @@ export function TaskCenter({
           </>
         )}
       </div>
+      {detailId && (
+        <TaskDetailDrawer
+          taskId={detailId}
+          onClose={() => setDetailId("")}
+          onOpenSession={(sid) => { setDetailId(""); onOpenAgentSession(sid) }}
+          onChanged={() => { void load(true) }}
+        />
+      )}
     </div>
   )
 }

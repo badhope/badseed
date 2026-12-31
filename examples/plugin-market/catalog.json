@@ -1,0 +1,19 @@
+{
+  "name": "Badseed 示例插件目录",
+  "plugins": [
+    {
+      "name": "example-checklists",
+      "title": "示例：检查清单技能包",
+      "description": "演示 Agent Plugins 1.0 目录字段的最小示例，安装包需自行按标准目录打包并填写真实可下载地址与 checksum。",
+      "author": "your-name",
+      "version": "1.0.0",
+      "compatible_version": ">=1.44.0",
+      "category": "productivity",
+      "tags": ["example", "checklist"],
+      "homepage": "https://example.com/example-checklists",
+      "download_url": "https://example.com/example-checklists-1.0.0.zip",
+      "checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "permissions": ["files"]
+    }
+  ]
+}

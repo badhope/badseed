@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -116,6 +117,14 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Stream   bool            `json:"stream"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
+	// 服务的模型连通性探测（单条 "ping"）不占任务脚本轮次，避免评测过程中偶发占用脚本回复。
+	if strings.Contains(string(in.Messages), `"content":"ping"`) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "pong"}}},
+		})
+		return
+	}
 	f.mu.Lock()
 	f.calls++
 	if f.observe != "" && strings.Contains(string(in.Messages), f.observe) {
@@ -433,7 +442,32 @@ for line in sys.stdin:
     sys.stdout.flush()
 `
 
-// goldenCases 返回 9 个黄金用例；Real=true 的用例也会被真实模型模式选中。
+// seedGoRepo 在临时工作区写入一个最小但可运行 go test 的 Go 模块，用于真实仓库任务基准。
+func seedGoRepo(env *caseEnv, files map[string]string) error {
+	if err := writeFile(env.root, "go.mod", "module goldenrepo\n\ngo 1.22\n"); err != nil {
+		return err
+	}
+	for rel, content := range files {
+		if err := writeFile(env.root, rel, content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func goTestRepo(env *caseEnv) (bool, string) {
+	cmd := exec.Command("go", "test", "./...")
+	cmd.Dir = env.root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false, "go test failed: " + truncate(string(out), 300)
+	}
+	return true, ""
+}
+
+// goldenCases 返回黄金用例：9 个确定性基础场景 + 4 个真实仓库任务基准（修复 bug、补测试、拆分文件、跨文件重命名）；
+// Real=true 的用例也会被真实模型模式选中。
 func goldenCases() []*caseDef {
 	return []*caseDef{
 		{
@@ -678,6 +712,172 @@ func goldenCases() []*caseDef {
 					return false, "workflow step result mismatch: " + truncate(cr.Result, 120)
 				}
 				return true, ""
+			},
+		},
+		{
+			ID: "repo_bugfix", Name: "真实仓库：修复 bug", Category: "repo",
+			Prompt: "仓库里 calc/calc.go 的 Add 结果不对，请阅读后修复，使 go test ./... 通过。",
+			Setup: func(env *caseEnv) error {
+				return seedGoRepo(env, map[string]string{
+					"calc/calc.go": "package calc\n\nfunc Add(a, b int) int {\n\treturn a - b\n}\n",
+					"calc/calc_test.go": `package calc
+
+import "testing"
+
+func TestAdd(t *testing.T) {
+	if got := Add(2, 3); got != 5 {
+		t.Fatalf("Add(2,3)=%d, want 5", got)
+	}
+}
+`,
+				})
+			},
+			Script: func(env *caseEnv) []fakeReply {
+				return []fakeReply{
+					toolReply(toolCall("c1", "read", map[string]any{"path": "calc/calc.go"})),
+					toolReply(toolCall("c2", "write", map[string]any{"path": "calc/calc.go", "content": "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"})),
+					finalReply("已修复 Add 并确认测试通过"),
+				}
+			},
+			Verify: func(env *caseEnv, cr *caseRun) (bool, string) {
+				if cr.Status != "done" {
+					return false, "task status=" + cr.Status
+				}
+				got, _ := readFile(env.root, "calc/calc.go")
+				if !strings.Contains(got, "return a + b") {
+					return false, "calc.go still has wrong Add"
+				}
+				return goTestRepo(env)
+			},
+		},
+		{
+			ID: "repo_add_test", Name: "真实仓库：补充测试", Category: "repo",
+			Prompt: "为 stringsutil.Reverse 补充单元测试，覆盖空串、ASCII 和中文，写入 stringsutil/reverse_test.go。",
+			Setup: func(env *caseEnv) error {
+				return seedGoRepo(env, map[string]string{
+					"stringsutil/reverse.go": `package stringsutil
+
+func Reverse(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
+}
+`,
+				})
+			},
+			Script: func(env *caseEnv) []fakeReply {
+				return []fakeReply{
+					toolReply(toolCall("c1", "read", map[string]any{"path": "stringsutil/reverse.go"})),
+					toolReply(toolCall("c2", "write", map[string]any{"path": "stringsutil/reverse_test.go", "content": `package stringsutil
+
+import "testing"
+
+func TestReverse(t *testing.T) {
+	cases := map[string]string{"": "", "abc": "cba", "中文": "文中"}
+	for in, want := range cases {
+		if got := Reverse(in); got != want {
+			t.Fatalf("Reverse(%q)=%q, want %q", in, got, want)
+		}
+	}
+}
+`})),
+					finalReply("已补充 Reverse 单元测试"),
+				}
+			},
+			Verify: func(env *caseEnv, cr *caseRun) (bool, string) {
+				if cr.Status != "done" {
+					return false, "task status=" + cr.Status
+				}
+				got, err := readFile(env.root, "stringsutil/reverse_test.go")
+				if err != nil || !strings.Contains(got, "TestReverse") {
+					return false, "reverse_test.go missing or incomplete"
+				}
+				return goTestRepo(env)
+			},
+		},
+		{
+			ID: "repo_split_file", Name: "真实仓库：拆分文件", Category: "repo",
+			Prompt: "把 billing/billing.go 拆成 tax.go 与 discount.go，保持包名和导出函数不变，并保证测试通过。",
+			Setup: func(env *caseEnv) error {
+				return seedGoRepo(env, map[string]string{
+					"billing/billing.go": `package billing
+
+func Tax(amount int) int {
+	return amount * 10 / 100
+}
+
+func Discount(amount int) int {
+	if amount > 1000 {
+		return amount * 5 / 100
+	}
+	return 0
+}
+`,
+					"billing/billing_test.go": `package billing
+
+import "testing"
+
+func TestBilling(t *testing.T) {
+	if Tax(1000) != 100 || Discount(2000) != 100 || Discount(500) != 0 {
+		t.Fatal("billing mismatch")
+	}
+}
+`,
+				})
+			},
+			Script: func(env *caseEnv) []fakeReply {
+				return []fakeReply{
+					toolReply(toolCall("c1", "read", map[string]any{"path": "billing/billing.go"})),
+					toolReply(toolCall("c2", "write", map[string]any{"path": "billing/tax.go", "content": "package billing\n\nfunc Tax(amount int) int {\n\treturn amount * 10 / 100\n}\n"})),
+					toolReply(toolCall("c3", "write", map[string]any{"path": "billing/discount.go", "content": "package billing\n\nfunc Discount(amount int) int {\n\tif amount > 1000 {\n\t\treturn amount * 5 / 100\n\t}\n\treturn 0\n}\n"})),
+					toolReply(toolCall("c4", "write", map[string]any{"path": "billing/billing.go", "content": "package billing\n"})),
+					finalReply("已按职责拆分为 tax.go 与 discount.go"),
+				}
+			},
+			Verify: func(env *caseEnv, cr *caseRun) (bool, string) {
+				if cr.Status != "done" {
+					return false, "task status=" + cr.Status
+				}
+				tax, err1 := readFile(env.root, "billing/tax.go")
+				disc, err2 := readFile(env.root, "billing/discount.go")
+				if err1 != nil || err2 != nil || !strings.Contains(tax, "func Tax") || !strings.Contains(disc, "func Discount") {
+					return false, "split files missing functions"
+				}
+				return goTestRepo(env)
+			},
+		},
+		{
+			ID: "repo_rename_symbol", Name: "真实仓库：跨文件重命名", Category: "repo",
+			Prompt: "把 OldRepo 重命名为 Repository（涉及 store/repo.go 和 store/service.go），保持行为不变并让测试通过。",
+			Setup: func(env *caseEnv) error {
+				return seedGoRepo(env, map[string]string{
+					"store/repo.go":         "package store\n\ntype OldRepo struct {\n\tItems []string\n}\n\nfunc (r *OldRepo) Add(s string) {\n\tr.Items = append(r.Items, s)\n}\n",
+					"store/service.go":      "package store\n\nfunc Count() int {\n\tr := &OldRepo{}\n\tr.Add(\"a\")\n\tr.Add(\"b\")\n\treturn len(r.Items)\n}\n",
+					"store/service_test.go": "package store\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {\n\tif Count() != 2 {\n\t\tt.Fatal(\"count mismatch\")\n\t}\n}\n",
+				})
+			},
+			Script: func(env *caseEnv) []fakeReply {
+				return []fakeReply{
+					toolReply(toolCall("c1", "read", map[string]any{"path": "store/repo.go"})),
+					toolReply(toolCall("c2", "read", map[string]any{"path": "store/service.go"})),
+					toolReply(toolCall("c3", "write", map[string]any{"path": "store/repo.go", "content": "package store\n\ntype Repository struct {\n\tItems []string\n}\n\nfunc (r *Repository) Add(s string) {\n\tr.Items = append(r.Items, s)\n}\n"})),
+					toolReply(toolCall("c4", "write", map[string]any{"path": "store/service.go", "content": "package store\n\nfunc Count() int {\n\tr := &Repository{}\n\tr.Add(\"a\")\n\tr.Add(\"b\")\n\treturn len(r.Items)\n}\n"})),
+					finalReply("已把 OldRepo 全部重命名为 Repository"),
+				}
+			},
+			Verify: func(env *caseEnv, cr *caseRun) (bool, string) {
+				if cr.Status != "done" {
+					return false, "task status=" + cr.Status
+				}
+				for _, rel := range []string{"store/repo.go", "store/service.go"} {
+					got, err := readFile(env.root, rel)
+					if err != nil || strings.Contains(got, "OldRepo") || !strings.Contains(got, "Repository") {
+						return false, rel + " rename incomplete"
+					}
+				}
+				return goTestRepo(env)
 			},
 		},
 		{

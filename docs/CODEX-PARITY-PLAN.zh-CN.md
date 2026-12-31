@@ -1,7 +1,7 @@
-# Badseed 对标 Codex 路线（v1.28.0）
+# Badseed 对标 Codex 路线（v1.44.0）
 
-更新时间：2026-12-28  
-基线版本：v1.28.0  
+更新时间：2026-12-31  
+基线版本：v1.44.0  
 目标：把 Badseed 从“带智能体的自托管个人 AI 工作台”推进到“和 Codex 同级可用的工程智能体”，同时保留自托管、BYOK、国产模型与全场景优势。
 
 ## 先说结论
@@ -14,7 +14,7 @@
 4. 代码理解、修改、验证、审查形成闭环，且结果可核验；
 5. 模型、工具、插件可以自由替换，不被单一厂商锁死。
 
-截至 v1.28.0，第 1 件已经具备完整核心交互（流式任务、审批、`@` 文件补全、输入排队、会话搜索与改动复核）；第 2 件已通过 ACP stdio 适配完成协议层接入（复用同一套任务与审批，编辑器可直接驱动；VS Code 扩展壳与真实 Zed GUI 截图验收尚未做）；第 3–4 件仍与 Codex 有明显差距。下面的对照表用于排优先级，不用来凑功能数。
+截至 v1.44.0，第 1 件已有完整终端工作台（含多任务切换、子智能体树、审批完整 diff 预览与语法高亮）；第 2 件已有 ACP stdio 适配、VSCode 扩展壳与公开接入示例（真实 Zed GUI 验收与 ACP 扩展能力仍按客户端能力边界保留）；第 3 件具备自托管任务云核心链路（本机/工作树/远程运行环境、任务报告、移动端详情抽屉、审批与逐文件复核）；第 4 件补入 4 个真实仓库任务基准与确定性代码审查预检。下面的对照表用于排优先级，不用来凑功能数。
 
 ## 能力对照矩阵
 
@@ -22,17 +22,17 @@
 
 | 维度 | Codex 当前形态 | Badseed v1.27.0 | 判断与下一步 |
 |---|---|---|---|
-| 终端交互 | Rust CLI/TUI，流式输出、审批、斜杠命令、会话恢复、模型切换 | `badseed-cli tui`：Bubble Tea 全屏终端工作台；流式任务与工具步骤、审批确认条 `y/n`、斜杠命令（`/help /model /mode /reasoning /goal /offline /project /files /new /sessions /resume /queue /diff /review /status /clear /cancel /quit`）、Tab 补全、历史输入、`PgUp/PgDn` 滚动；v1.27.0 新增 `@` 工作区文件补全、运行中输入排队自动续跑、会话关键词搜索/按标题恢复、`/review` 逐文件改动复核（接受/二次确认拒绝）；复用 Go SDK 与任务 SSE | ● Codex CLI 常用路径已对齐；后续补语法高亮、子智能体树视图、多任务切换与审批完整 diff 预览 |
-| IDE / 协议接入 | IDE 扩展、MCP / app-server、多客户端共享会话 | `badseed-cli app-server`（stdio JSON-RPC `badseed.app-server.v1`）与 **`badseed-cli acp`（v1.28.0，ACP stdio 适配）**：基于 `github.com/coder/acp-go-sdk` v0.20.0，复用 Go SDK/SSE/审批/工作区；支持 `session/new|load|prompt|set_mode|close|cancel`、`text / resource_link / resource` 编辑器上下文、工具步骤流、`session/request_permission` 审批、历史回放与错误码映射；真实本地 Badseed + 假模型 + 独立 ACP 客户端联调通过 | ● ACP 协议适配完成；后续补 VS Code 扩展壳、真实 Zed GUI 验证与客户端能力扩展（fs/terminal 代理、config options） |
+| 终端交互 | Rust CLI/TUI，流式输出、审批、斜杠命令、会话恢复、模型切换 | `badseed-cli tui`：Bubble Tea 全屏终端工作台；流式任务与工具步骤、审批确认条 `y/n`、斜杠命令（`/help /model /mode /reasoning /goal /offline /project /files /new /sessions /resume /queue /diff /review /status /clear /cancel /quit`）、Tab 补全、历史输入、`PgUp/PgDn` 滚动；v1.27.0 新增 `@` 工作区文件补全、运行中输入排队自动续跑、会话关键词搜索/按标题恢复、`/review` 逐文件改动复核（接受/二次确认拒绝）；复用 Go SDK 与任务 SSE；v1.44.0 补齐 `/tasks` 多任务切换与子智能体树、`/rename` 会话重命名、审批完整 diff/写入预览（最多 60/40 行）、改动复核语法高亮 | ● Codex CLI 常用路径已对齐 |
+| IDE / 协议接入 | IDE 扩展、MCP / app-server、多客户端共享会话 | `badseed-cli app-server`（stdio JSON-RPC `badseed.app-server.v1`）与 **`badseed-cli acp`（v1.28.0，ACP stdio 适配）**：基于 `github.com/coder/acp-go-sdk` v0.20.0，复用 Go SDK/SSE/审批/工作区；支持 `session/new|load|prompt|set_mode|close|cancel`、`text / resource_link / resource` 编辑器上下文、工具步骤流、`session/request_permission` 审批、历史回放与错误码映射；真实本地 Badseed + 假模型 + 独立 ACP 客户端联调通过；v1.42.0/1.43.0 新增 `extensions/vscode/` 轻量扩展壳（`client.js` + 假 app-server 测试）；v1.44.0 新增 `examples/acp`、`examples/app-server` 公开接入示例 | ● 协议适配与扩展壳完成；真实 Zed GUI 验收、客户端 fs/terminal 代理、config options 等扩展能力未宣称完成（见 P2 收口说明） |
 | 桌面端 | macOS 原生应用、Windows 应用，系统级集成 | Web/PWA 全功能；Windows 轻客户端 v1.0.3（WebView2、托盘、全局热键、未读、自启）；TUI 覆盖 macOS/Linux 终端 | ◐ Windows 已可用；macOS / Linux 原生桌面未做，先让 TUI + PWA 覆盖 |
-| 远程 / 托管执行 | Codex Cloud 托管沙箱、并行任务、网页与移动端查看与审批 | 自托管单机；SSH / Docker / WSL 远程工作区与交互 PTY；工作流、任务队列与断点续跑；无跨设备托管任务云 | ○ Phase 3：基于现有任务队列 + 远程运行环境做“自托管任务云”，不另造执行器 |
+| 远程 / 托管执行 | Codex Cloud 托管沙箱、并行任务、网页与移动端查看与审批 | 自托管单机；SSH / Docker / WSL 远程工作区与交互 PTY；工作流、任务队列与断点续跑；v1.44.0 任务云：任务创建可选 `local / worktree / remote`，`cloud_tasks` 记录项目/连接/远程根目录，远程任务自动注入执行约束（逐次审批、pull 回本地），新增任务报告 API（轮数/耗时/测试/审批/Token/费用/变更）与详情抽屉 | ● Phase 3 核心完成：旧任务默认本机兼容；远程长任务真实 SSH 端到端留待部署环境验收 |
 | 代码理解与修改 | 代码库索引、语义检索、LSP、多文件补丁、测试验证 | tree-sitter 增量索引、混合语义搜索、repomap、LSP 全套、`apply_patch`、快照与逐 hunk 复核、工作树；Python/Go/TS 等实测 | ● 核心能力在；继续补更深的多文件重构编排与更多语言服务器的一键安装 |
-| 并行与长程任务 | 多智能体、worktree、后台任务、goal 验收 | 并行子智能体与后台任务、任务树与独立预算、工作树、`goal` 目标模式与独立验收员 | ● 后端已齐；TUI 后续补子任务视图与切换 |
+| 并行与长程任务 | 多智能体、worktree、后台任务、goal 验收 | 并行子智能体与后台任务、任务树与独立预算、工作树、`goal` 目标模式与独立验收员；TUI 多任务切换与子智能体树视图 | ● 后端与 TUI 已齐 |
 | 浏览器与电脑操作 | 内置浏览器、截图验收、云端浏览器 | 内置官方 Playwright MCP 浏览器（导航 / 点击 / 输入 / 快照 / 截图），截图落 `browser-output/`；无桌面级 CUA | ◐ 网页验收已可用；桌面级 computer use 暂不做 |
 | 模型与成本 | 绑定 OpenAI 模型与订阅 | 任意 OpenAI 兼容端点、BYOK、国产模型预设、平台通道、图片/实时语音、自动路由、Token/费用预算 | ● Badseed 优势；保持不绑定单一模型 |
 | 工作台与场景 | 偏纯编程与代码仓库 | 代码、资料库、笔记、记忆、工作流、自动化、改试卷、多模型对比、资金计费、运营后台 | ● Badseed 差异优势；不与 Codex 比纯编程入口的极简 |
-| 质量与评测 | 大规模 SWE 基准与内部评测、代码审查 | `badseed-ops eval` 9 个确定性场景（通过率 9/9）、本地假模型全链路 E2E、视觉基线、`go test ./...`、`go vet`、race 关键包 | ◐ Phase 4：补真实仓库任务基准、代码审查子智能体流程与回归集 |
-| 生态与社区 | 官方插件、IDE 扩展、社区与云服务 | MIT 开源、三端仓库、MCP 客户端/服务端、Agent Plugins 1.0、Skills、工作流模板；社区规模小 | ◐ 先做 ACP / MCP 等开放接入，再逐步补目录与示例 |
+| 质量与评测 | 大规模 SWE 基准与内部评测、代码审查 | `badseed-ops eval` 13 个确定性场景（9 个基础 + 4 个真实 Go 仓库任务：修 bug、补测试、拆文件、跨文件重命名，均跑真实 `go test ./...`，基线 13/13）、任务报告与确定性代码审查预检（风险分级/逐文件 findings/补丁建议/建议测试命令，`requires_human_merge=true`）、本地假模型全链路 E2E、视觉基线、`go test ./...`、`go vet`、race 关键包 | ● Phase 4 完成 |
+| 生态与社区 | 官方插件、IDE 扩展、社区与云服务 | MIT 开源、三端仓库、MCP 客户端/服务端、Agent Plugins 1.0、Skills、13 个工作流模板；v1.44.0 新增 `examples/` 公开 ACP/app-server/插件目录示例 | ◐ 示例与开放标准接入补齐；社区规模仍小 |
 
 ## Phase 1（v1.26.0，已完成）：交互式终端工作台
 
@@ -68,23 +68,58 @@
 - **未做 / 后续**：VS Code 扩展壳、真实 Zed GUI 截图验收、客户端 fs/terminal 代理、`session/list|delete|resume`、config options 模型面板与 ACP systemPrompt；保留在编辑器深化项中。
 - **验证**：新增 `internal/acpserver` 单测与 `-race`（初始化能力、会话创建/项目解析、上下文预算与截断、工具映射、权限允许/拒绝、取消挂起审批、加载回放、错误码、SSE 断流回退、CLI stdout 纯净）；`go vet ./...`、全量 `go test ./... -count=1` 通过；真实本地 Badseed + 假上游模型 + 独立 JSON-RPC 客户端驱动编译出的 `badseed-cli acp` 完成 `initialize → session/new → session/prompt`、`write` 审批放行并写入项目工作区（API 回读一致）、`session/load` 回放、退出码 0 且 stderr 为空。
 
-## Phase 3（未开始）：自托管任务云（对标 Codex Cloud 的核心体验）
+## Phase 2A 补完（v1.44.0，已完成）：TUI 高频细节
+
+- **多任务切换**：新增 `/tasks` 面板，调用 Go SDK `ListTasks / GetTask` 列出最近 20 条任务，显示状态、截断 ID、当前任务标记、模型、运行环境、错误/结果、步骤详情与子智能体树；`↑↓` 选择、`r` 刷新、`Enter` 切换、`Esc` 关闭；运行中禁止切换（需先取消），终态任务直接展示结果，运行态复用 SSE + `WaitTask` 回退并重新绑定等待审批。
+- **子智能体树**：任务映射带出 `Subtasks`（描述/状态/轮数），在 `/tasks` 面板以 `↳` 缩进展示。
+- **会话重命名**：新增 `/rename <新标题>`，调用 Go SDK `RenameSession`（PATCH `/api/sessions/{id}`）。
+- **审批完整预览**：`apply_patch` 审批框显示完整补丁预览（最多 60 行，按 `+/-/@@/***` 着色），`write` 显示完整写入预览（最多 40 行），其余参数摘要放宽至 8 行；改动复核的 `+/-` 行叠加轻量语法高亮（Go/JS/Python/Java 关键字、字符串、注释，不改变文本与宽度）。
+- **验证**：`cmd/badseed-cli` 新增 `tui_tasks_test.go`（任务面板、子智能体树、斜杠解析、完整预览、高亮不改文本），全量 `go test ./...`、`go vet ./...` 与关键用例 `-race` 通过。
+
+## Phase 3（v1.44.0，已完成）：自托管任务云
 
 目标不是复制 Codex 的托管基础设施，而是让自托管实例也能“提交后关机走人，换设备接着看”。
 
-- 复用现有持久任务队列、断点续跑、工作流调度、任务中心与通知，不新建第二套执行器。
-- 服务端任务调度：提交时选择本机/远程 SSH/Docker/WSL 运行环境（复用 `remote` 连接与项目绑定），任务独立分支/worktree，完成后产出 diff 与测试报告。
-- 移动端 / Web 任务详情：状态、步骤日志、token/费用、审批入口、产物与变更逐文件复核；离线或网络切换后能继续查看与审批。
-- 安全边界：远程执行继续走既有主机指纹、凭据加密、确认式推送与审计；不允许客户端绕过审批。
+- **运行环境**：`POST /api/agent/tasks` 新增 `runtime: local | worktree | remote`；缺省兼容旧逻辑（`isolated=true` 视为工作树，否则本机）；非法 runtime 返回 400；`worktree` 强制独立工作树；`remote` 与 `isolated` 互斥且要求项目已绑定远程连接与远程根目录，否则 400 并提示先绑定远程工作区。
+- **任务云持久化**：新增独立表 `cloud_tasks`（任务 ID、用户、目标、项目、远程连接、远程根目录、时间），不改 `agent_tasks` 既有查询列；旧任务或缺失记录默认 `local`；任务接口与任务中心列表返回 `runtime / runtime_label / remote_root`。
+- **远程执行约束**：远程任务在系统提示追加远程执行守则：先 status/list/read 查看，用 remote write/push 修改，exec 验证，write/exec/pull/push 必须人工审批不得绕过，完成后 `remote pull` 回本地供快照/diff/合并，并汇报测试命令与结果；复用既有 SSH/Docker/WSL 远程工作区、凭据加密、主机指纹与审计，不造第二套执行器。
+- **任务报告 API**：新增 `GET /api/agent/tasks/{id}/report`，汇总运行环境、项目/远程目录、工作树、轮数/耗时、结果/错误、测试与构建检查（从 `bash`/`remote exec`/`terminal` 命令识别成功与失败）、改动文件、审批总数/已允许/待确认、Token 用量与预算费用。
+- **确定性代码审查**：新增 `POST /api/agent/tasks/{id}/review/analyze`、`POST /api/review/analyze`、`POST /api/projects/{id}/review/analyze`；按敏感路径、依赖配置、改动规模、动态执行、凭据日志、SQL 拼接、危险权限/递归删除、XSS sink、无超时 HTTP、空 catch、TODO 等规则打分分级，输出逐文件 findings、补丁建议与建议验证命令，始终 `requires_human_merge=true`，不替代人工合并。
+- **Web / 移动端任务详情**：任务中心点击任务打开右侧详情抽屉（移动端全屏），展示状态/运行环境/远程目录/模型/轮数/耗时/Token/费用/审批/结果；待确认事件直接允许/拒绝；展示测试列表、子智能体、步骤日志（参数与输出可折叠）、逐文件 diff 与接受/拒绝；可触发代码审查预检并查看风险 badge/findings/补丁建议；运行中每 4 秒轮询，支持 Esc 关闭与 `bs:tasks-changed` 刷新。
+- **工作区 Agent 远程模式**：工具栏新增「远程」开关（无项目或项目未绑定远程时禁用并提示），开启后发送 `runtime:"remote"`，自动关闭并行工作树/断网选项，输入区与按钮状态同步提示。
+- **验证边界**：后端单测覆盖任务报告/任务中心 runtime、任务审查路由、审查规则与 diff 拆分、远程提示注入；前端 typecheck/lint/build 通过；真实线上界面见截图验收。当前无图形界面云主机未执行真实 SSH 长任务 + 真机手机审批的端到端验收，代码复用既有已实测远程执行与审批链路，但本计划不把它记作已完成实机验收。
 
-验收口径：提交任务后关闭客户端，任务在远程环境继续执行并落结果；手机端登录可查看进度、审批一次工具调用、查看 diff；断点恢复后不重复执行已完成工具调用。
+## Phase 4（v1.44.0，已完成）：质量基准、代码审查与生态
 
-## Phase 4（未开始）：质量基准、代码审查与生态
+- **真实仓库任务基准**：`internal/agenteval` 黄金集由 9 个扩到 13 个，新增 4 个 `category=repo` 场景：`repo_bugfix`（修 `calc.Add` 并跑测试）、`repo_add_test`（为 `stringsutil.Reverse` 补空串/ASCII/中文测试）、`repo_split_file`（拆分 `billing/billing.go` 为 `tax.go` 与 `discount.go`）、`repo_rename_symbol`（跨 `store/repo.go` 与 `store/service.go` 重命名 `OldRepo → Repository`）；每个场景由脚本化假模型调用读写工具并执行真实 `go test ./...` 验证；修复假模型连通性 ping 消费脚本回复的问题；重写 `docs/eval/golden-baseline.json`（13/13，平均 2.67 轮，可由 `badseed-ops eval` 对比）。
+- **代码审查闭环**：确定性预检 API 见 Phase 3，可与既有 `code-review` 工作流模板（triage → 风险检查 → JSON verdict/findings）及任务逐文件复核组合使用；审查输出固定要求人工合并决定。
+- **生态接入示例**：新增 `examples/README.md`、`examples/acp/`（编辑器配置与手测命令）、`examples/app-server/minimal-client.mjs`（换行分隔 JSON-RPC 最小 Node 客户端）、`examples/plugin-market/`（Agent Plugins 1.0 目录 `catalog.json` 与本地调试说明）。
+- **工程门禁**：`badseed-cli` 新命令已有假服务/单测覆盖；Windows 桌面端在 `desktop/windows/` 独立 Go 模块独立版本线（v1.0.3），测试与交叉构建单独执行；VSCode 扩展 `npm test` 通过；OpenAPI 单源重新生成（v1.44.0，429 条路由）并通过 `-check`。
 
-- 评测：在现有 9 个确定性场景外补真实仓库任务基准（修复 bug、补测试、拆分文件、跨文件重命名），记录通过率、工具成功率、轮数与费用；不伪造跑分，结果写入 `docs/eval/` 并随版本对比。
-- 代码审查：把 review 做成可复用工作流（PR diff → 风险分级 → 逐文件评论 → 建议补丁），复用 `git` 工具与任务 diff 复核；不替代人工合并决定。
-- 生态：公开 ACP/app-server 接入示例、插件目录与模板扩充；继续只依赖公开标准（MCP、ACP、Agent Plugins、Agent Skills），不自造私有 UI DSL。
-- 工程门禁：`badseed-cli` 新命令纳入假服务测试与 CLI 冒烟；Windows 桌面端继续独立版本线，不与服务端版本混用。
+## P2 收口说明（v1.44.0）
+
+| 项 | 状态 | 说明 / 边界 |
+|---|---|---|
+| VS Code 扩展壳 | ◐ 代码与测试完成 | `extensions/vscode/` 已拆出 `client.js`，用假 app-server 覆盖 initialize/session/task/审批/关闭，`npm test` 通过；未上架 Marketplace、未入真实 VSCode 宿主实机验收 |
+| 真实 Zed GUI 验收 | ○ 未完成 | 当前执行环境无图形桌面与 Zed，仅保留协议单测、独立 JSON-RPC 客户端联调及 `examples/acp` 接入说明；不伪造截图 |
+| ACP config options / 客户端 fs/terminal 代理 / `session/list|delete|resume` | ○ 未纳入本轮声明能力 | 继续明确返回标准 `-32601` 或未声明能力，客户端不会误用；`docs/ACP.zh-CN.md` 与 `examples/acp/README.md` 如实记录 |
+| macOS / Linux 原生桌面壳 | ○ 评估后不做 | TUI 覆盖终端，PWA 覆盖浏览器与安装场景，当前不是瓶颈；不新增维护面 |
+
+## 当前优先级
+
+| 优先级 | 事项 | 状态 |
+|---|---|---|
+| P0 | Phase 3 自托管任务云：移动端详情与审批、远程运行环境串联 | ● v1.44.0 完成代码、定向测试与线上界面验收；真实 SSH 长任务端到端待有远程环境时补测 |
+| P1 | TUI 多任务切换、会话重命名、审批完整 diff 预览、子智能体树视图、语法高亮 | ● v1.44.0 完成 |
+| P1 | 真实仓库任务评测与代码审查工作流 | ● v1.44.0 完成（13 场景 + 4 条审查 API） |
+| P2 | 编辑器深化（真实 Zed GUI 验收、ACP config options / fs / terminal、VSCode 上架与宿主验收） | ○ 后续按真实编辑器需求推进 |
+| P2 | macOS / Linux 原生桌面壳 | ○ 评估后不做 |
+
+## v1.44.0 验证与发布实收
+
+- `go test ./... -count=1`、`go vet ./...`、新增关键测试 `-race`、`go run ./cmd/openapi -check`、前端 `typecheck / lint / build`、Windows 桌面独立模块测试与交叉构建、VSCode 扩展 `npm test` 全部通过。
+- 线上 `https://bs.badhope.top` 与 `https://dev.badhope.top` 均为 `1.44.0`（`ok=true`、`sandbox=bwrap`、`resources=cgroup-v2`）；生产唯一 release `/opt/badseed-v2/releases/20261231-100612`，发布包 sha256 `9fdc22d548c028ef532c8d56a484b4e9e86f3138c5cef82d33ec1b2d22c3d863`；入口 JS/CSS 哈希与本地构建一致。
+- 真实登录会话验收桌面/移动首页、设置、任务中心、真实失败与已完成任务详情抽屉、代码审查预检（线上真实任务返回 200，展示高风险与 findings）；截图 `docs/assets/screenshots/tasks-desktop.png`、`task-detail-desktop.png`、`task-detail-mobile.png`、`task-review-desktop.png`，无 pageerror、无横向溢出；账号邮箱已隐藏。验收中发现并修复移动端概览网格截断（`grid-auto-rows: max-content`）。
 
 ## 不做什么
 

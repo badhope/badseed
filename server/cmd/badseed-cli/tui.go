@@ -102,7 +102,8 @@ type tuiModel struct {
 	filesListRequested bool
 	filesListQuery     string
 
-	review *tuiReview
+	review     *tuiReview
+	tasksPanel *tuiTasksPanel
 
 	spinnerFrame  int
 	spinnerActive bool
@@ -128,6 +129,8 @@ var tuiSlashCommands = []tuiSlash{
 	{"/new", "开启新会话", ""},
 	{"/sessions", "列出或搜索最近会话", "[关键词]"},
 	{"/resume", "恢复最近或指定会话（ID/序号/标题）", "[会话]"},
+	{"/rename", "重命名当前会话", "<新标题>"},
+	{"/tasks", "多任务切换面板（含子智能体树）", ""},
 	{"/queue", "查看/发送/清空排队消息", "[send|clear]"},
 	{"/diff", "查看工作区 Git 差异", ""},
 	{"/review", "复核当前或指定任务的改动", "[任务 ID]"},
@@ -606,6 +609,21 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reviewActionResultMsg:
 		return m, m.handleReviewActionResult(msg)
 
+	case tasksLoadedMsg:
+		return m, m.handleTasksLoaded(msg)
+
+	case taskAttachedMsg:
+		return m, m.handleTaskAttached(msg)
+
+	case sessionRenamedMsg:
+		if msg.err != nil {
+			m.appendSystem("错误", "重命名会话失败："+tuiErrorText(msg.err), true)
+		} else {
+			m.appendSystem("会话", "已重命名为「"+clipPlain(msg.title, 40)+"」。", false)
+		}
+		m.follow = true
+		return m, nil
+
 	case sessionsLoadedMsg:
 		if msg.err != nil {
 			m.appendSystem("错误", "读取会话失败："+tuiErrorText(msg.err), true)
@@ -668,6 +686,9 @@ func (m *tuiModel) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.tasksPanel != nil {
+		return m.handleTasksKey(key)
+	}
 	if m.review != nil {
 		return m.handleReviewKey(key)
 	}
@@ -1285,6 +1306,7 @@ func (m *tuiModel) executeSlash(text string) tea.Cmd {
 		m.pendingApproval = nil
 		m.queue = nil
 		m.review = nil
+		m.tasksPanel = nil
 		m.blocks = nil
 		m.appendWelcome()
 		m.appendSystem("会话", "已开启新会话（沿用当前模型、模式与工作组）。", false)
@@ -1329,6 +1351,10 @@ func (m *tuiModel) executeSlash(text string) tea.Cmd {
 		m.appendSystem("会话", "正在读取会话…", false)
 		m.follow = true
 		return m.resumeCmd(arg)
+	case "rename":
+		return m.handleRenameSlash(arg)
+	case "tasks":
+		return m.handleTasksRequest()
 	case "queue":
 		return m.handleQueueSlash(arg)
 	case "diff":

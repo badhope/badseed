@@ -161,9 +161,28 @@ type Task struct {
 	ResumePrompt   string       `json:"resume_prompt,omitempty"`
 	Changes        []FileChange `json:"changes,omitempty"`
 	Events         []Event      `json:"events,omitempty"`
+	Subtasks       []Subtask    `json:"subtasks,omitempty"`
+	Runtime        string       `json:"runtime,omitempty"`
+	RuntimeLabel   string       `json:"runtime_label,omitempty"`
+	RemoteRoot     string       `json:"remote_root,omitempty"`
 	CreatedAt      int64        `json:"created_at"`
 	UpdatedAt      int64        `json:"updated_at"`
 	FinishedAt     int64        `json:"finished_at,omitempty"`
+}
+
+// Subtask 是主任务通过 task 工具启动的子智能体任务，用于任务树与多任务面板展示。
+type Subtask struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+	Mode        string `json:"mode"`
+	Model       string `json:"model,omitempty"`
+	ModelName   string `json:"model_name,omitempty"`
+	Status      string `json:"status"`
+	Result      string `json:"result,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Rounds      int    `json:"rounds,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
+	FinishedAt  int64  `json:"finished_at,omitempty"`
 }
 
 type Version struct {
@@ -580,6 +599,11 @@ type SessionDetail struct {
 		Model     string `json:"model,omitempty"`
 		CreatedAt int64  `json:"created_at"`
 	} `json:"messages"`
+}
+
+// RenameSession 重命名一个会话。
+func (c *Client) RenameSession(ctx context.Context, id, title string) error {
+	return c.do(ctx, http.MethodPatch, "/api/sessions/"+url.PathEscape(id), map[string]any{"title": title}, nil)
 }
 
 // GetSessionDetail 读取会话摘要与历史消息。

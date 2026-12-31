@@ -117,6 +117,8 @@ type Project = {
   id: string
   name: string
   dir?: string
+  remote_connection_id?: string
+  remote_root?: string
   threads: number
 }
 
@@ -546,10 +548,19 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
   // 真正生效的“当前工作区目录”：具体项目 id，或空字符串表示主工作区。
   const [activeProjectId, setActiveProjectId] = useState("")
   const [isolated, setIsolated] = useState(false)
+  const [remoteExec, setRemoteExec] = useState(false)
   const [mergeBusy, setMergeBusy] = useState("")
   const [discardBusy, setDiscardBusy] = useState("")
   const [cancelingSubtask, setCancelingSubtask] = useState("")
   const [notice, setNotice] = useState("")
+  // 项目切换后若新项目没有远程绑定，自动退出远程模式，避免提交时才报错。
+  useEffect(() => {
+    if (!remoteExec) return
+    const proj = projects.find((p) => p.id === activeProjectId)
+    if (!proj || !proj.remote_connection_id || !proj.remote_root) setRemoteExec(false)
+  }, [projects, activeProjectId, remoteExec])
+  const activeRemote = projects.find((p) => p.id === activeProjectId && p.remote_connection_id && p.remote_root) || null
+  const activeProjectHasRemote = !!activeRemote
   const [tasks, setTasks] = useState<AgentTask[]>([])
   const [input, setInput] = useState("")
   const [model, setModel] = useState("auto")
@@ -1218,7 +1229,8 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           budget_cost_yuan: Math.max(0, Number(budgetCostYuan) || 0),
           budget_rounds: Math.max(0, parseInt(budgetRounds) || 0),
           budget_seconds: Math.max(0, parseInt(budgetSeconds) || 0),
-          ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}), ...(isolated ? { isolated: true } : {}),
+          ...(sessionId ? { session_id: sessionId } : {}), ...(projectId ? { project_id: projectId } : {}),
+          ...(remoteExec ? { runtime: "remote" } : isolated ? { isolated: true, runtime: "worktree" } : {}),
         }),
       })
       if (!textArg) {
@@ -2712,14 +2724,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                 aria-label="描述工作区任务"
                 onChange={(e) => onInputChange(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={runningTask && !isolated ? "当前任务正在运行，可以等待完成、先停止，或打开「并行」再提交一个独立工作树任务…" : isolated ? "并行模式：同一线程会沿用未合并的独立工作树继续写，完成后可合并到主工作区…" : "描述你想完成的任务，例如：做一个番茄钟网页并验证…（Enter 发送，Shift+Enter 换行）"}
+                placeholder={runningTask && !isolated && !remoteExec ? "当前任务正在运行，可以等待完成、先停止，或打开「并行」再提交一个独立工作树任务…" : remoteExec ? "远程 SSH 模式：在项目绑定的远程目录读写并运行命令，write/exec/pull 每一步都会在任务详情里等你确认…" : isolated ? "并行模式：同一线程会沿用未合并的独立工作树继续写，完成后可合并到主工作区…" : "描述你想完成的任务，例如：做一个番茄钟网页并验证…（Enter 发送，Shift+Enter 换行）"}
                 rows={2}
-                disabled={sending || (!!runningTask && !isolated)}
+                disabled={sending || (!!runningTask && !isolated && !remoteExec)}
               />
               <div className="composer-bar agent-composer-bar">
                 <button type="button" className={`agent-exec-toggle ${mobileExecOpen ? "on" : ""}`} onClick={() => setMobileExecOpen((v) => !v)} aria-expanded={mobileExecOpen} aria-controls="agent-exec-controls" title="展开执行设置：确认方式、模型、角色、推理、目标与并行">
                   <span>{mobileExecOpen ? "收起设置" : "执行设置"}</span>
-                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : offlineTask ? "断网" : budgetActive ? "预算" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
+                  <em>{permissionMode === "plan" ? "只读" : permissionMode === "confirm" ? "确认" : remoteExec ? "远程" : offlineTask ? "断网" : budgetActive ? "预算" : goal ? "目标" : isolated ? "并行" : reasoning !== "auto" ? "推理" : "自动"}</em>
                 </button>
                 <div id="agent-exec-controls" className={`agent-ctl-row ${mobileExecOpen ? "open" : ""}`}>
                   <select className="agent-ctl" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as "auto" | "confirm" | "plan")} title="执行前确认方式" aria-label="执行前确认方式">
@@ -2743,10 +2755,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                   <button type="button" className={`agent-ctl-toggle ${goal ? "on" : ""}`} aria-pressed={goal} aria-label="目标模式" title="目标模式：围绕一个需要持续完成到验收的目标，先拆待办，逐步执行并验证，最多 40 轮，未完成不中途中止" onClick={() => setGoal((v) => !v)}>
                     {goal ? "目标 ✓" : "目标"}
                   </button>
-                  <button type="button" className={`agent-ctl-toggle ${isolated ? "on" : ""}`} aria-pressed={isolated} aria-label="并行工作树执行" title="并行：在独立 Git 工作树中运行，不影响主工作区；同一线程续写会沿用未合并的工作树并保留之前改动，新线程会新建工作树；完成后可合并回主工作区" onClick={() => setIsolated((v) => !v)}>
+                  <button type="button" className={`agent-ctl-toggle ${isolated ? "on" : ""}`} aria-pressed={isolated} aria-label="并行工作树执行" disabled={remoteExec} title="并行：在独立 Git 工作树中运行，不影响主工作区；同一线程续写会沿用未合并的工作树并保留之前改动，新线程会新建工作树；完成后可合并回主工作区" onClick={() => setIsolated((v) => !v)}>
                     {isolated ? "并行 ✓" : "并行"}
                   </button>
-                  <button type="button" className={`agent-ctl-toggle ${offlineTask ? "on" : ""}`} aria-pressed={offlineTask} aria-label="断网严格模式" title="断网严格模式：本次任务的命令与终端在独立网络命名空间中运行，禁止外网与本地端口访问，websearch/webfetch/浏览器 MCP 等联网工具不可用；只收紧不放宽工作区策略" onClick={() => setOfflineTask((v) => !v)}>
+                  <button type="button" className={`agent-ctl-toggle ${remoteExec ? "on" : ""}`} aria-pressed={remoteExec} aria-label="远程 SSH 工作区执行" disabled={!activeProjectHasRemote} title={!activeProjectId ? "远程执行：先选择一个项目，并在远程工作区为它绑定 SSH 连接与远程根目录" : !activeProjectHasRemote ? "当前项目还没有绑定远程工作区；先到项目设置里绑定 SSH 连接与远程根目录" : `远程执行：在 ${activeRemote?.name || "当前项目"} 绑定的远程目录执行；write / exec / pull / push 每一步都必须人工确认，完成后可逐文件复核`} onClick={() => { setRemoteExec((v) => !v); setIsolated(false); setOfflineTask(false) }}>
+                    {remoteExec ? "远程 ✓" : "远程"}
+                  </button>
+                  <button type="button" className={`agent-ctl-toggle ${offlineTask ? "on" : ""}`} aria-pressed={offlineTask} aria-label="断网严格模式" disabled={remoteExec} title="断网严格模式：本次任务的命令与终端在独立网络命名空间中运行，禁止外网与本地端口访问，websearch/webfetch/浏览器 MCP 等联网工具不可用；只收紧不放宽工作区策略" onClick={() => setOfflineTask((v) => !v)}>
                     {offlineTask ? "断网 ✓" : "断网"}
                   </button>
                   <button type="button" className={`agent-ctl-toggle ${budgetOpen || budgetActive ? "on" : ""}`} aria-pressed={budgetOpen} aria-label="任务预算设置" title="任务预算：为本次任务设置 Token、金额（平台计费模型）、轮数与运行时长上限，用完后自动停止并说明原因；0 或留空表示不限" onClick={() => setBudgetOpen((v) => !v)}>
@@ -2762,13 +2777,13 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     <span className="small muted">0 或留空 = 不限。Token 含主任务与子智能体；金额仅对平台计费模型生效，自带 Key 按你自己的账单结算。</span>
                   </div>
                 )}
-                {runningTask && !isolated ? (
+                {runningTask && !isolated && !remoteExec ? (
                   <button className="chip send" onClick={() => void cancelTask(runningTask.id)} title="停止任务"><IconStop /></button>
                 ) : (
                   <button className="chip send" onClick={() => void send()} disabled={!input.trim() || sending} title={isolated ? "在独立工作树中发送并行任务" : "发送任务"}><IconSend /></button>
                 )}
               </div>
-              <div className="small muted agent-underbar">Enter 发送 · @ 引用文件 · $ 调用技能 · / 快捷指令 · 目标 = 持续到验收 · 并行 = 独立工作树 · 断网 = 禁用联网工具与网络</div>
+              <div className="small muted agent-underbar">Enter 发送 · @ 引用文件 · $ 调用技能 · / 快捷指令 · 目标 = 持续到验收 · 并行 = 独立工作树 · 远程 = SSH 工作区并逐次审批 · 断网 = 禁用联网工具与网络</div>
             </div>
             {notice && <div className="agent-notice">{notice}</div>}
             {err && <div className="error-bar" role="alert">{err}</div>}

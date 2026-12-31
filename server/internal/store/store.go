@@ -165,6 +165,9 @@ func Open(dataDir string) (*Store, error) {
 	if err := s.migrateAgent(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateCloud(); err != nil {
+		return nil, err
+	}
 	if err := s.migrateWorkflows(); err != nil {
 		return nil, err
 	}

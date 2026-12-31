@@ -1,15 +1,15 @@
 {
   "generated_at": "",
   "mode": "deterministic",
-  "version": "1.28.0",
-  "total": 9,
-  "passed": 9,
+  "version": "1.44.0",
+  "total": 13,
+  "passed": 13,
   "failed": 0,
   "pass_rate": 1,
-  "tool_calls_total": 8,
-  "tool_success_total": 6,
-  "tool_success_rate": 0.75,
-  "avg_rounds": 2,
+  "tool_calls_total": 20,
+  "tool_success_total": 18,
+  "tool_success_rate": 0.9,
+  "avg_rounds": 2.67,
   "failure_reasons": {},
   "tool_failure_reasons": {
     "bash:error": 1,
@@ -95,6 +95,50 @@
       "rounds": 0,
       "tool_calls": 0,
       "tool_success": 0,
+      "duration_ms": 0
+    },
+    {
+      "id": "repo_bugfix",
+      "name": "真实仓库：修复 bug",
+      "category": "repo",
+      "passed": true,
+      "status": "done",
+      "rounds": 3,
+      "tool_calls": 2,
+      "tool_success": 2,
+      "duration_ms": 0
+    },
+    {
+      "id": "repo_add_test",
+      "name": "真实仓库：补充测试",
+      "category": "repo",
+      "passed": true,
+      "status": "done",
+      "rounds": 3,
+      "tool_calls": 2,
+      "tool_success": 2,
+      "duration_ms": 0
+    },
+    {
+      "id": "repo_split_file",
+      "name": "真实仓库：拆分文件",
+      "category": "repo",
+      "passed": true,
+      "status": "done",
+      "rounds": 5,
+      "tool_calls": 4,
+      "tool_success": 4,
+      "duration_ms": 0
+    },
+    {
+      "id": "repo_rename_symbol",
+      "name": "真实仓库：跨文件重命名",
+      "category": "repo",
+      "passed": true,
+      "status": "done",
+      "rounds": 5,
+      "tool_calls": 4,
+      "tool_success": 4,
       "duration_ms": 0
     },
     {
