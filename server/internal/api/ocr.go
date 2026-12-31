@@ -173,7 +173,6 @@ func (a *API) handleOCR(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	// 额度：平台模型与对话共用每日免费条数；用户自带模型不占平台额度。
-	releaseQuota := func() {}
 	paying := false
 	if own == nil {
 		rel, pay, qmsg := a.reservePlatformQuota(u, a.quoteHoldMicro(m.ID, 800))
@@ -181,8 +180,8 @@ func (a *API) handleOCR(w http.ResponseWriter, r *http.Request, u store.User) {
 			writeErr(w, 429, qmsg)
 			return
 		}
-		releaseQuota, paying = rel, pay
-		defer releaseQuota()
+		paying = pay
+		defer rel()
 	}
 	data, err := os.ReadFile(filepath.Join(a.cfg.DataDir, "files", f.RelPath))
 	if err != nil {

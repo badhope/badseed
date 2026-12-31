@@ -73,7 +73,7 @@ func GitGraph(root string, limit, offset int) ([]GitGraphCommit, bool, error) {
 	}
 	args := []string{"log", "--all", "--topo-order", "--date=short",
 		"--pretty=format:%H%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D%x1e",
-		"--skip=" + strconv.Itoa(offset), "-n", strconv.Itoa(limit+1)}
+		"--skip=" + strconv.Itoa(offset), "-n", strconv.Itoa(limit + 1)}
 	res := GitRun(context.Background(), root, 25*time.Second, args...)
 	if res.ExitCode != 0 {
 		out := strings.ToLower(res.Output)
@@ -99,9 +99,7 @@ func GitGraph(root string, limit, offset int) ([]GitGraphCommit, bool, error) {
 			short = short[:7]
 		}
 		commit := GitGraphCommit{Hash: hash, Short: short, Author: strings.TrimSpace(parts[2]), Date: strings.TrimSpace(parts[3]), Subject: strings.TrimSpace(parts[4])}
-		for _, p := range strings.Fields(parts[1]) {
-			commit.Parents = append(commit.Parents, p)
-		}
+		commit.Parents = append(commit.Parents, strings.Fields(parts[1])...)
 		if len(parts) >= 6 && strings.TrimSpace(parts[5]) != "" {
 			for _, dec := range strings.Split(parts[5], ",") {
 				dec = strings.TrimSpace(dec)

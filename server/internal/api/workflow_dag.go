@@ -488,7 +488,7 @@ func compileWorkflowSchema(raw string) (*jsonschema.Resolved, error) {
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
-		return nil, fmt.Errorf("Schema 校验失败：%v", err)
+		return nil, fmt.Errorf("校验 Schema 失败：%v", err)
 	}
 	return resolved, nil
 }

@@ -52,10 +52,10 @@ func (a *API) handleAgentTaskStream(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	var notify <-chan struct{}
-	cancelSub := func() {}
 	if a.agentBus != nil {
-		notify, cancelSub = a.agentBus.subscribe(id)
-		defer cancelSub()
+		sub, cancel := a.agentBus.subscribe(id)
+		notify = sub
+		defer cancel()
 	}
 	// flush 节流到最多约 12 次/秒：收到任意变更通知后在下个 80ms 窗口刷新完整快照；
 	// fallback 每秒兜底一次，覆盖文件系统快照等未走通知钩子的变化。

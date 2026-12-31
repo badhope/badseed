@@ -2,10 +2,14 @@ package store
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Share struct {
@@ -14,7 +18,7 @@ type Share struct {
 	UserID    int64  `json:"-"`
 	CreatedAt int64  `json:"created_at"`
 	ExpiresAt int64  `json:"expires_at"`
-	Password  string `json:"-"` // sha256 哈希
+	Password  string `json:"-"` // bcrypt 哈希；历史数据可能仍是 SHA-256
 }
 
 type QuickCommand struct {
@@ -48,12 +52,50 @@ CREATE INDEX IF NOT EXISTS idx_commands_user ON quick_commands(user_id, id DESC)
 	return nil
 }
 
-func HashSharePassword(pwd string) string {
+// HashSharePassword 用 bcrypt 生成分享密码哈希，空密码表示不需要密码。
+func HashSharePassword(pwd string) (string, error) {
 	if pwd == "" {
-		return ""
+		return "", nil
 	}
+	b, err := bcrypt.GenerateFromPassword([]byte(pwd), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// legacySharePasswordHash 保留旧版 SHA-256 校验，用于登录时平滑升级历史分享。
+func legacySharePasswordHash(pwd string) string {
 	sum := sha256.Sum256([]byte("badseed-share:" + pwd))
 	return hex.EncodeToString(sum[:])
+}
+
+func isLegacyShareHash(hash string) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
+}
+
+// VerifySharePassword 校验分享密码；旧 SHA-256 哈希验证通过后会透明升级为 bcrypt。
+func (s *Store) VerifySharePassword(id, hash, pwd string) bool {
+	if hash == "" {
+		return true
+	}
+	if strings.HasPrefix(hash, "$2") {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pwd)) == nil
+	}
+	if !isLegacyShareHash(hash) {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(legacySharePasswordHash(pwd)), []byte(hash)) != 1 {
+		return false
+	}
+	if newHash, err := HashSharePassword(pwd); err == nil {
+		_, _ = s.db.Exec(`UPDATE shares SET password_hash=? WHERE id=?`, newHash, id)
+	}
+	return true
 }
 
 // CreateShare 创建或更新分享：ttlHours=0 表示永久，password 为空表示不需要密码。
@@ -66,9 +108,12 @@ func (s *Store) CreateShare(userID int64, sessionID string, ttlHours int, passwo
 		}
 		exp = now + int64(ttlHours)*3600
 	}
-	hash := HashSharePassword(password)
+	hash, err := HashSharePassword(password)
+	if err != nil {
+		return Share{}, err
+	}
 	var sh Share
-	err := s.db.QueryRow(`SELECT id, session_id, user_id, created_at, expires_at, password_hash FROM shares WHERE session_id=? AND user_id=? AND revoked=0 AND (expires_at=0 OR expires_at>?) ORDER BY created_at DESC LIMIT 1`, sessionID, userID, now).
+	err = s.db.QueryRow(`SELECT id, session_id, user_id, created_at, expires_at, password_hash FROM shares WHERE session_id=? AND user_id=? AND revoked=0 AND (expires_at=0 OR expires_at>?) ORDER BY created_at DESC LIMIT 1`, sessionID, userID, now).
 		Scan(&sh.ID, &sh.SessionID, &sh.UserID, &sh.CreatedAt, &sh.ExpiresAt, &sh.Password)
 	if err == nil {
 		if _, e := s.db.Exec(`UPDATE shares SET expires_at=?, password_hash=? WHERE id=?`, exp, hash, sh.ID); e != nil {
@@ -143,7 +188,9 @@ func (s *Store) MessagesBySessionPublic(sessionID string) ([]Message, error) {
 func (s *Store) AddCommand(userID int64, title, content, example string, enabled bool) (QuickCommand, error) {
 	now := time.Now().Unix()
 	en := 1
-	if !enabled { en = 0 }
+	if !enabled {
+		en = 0
+	}
 	// 同名指令视为更新，避免 / 菜单里重复出现
 	var oldID int64
 	if err := s.db.QueryRow(`SELECT id FROM quick_commands WHERE user_id=? AND title=?`, userID, title).Scan(&oldID); err == nil {
@@ -185,7 +232,9 @@ func (s *Store) UpdateCommand(userID, id int64, title, content, example string, 
 		return errors.New("已有同名指令，换个名称")
 	}
 	en := 1
-	if !enabled { en = 0 }
+	if !enabled {
+		en = 0
+	}
 	res, err := s.db.Exec(`UPDATE quick_commands SET title=?, content=?, example=?, enabled=? WHERE id=? AND user_id=?`, title, content, example, en, id, userID)
 	if err != nil {
 		return err
@@ -199,7 +248,9 @@ func (s *Store) UpdateCommand(userID, id int64, title, content, example string, 
 // ReorderCommands 按给定 id 顺序写入 sort_order；只更新属于该用户的指令。
 func (s *Store) ReorderCommands(userID int64, ids []int64) error {
 	tx, err := s.db.Begin()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
 	for i, id := range ids {
 		if _, err := tx.Exec(`UPDATE quick_commands SET sort_order=? WHERE id=? AND user_id=?`, i, id, userID); err != nil {

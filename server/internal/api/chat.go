@@ -211,16 +211,14 @@ func (a *API) handleChat(w http.ResponseWriter, r *http.Request, u store.User) {
 	// 额度：用平台模型时，免费版每天 N 条；超出后若有余额按量扣，没余额就拦。自带模型不占额度。
 	// 通过 reservePlatformQuota 原子占用在途名额，避免并发请求绕过每日免费条数或同时打爆预算。
 	paying := false
-	releaseQuota := func() {}
 	if ownModel == nil {
 		rel, pay, msg := a.reservePlatformQuota(u, a.quoteHoldMicro(chosen.ID, estTokens(in.Message)))
 		if msg != "" {
 			writeErr(w, 429, msg)
 			return
 		}
-		releaseQuota = rel
 		paying = pay
-		defer releaseQuota()
+		defer rel()
 	}
 
 	sess, err := a.sessionFor(u, in.SessionID)

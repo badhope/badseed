@@ -18,7 +18,8 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/mattn/go-runewidth v0.0.16
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/pkg/sftp v1.13.7
+	github.com/pkg/sftp v1.13.13
+	github.com/pmezard/go-difflib v1.0.0
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/sabhiram/go-gitignore v0.0.0-20210923224102-525f6e181f06
@@ -37,6 +38,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.49.0
+	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.65.0
 	golang.org/x/time v0.16.0
 	gopkg.in/yaml.v3 v3.0.1

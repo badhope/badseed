@@ -13,9 +13,10 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 
 	"badseed.local/internal/agentplugin"
 	"badseed.local/internal/safehttp"
@@ -305,51 +306,32 @@ func verifyPluginPackageSignature(data []byte, signature, publicKey string) (boo
 	return true, nil
 }
 
-func versionParts(raw string) ([3]int, error) {
-	var out [3]int
-	s := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(raw), "v"))
+func normalizeSemver(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
 	if s == "" {
-		return out, errors.New("版本号为空")
+		return "", errors.New("版本号为空")
 	}
-	parts := strings.SplitN(s, ".", 3)
-	if len(parts) != 3 {
-		return out, errors.New("版本号需要 x.y.z 三段式")
+	if !strings.HasPrefix(s, "v") {
+		s = "v" + s
 	}
-	for i := 0; i < 3; i++ {
-		p := parts[i]
-		if i == 2 {
-			if idx := strings.IndexAny(p, "-+"); idx >= 0 {
-				p = p[:idx]
-			}
-		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, errors.New("版本号需要数字")
-		}
-		out[i] = n
+	c := semver.Canonical(s)
+	if c == "" {
+		return "", errors.New("版本号需要符合语义化版本（如 1.2.3 或 v1.2.3-beta.1）")
 	}
-	return out, nil
+	return c, nil
 }
 
 func compareVersions(a, b string) int {
-	pa, ea := versionParts(a)
-	pb, eb := versionParts(b)
+	va, ea := normalizeSemver(a)
+	vb, eb := normalizeSemver(b)
 	if ea != nil || eb != nil {
 		return strings.Compare(strings.TrimSpace(a), strings.TrimSpace(b))
 	}
-	for i := 0; i < 3; i++ {
-		if pa[i] < pb[i] {
-			return -1
-		}
-		if pa[i] > pb[i] {
-			return 1
-		}
-	}
-	return 0
+	return semver.Compare(va, vb)
 }
 
 // parseVersion 解析 compatible_version 约束，如 >=1.16.0 / =1.16.0 / 1.16.0。
-func parseVersion(raw string, constraint bool) ([3]int, error) {
+func parseVersion(raw string, constraint bool) (string, error) {
 	s := strings.TrimSpace(raw)
 	op := ""
 	for _, candidate := range []string{">=", "<=", ">", "<", "="} {
@@ -360,9 +342,9 @@ func parseVersion(raw string, constraint bool) ([3]int, error) {
 		}
 	}
 	if op != "" && !constraint {
-		return [3]int{}, errors.New("版本号不应带比较符号")
+		return "", errors.New("版本号不应带比较符号")
 	}
-	return versionParts(s)
+	return normalizeSemver(s)
 }
 
 func pluginCompatible(constraint, current string) (bool, string) {
@@ -382,7 +364,15 @@ func pluginCompatible(constraint, current string) (bool, string) {
 	if op == "" {
 		op = ">="
 	}
-	cmp := compareVersions(current, v)
+	target, err := normalizeSemver(v)
+	if err != nil {
+		return false, fmt.Sprintf("版本约束不合法：%s", constraint)
+	}
+	cur, err := normalizeSemver(current)
+	if err != nil {
+		return false, fmt.Sprintf("当前版本号不合法：%s", current)
+	}
+	cmp := semver.Compare(cur, target)
 	ok := false
 	switch op {
 	case ">=":

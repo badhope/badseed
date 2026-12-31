@@ -276,10 +276,10 @@ func parseRosterXLSX(data []byte) ([]store.ExamRosterStudent, error) {
 	}
 	raw, ok := readZip(sheetName)
 	if !ok && sheetName != "" {
-		return nil, errors.New("Excel 里没有工作表")
+		return nil, errors.New("上传的 Excel 里没有工作表")
 	}
 	if !ok {
-		return nil, errors.New("Excel 里没有工作表")
+		return nil, errors.New("上传的 Excel 里没有工作表")
 	}
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	var rows [][]string
@@ -312,7 +312,7 @@ func parseRosterXLSX(data []byte) ([]store.ExamRosterStudent, error) {
 			break
 		}
 		if err != nil {
-			return nil, errors.New("Excel 文件内容损坏")
+			return nil, errors.New("上传的 Excel 文件内容损坏")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:

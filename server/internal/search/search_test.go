@@ -112,7 +112,7 @@ func TestSearxAndBochaSearch(t *testing.T) {
 			_, _ = w.Write([]byte(`{"results":[{"title":"结果一","url":"https://a.example","content":"摘要"},{"title":"","url":"https://b.example"},{"title":"无链接","url":""}]}`))
 		case "/v1/web-search":
 			if r.Header.Get("Authorization") != "Bearer test-key" {
-				http.Error(w, "unauthorized", 401)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
 			_, _ = w.Write([]byte(`{"data":{"webPages":{"value":[{"name":"博查一","url":"https://c.example","snippet":"片段"},{"name":"博查二","url":"https://d.example","summary":"总结","snippet":"片段"}]}}}`))

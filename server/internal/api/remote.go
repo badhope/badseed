@@ -107,7 +107,7 @@ func validateRemoteInput(in *remoteConnInput, creating bool) error {
 		switch in.Runtime {
 		case "docker":
 			if !dockerTargetRe.MatchString(in.RuntimeTarget) {
-				return errors.New("Docker 容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
+				return errors.New("容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
 			}
 			ep, err := remote.NormalizeDockerEndpoint(in.LocalEndpoint)
 			if err != nil {
@@ -195,7 +195,7 @@ func validateRemoteInput(in *remoteConnInput, creating bool) error {
 		in.RuntimeTarget = ""
 	case "docker":
 		if !dockerTargetRe.MatchString(in.RuntimeTarget) {
-			return errors.New("Docker 容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
+			return errors.New("容器名不能为空，只能包含字母、数字、点、下划线和连字符（最多 128 字符）")
 		}
 	case "wsl":
 		if in.RuntimeTarget == "" || len([]rune(in.RuntimeTarget)) > 64 || strings.ContainsAny(in.RuntimeTarget, "\x00\r\n") {

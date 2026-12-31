@@ -1,7 +1,7 @@
 package workspace
 
 import (
-	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/pmezard/go-difflib/difflib"
 )
 
 // 任务改动的行内差异与逐块还原。
@@ -74,7 +76,7 @@ func hunkKey(h diffHunk) string {
 	for _, op := range h.Ops {
 		fmt.Fprintf(&b, "%c%d:%s\n", op.kind, len(op.text), op.text)
 	}
-	sum := sha1.Sum([]byte(b.String()))
+	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -406,7 +408,7 @@ func formatHunkHeader(h diffHunk) string {
 func lineDiffOps(a, b []string) []diffOp {
 	m, n := len(a), len(b)
 	ops := make([]diffOp, 0, m+n)
-	// 超大文件退回整段替换，避免 DP 内存膨胀；仍然能显示差异并逐块还原（整个文件为一块）。
+	// 超大文件退回整段替换，避免差异匹配内存/耗时膨胀；仍然能显示差异并逐块还原（整个文件为一块）。
 	if m*n > 4_000_000 {
 		for _, s := range a {
 			ops = append(ops, diffOp{kind: '-', text: s})
@@ -416,40 +418,29 @@ func lineDiffOps(a, b []string) []diffOp {
 		}
 		return ops
 	}
-	dp := make([][]int32, m+1)
-	for i := range dp {
-		dp[i] = make([]int32, n+1)
-	}
-	for i := m - 1; i >= 0; i-- {
-		for j := n - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
+	matcher := difflib.NewMatcherWithJunk(a, b, false, nil)
+	for _, oc := range matcher.GetOpCodes() {
+		switch oc.Tag {
+		case 'e':
+			for k := oc.I1; k < oc.I2; k++ {
+				ops = append(ops, diffOp{kind: ' ', text: a[k]})
+			}
+		case 'd':
+			for k := oc.I1; k < oc.I2; k++ {
+				ops = append(ops, diffOp{kind: '-', text: a[k]})
+			}
+		case 'i':
+			for k := oc.J1; k < oc.J2; k++ {
+				ops = append(ops, diffOp{kind: '+', text: b[k]})
+			}
+		case 'r':
+			for k := oc.I1; k < oc.I2; k++ {
+				ops = append(ops, diffOp{kind: '-', text: a[k]})
+			}
+			for k := oc.J1; k < oc.J2; k++ {
+				ops = append(ops, diffOp{kind: '+', text: b[k]})
 			}
 		}
-	}
-	i, j := 0, 0
-	for i < m && j < n {
-		if a[i] == b[j] {
-			ops = append(ops, diffOp{kind: ' ', text: a[i]})
-			i++
-			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
-			ops = append(ops, diffOp{kind: '-', text: a[i]})
-			i++
-		} else {
-			ops = append(ops, diffOp{kind: '+', text: b[j]})
-			j++
-		}
-	}
-	for ; i < m; i++ {
-		ops = append(ops, diffOp{kind: '-', text: a[i]})
-	}
-	for ; j < n; j++ {
-		ops = append(ops, diffOp{kind: '+', text: b[j]})
 	}
 	return ops
 }

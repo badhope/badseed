@@ -64,7 +64,7 @@ func (s *Store) DeleteWorkflowTriggerEvent(id int64) error {
 func (s *Store) FindWorkflowByWebhookToken(token string) (Workflow, error) {
 	w, err := scanWorkflow(s.db.QueryRow(`SELECT `+workflowCols+` FROM workflows WHERE webhook_token=? AND webhook_enabled=1 AND webhook_token!='' LIMIT 1`, token))
 	if err != nil {
-		return w, errors.New("Webhook 未启用或地址无效")
+		return w, errors.New("该 Webhook 未启用或地址无效")
 	}
 	return w, nil
 }

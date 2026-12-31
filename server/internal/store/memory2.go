@@ -448,16 +448,8 @@ func (s *Store) MemoryDuplicateGroups(userID int64, projectID string) []MemoryDu
 	for i := range parent {
 		parent[i] = i
 	}
-	var find func(int) int
-	find = func(x int) int {
-		for parent[x] != x {
-			parent[x] = parent[parent[x]]
-			x = parent[x]
-		}
-		return x
-	}
 	union := func(a, b int) {
-		ra, rb := find(a), find(b)
+		ra, rb := memoryFindRoot(parent, a), memoryFindRoot(parent, b)
 		if ra == rb {
 			return
 		}
@@ -512,7 +504,7 @@ func (s *Store) MemoryDuplicateGroups(userID int64, projectID string) []MemoryDu
 	}
 	groups := map[int][]int{}
 	for i := range items {
-		r := find(i)
+		r := memoryFindRoot(parent, i)
 		groups[r] = append(groups[r], i)
 	}
 	out := []MemoryDuplicateGroup{}
@@ -738,4 +730,13 @@ func (s *Store) MemoryForPromptWithQueryScoped(userID int64, query, projectID st
 		}
 	}
 	return b.String(), nil
+}
+
+// memoryFindRoot 带路径压缩的并查集查找，用于记忆候选合并聚类。
+func memoryFindRoot(parent []int, x int) int {
+	for parent[x] != x {
+		parent[x] = parent[parent[x]]
+		x = parent[x]
+	}
+	return x
 }

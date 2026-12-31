@@ -206,35 +206,6 @@ func (w *acpTestWire) drainNotes() []map[string]any {
 	}
 }
 
-func (w *acpTestWire) waitNoteUpdate(pred func(m map[string]any, update map[string]any) bool, timeout time.Duration) map[string]any {
-	w.t.Helper()
-	deadline := time.After(timeout)
-	for {
-		select {
-		case m := <-w.notes:
-			params, _ := m["params"].(map[string]any)
-			update, _ := params["update"].(map[string]any)
-			if pred(m, update) {
-				return m
-			}
-		case <-deadline:
-			w.t.Fatalf("等待匹配的 session/update 超时")
-			return nil
-		}
-	}
-}
-
-func (w *acpTestWire) waitReq(timeout time.Duration) map[string]any {
-	w.t.Helper()
-	select {
-	case m := <-w.reqs:
-		return m
-	case <-time.After(timeout):
-		w.t.Fatalf("等待客户端请求超时")
-		return nil
-	}
-}
-
 func initializeACP(t *testing.T, w *acpTestWire) map[string]any {
 	t.Helper()
 	return resultOf(t, w.call(t, "initialize", map[string]any{

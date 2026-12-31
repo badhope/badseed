@@ -34,21 +34,6 @@ type turnState struct {
 	sendErr   error
 }
 
-func (t *turnState) noteSendErr(err error, cancel context.CancelFunc) {
-	if err == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.sendErr == nil {
-		t.sendErr = err
-	}
-	t.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-// Prompt 把 ACP 提示词与编辑器上下文送入 Badseed 智能体任务，并将 SSE 快照映射为 session/update。
 func (a *agent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.PromptResponse, error) {
 	s := a.getSession(string(params.SessionId))
 	if s == nil {
@@ -473,6 +458,3 @@ func clipRunes(s string, max int) string {
 	r := []rune(s)
 	return string(r[:max-1]) + "…"
 }
-
-// isTerminalTask 供测试/外部诊断复用内部状态判定。
-func isTerminalTask(t sdk.Task) bool { return isTerminal(t.Status) }

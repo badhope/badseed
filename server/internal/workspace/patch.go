@@ -292,7 +292,7 @@ func parsePatch(patch string) ([]patchOp, error) {
 			cur = &patchOp{kind: "delete", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Delete File: "))}
 		case strings.HasPrefix(line, "*** Move to: "):
 			if cur == nil || cur.kind != "update" {
-				return nil, errors.New("Move to 只能跟在 Update File 后面")
+				return nil, errors.New("“Move to”只能跟在“Update File”后面")
 			}
 			flushHunk()
 			cur.moveTo = strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
@@ -359,7 +359,7 @@ func parsePatch(patch string) ([]patchOp, error) {
 			return nil, errors.New("补丁里的文件路径不能为空")
 		}
 		if op.kind == "update" && len(op.hunks) == 0 && op.moveTo == "" {
-			return nil, fmt.Errorf("Update File %s 没有 @@ 修改片段", op.path)
+			return nil, fmt.Errorf("“Update File” %s 没有 @@ 修改片段", op.path)
 		}
 	}
 	return ops, nil

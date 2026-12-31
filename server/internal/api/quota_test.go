@@ -14,6 +14,7 @@ func newQuotaTestAPI(t *testing.T, freeDaily int) (*API, *store.Store, store.Use
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	t.Cleanup(func() { _ = st.Close() })
 	u, err := st.UpsertUser("quota@test.local")
 	if err != nil {
 		t.Fatalf("upsert user: %v", err)

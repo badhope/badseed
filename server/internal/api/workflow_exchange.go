@@ -136,7 +136,7 @@ func workflowSchemaRawFromValue(v any) (string, error) {
 	}
 	normalized := normalizeWorkflowAny(v)
 	if _, ok := normalized.(map[string]any); !ok {
-		return "", errors.New("Schema 需为 JSON 对象或 JSON 字符串")
+		return "", errors.New("参数 Schema 需为 JSON 对象或 JSON 字符串")
 	}
 	b, err := json.Marshal(normalized)
 	if err != nil {

@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -965,14 +963,6 @@ func runTerminalTool(ctx context.Context, root, action string, args map[string]a
 	}
 }
 
-var (
-	webDropRe  = regexp.MustCompile(`(?is)<(script|style|noscript|svg|template)[^>]*>.*?</(script|style|noscript|svg|template)>`)
-	webTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-	webTagRe   = regexp.MustCompile(`(?s)<[^>]+>`)
-	webSpaceRe = regexp.MustCompile(`[ \t\f\v\x{00a0}]+`)
-	webBlankRe = regexp.MustCompile(`\n\s*\n+`)
-)
-
 // fetchPublicPage 用带 SSRF 防护的客户端抓取公网页面，并把 HTML 粗略转成可读正文。
 func fetchPublicPage(ctx context.Context, rawURL string) (text, title string, err error) {
 	rawURL = strings.TrimSpace(rawURL)
@@ -1006,19 +996,9 @@ func fetchPublicPage(ctx context.Context, rawURL string) (text, title string, er
 	}
 	raw := string(body)
 	if strings.Contains(ct, "html") || strings.Contains(strings.ToLower(raw[:minInt(len(raw), 512)]), "<html") || strings.Contains(strings.ToLower(raw[:minInt(len(raw), 512)]), "<!doctype") {
-		if m := webTitleRe.FindStringSubmatch(raw); len(m) > 1 {
-			title = strings.TrimSpace(webSpaceRe.ReplaceAllString(html.UnescapeString(webTagRe.ReplaceAllString(m[1], "")), " "))
-		}
-		raw = webDropRe.ReplaceAllString(raw, " ")
-		raw = webTitleRe.ReplaceAllString(raw, " ")
-		raw = webTagRe.ReplaceAllString(raw, "\n")
-		raw = html.UnescapeString(raw)
+		raw, title = htmlToText(raw)
 	}
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	raw = strings.ReplaceAll(raw, "\r", "\n")
-	raw = webSpaceRe.ReplaceAllString(raw, " ")
-	raw = webBlankRe.ReplaceAllString(raw, "\n\n")
-	raw = strings.TrimSpace(raw)
+	raw = normalizeHTMLText(raw)
 	if raw == "" {
 		return "", title, errors.New("页面没有可读文本")
 	}

@@ -5,14 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -108,9 +106,6 @@ func cleanUploadName(raw string) string {
 	return name
 }
 
-var htmlScriptStyleRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
-var htmlTagRe = regexp.MustCompile(`(?s)<[^>]+>`)
-
 // fallbackExtractText 在文档服务不可用时尽量保留纯文本与网页正文，保证资料库仍可检索。
 func fallbackExtractText(name string, data []byte) string {
 	if !utf8.Valid(data) {
@@ -119,18 +114,17 @@ func fallbackExtractText(name string, data []byte) string {
 	raw := string(data)
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".html", ".htm":
-		raw = htmlScriptStyleRe.ReplaceAllString(raw, " ")
-		raw = htmlTagRe.ReplaceAllString(raw, "\n")
-		raw = html.UnescapeString(raw)
-		lines := strings.Split(raw, "\n")
-		out := make([]string, 0, len(lines))
-		for _, ln := range lines {
-			ln = strings.TrimSpace(strings.Join(strings.Fields(ln), " "))
-			if ln != "" {
-				out = append(out, ln)
+		body, title := htmlToText(raw)
+		lines := make([]string, 0, 8)
+		if title != "" {
+			lines = append(lines, title)
+		}
+		for _, ln := range strings.Split(body, "\n") {
+			if ln = strings.TrimSpace(ln); ln != "" {
+				lines = append(lines, ln)
 			}
 		}
-		return strings.TrimSpace(strings.Join(out, "\n"))
+		return strings.Join(lines, "\n")
 	case ".csv", ".txt", ".md", ".json", ".log":
 		return strings.TrimSpace(raw)
 	}

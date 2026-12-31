@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,7 +62,7 @@ func (a *API) handleGetShare(w http.ResponseWriter, r *http.Request) {
 		if pwd == "" {
 			pwd = strings.TrimSpace(r.Header.Get("X-Share-Password"))
 		}
-		if subtle.ConstantTimeCompare([]byte(store.HashSharePassword(pwd)), []byte(sh.Password)) != 1 {
+		if !a.st.VerifySharePassword(sh.ID, sh.Password, pwd) {
 			writeJSON(w, 401, map[string]any{"error": "该分享需要访问密码", "need_password": true})
 			return
 		}
@@ -125,7 +124,9 @@ func (a *API) handleAddCommand(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	enabled := true
-	if in.Enabled != nil { enabled = *in.Enabled }
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
 	c, err := a.st.AddCommand(u.ID, in.Title, in.Content, in.Example, enabled)
 	if err != nil {
 		writeErr(w, 500, "保存失败")
@@ -170,7 +171,9 @@ func (a *API) handleUpdateCommand(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	enabled := true
-	if in.Enabled != nil { enabled = *in.Enabled }
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
 	if err := a.st.UpdateCommand(u.ID, id, in.Title, in.Content, in.Example, enabled); err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -185,7 +188,9 @@ func (a *API) handleDeleteCommand(w http.ResponseWriter, r *http.Request, u stor
 }
 
 func (a *API) handleReorderCommands(w http.ResponseWriter, r *http.Request, u store.User) {
-	var in struct { IDs []int64 `json:"ids"` }
+	var in struct {
+		IDs []int64 `json:"ids"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return

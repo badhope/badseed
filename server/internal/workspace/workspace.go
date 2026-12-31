@@ -463,7 +463,7 @@ func Glob(root, pattern string, limit int) ([]string, error) {
 	}
 	for _, seg := range strings.Split(pattern, "/") {
 		if seg == ".." {
-			return nil, errors.New("pattern 必须是工作区内的相对路径，不能包含 ..")
+			return nil, errors.New("pattern 必须是工作区内的相对路径，不能包含上级目录（..）")
 		}
 	}
 	if !strings.Contains(pattern, "/") {

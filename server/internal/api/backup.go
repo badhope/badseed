@@ -174,7 +174,7 @@ func (a *API) handleDeleteAccount(w http.ResponseWriter, r *http.Request, u stor
 	// 注销要把数据目录一起收走：附件、工作区（代码、终端日志、快照）都不留。
 	_ = os.RemoveAll(filepath.Join(a.cfg.DataDir, "files", fmtInt(u.ID)))
 	_ = os.RemoveAll(workspace.Root(a.cfg.DataDir, u.ID))
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(0, 0)})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

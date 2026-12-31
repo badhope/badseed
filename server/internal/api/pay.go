@@ -121,9 +121,7 @@ func parseYuanMicro(raw string) (int64, bool) {
 	if s == "" || strings.HasPrefix(s, "-") {
 		return 0, false
 	}
-	if strings.HasPrefix(s, "+") {
-		s = s[1:]
-	}
+	s = strings.TrimPrefix(s, "+")
 	if s == "" {
 		return 0, false
 	}

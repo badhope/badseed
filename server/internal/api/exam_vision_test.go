@@ -141,10 +141,9 @@ func TestExamVisionSkewDetectionAndCorrection(t *testing.T) {
 		t.Fatalf("expected Corrected=true, got %+v", pq)
 	}
 	dec, _ := jpeg.Decode(bytes.NewReader(out))
-	remaining := estimateExamSkew(examGray(toRGBA(dec)), dec.Bounds().Dx(), dec.Bounds().Dy())
 	// 校正后残余倾斜应明显变小
 	decRGBA := scaleToMaxSide(toRGBA(dec), 480)
-	remaining = estimateExamSkew(examGray(decRGBA), decRGBA.Rect.Dx(), decRGBA.Rect.Dy())
+	remaining := estimateExamSkew(examGray(decRGBA), decRGBA.Rect.Dx(), decRGBA.Rect.Dy())
 	if math.Abs(remaining) > 2.0 {
 		t.Fatalf("skew not corrected, remaining %.2f (before %.2f)", remaining, q.Skew)
 	}

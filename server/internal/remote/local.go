@@ -26,11 +26,11 @@ func NormalizeDockerEndpoint(raw string) (string, error) {
 		return DefaultDockerEndpoint, nil
 	}
 	if len(raw) > 512 || strings.ContainsAny(raw, "\x00\r\n") {
-		return "", errors.New("Docker Engine 地址不合法")
+		return "", errors.New("本机 Docker Engine 地址不合法")
 	}
 	pu, err := url.Parse(raw)
 	if err != nil || pu.Scheme == "" {
-		return "", errors.New("Docker Engine 地址需形如 unix:///var/run/docker.sock 或 tcp://127.0.0.1:2375")
+		return "", errors.New("本机 Docker Engine 地址需形如 unix:///var/run/docker.sock 或 tcp://127.0.0.1:2375")
 	}
 	switch strings.ToLower(pu.Scheme) {
 	case "unix":
@@ -52,11 +52,11 @@ func NormalizeDockerEndpoint(raw string) (string, error) {
 		}
 		port, err := strconv.Atoi(pu.Port())
 		if err != nil || port < 1 || port > 65535 {
-			return "", errors.New("Docker Engine 端口需要在 1-65535 之间")
+			return "", errors.New("本机 Docker Engine 端口需要在 1-65535 之间")
 		}
 		return "tcp://" + net.JoinHostPort(host, strconv.Itoa(port)), nil
 	default:
-		return "", errors.New("Docker Engine 地址只支持 unix:///... 或 tcp://127.0.0.1:2375")
+		return "", errors.New("本机 Docker Engine 地址只支持 unix:///... 或 tcp://127.0.0.1:2375")
 	}
 }
 

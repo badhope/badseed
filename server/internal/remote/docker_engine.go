@@ -121,7 +121,7 @@ func (c *Client) dockerVerify(ctx context.Context) error {
 		APIVersion string `json:"ApiVersion"`
 	}
 	if err := json.Unmarshal(raw, &ver); err != nil {
-		return errors.New("Docker Engine /version 返回格式异常")
+		return errors.New("本机 Docker Engine /version 返回格式异常")
 	}
 	c.dockerAPIV = strings.TrimPrefix(strings.TrimSpace(ver.APIVersion), "v")
 	if c.dockerAPIV == "" {
@@ -132,7 +132,7 @@ func (c *Client) dockerVerify(ctx context.Context) error {
 		return fmt.Errorf("读取 Docker 容器信息失败：%w", err)
 	}
 	if status == http.StatusNotFound {
-		return fmt.Errorf("Docker 容器「%s」不存在", c.runtimeTarget)
+		return fmt.Errorf("本机 Docker 容器「%s」不存在", c.runtimeTarget)
 	}
 	if status != http.StatusOK {
 		return fmt.Errorf("读取 Docker 容器信息失败：%s", dockerErrMessage(status, raw))
@@ -143,10 +143,10 @@ func (c *Client) dockerVerify(ctx context.Context) error {
 		} `json:"State"`
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
-		return errors.New("Docker 容器信息返回格式异常")
+		return errors.New("本机 Docker 容器信息返回格式异常")
 	}
 	if !info.State.Running {
-		return fmt.Errorf("Docker 容器「%s」未运行，请先启动容器", c.runtimeTarget)
+		return fmt.Errorf("本机 Docker 容器「%s」未运行，请先启动容器", c.runtimeTarget)
 	}
 	return nil
 }
@@ -164,13 +164,13 @@ func (c *Client) dockerExecCreate(ctx context.Context, script string, tty, attac
 		return "", err
 	}
 	if status != http.StatusCreated && status != http.StatusOK {
-		return "", fmt.Errorf("Docker 创建执行失败：%s", dockerErrMessage(status, raw))
+		return "", fmt.Errorf("本机 Docker 创建执行失败：%s", dockerErrMessage(status, raw))
 	}
 	var out struct {
 		ID string `json:"Id"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.ID) == "" {
-		return "", errors.New("Docker 创建执行未返回执行 ID")
+		return "", errors.New("本机 Docker 创建执行未返回执行 ID")
 	}
 	return out.ID, nil
 }
@@ -218,7 +218,7 @@ func (c *Client) dockerExecStart(ctx context.Context, execID string, tty bool) (
 	parts := strings.SplitN(strings.TrimSpace(statusLine), " ", 3)
 	if len(parts) < 2 {
 		_ = conn.Close()
-		return nil, errors.New("Docker 执行响应状态行异常")
+		return nil, errors.New("本机 Docker 执行响应状态行异常")
 	}
 	code, _ := strconv.Atoi(parts[1])
 	for {
@@ -259,7 +259,7 @@ func (c *Client) dockerExecInspect(ctx context.Context, execID string) (dockerEx
 		ExitCode int  `json:"ExitCode"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return dockerExecInfo{}, errors.New("Docker 执行状态返回格式异常")
+		return dockerExecInfo{}, errors.New("本机 Docker 执行状态返回格式异常")
 	}
 	return dockerExecInfo{Running: out.Running, ExitCode: out.ExitCode}, nil
 }
@@ -315,11 +315,11 @@ func (c *Client) dockerExecRun(ctx context.Context, script string, stdin io.Read
 			return runtimeRunResult{}, fmt.Errorf("读取 Docker 执行输出失败：%w", err)
 		}
 		if hdr[1] != 0 || hdr[2] != 0 || hdr[3] != 0 {
-			return runtimeRunResult{}, errors.New("Docker 执行输出帧格式异常")
+			return runtimeRunResult{}, errors.New("本机 Docker 执行输出帧格式异常")
 		}
 		size := int(binary.BigEndian.Uint32(hdr[4:8]))
 		if size < 0 || size > 16<<20 {
-			return runtimeRunResult{}, errors.New("Docker 执行输出帧过大")
+			return runtimeRunResult{}, errors.New("本机 Docker 执行输出帧过大")
 		}
 		buf := make([]byte, size)
 		if _, err := io.ReadFull(hij.br, buf); err != nil {
