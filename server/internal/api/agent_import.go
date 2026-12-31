@@ -2,7 +2,9 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"strings"
+	"unicode"
 
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
@@ -36,13 +38,7 @@ func (a *API) handleImportExternalAgent(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	source := strings.TrimSpace(in.Source)
-	if source == "" {
-		source = "external"
-	}
-	if len([]rune(source)) > 40 {
-		source = string([]rune(source)[:40])
-	}
+	source := sanitizeImportSource(in.Source)
 	var warnings []string
 	imported := map[string]any{"agents_md": false, "skills": 0, "commands": 0}
 	agents := strings.TrimSpace(in.AgentsMD)
@@ -51,9 +47,25 @@ func (a *API) handleImportExternalAgent(w http.ResponseWriter, r *http.Request, 
 			agents = string([]rune(agents)[:100000])
 			warnings = append(warnings, "AGENTS.md 超过 300KB，已截断导入")
 		}
+		// 一次性读取完整现有文件（不按行截断），读不到或超过 4MB 时拒绝覆盖，避免丢用户手写内容。
 		existing := ""
-		if raw, err := workspace.Read(root, "AGENTS.md", 4, 1<<20); err == nil {
-			existing = strings.TrimSpace(raw)
+		full, _, rerr := workspace.Resolve(root, "AGENTS.md")
+		if rerr == nil {
+			if st, serr := os.Stat(full); serr == nil {
+				if st.Size() > 4<<20 {
+					writeErr(w, 413, "现有 AGENTS.md 超过 4MB，请先精简后再导入")
+					return
+				}
+				raw, rerr := os.ReadFile(full)
+				if rerr != nil {
+					writeErr(w, 500, "读取现有 AGENTS.md 失败："+rerr.Error())
+					return
+				}
+				existing = strings.TrimSpace(string(raw))
+			} else if !os.IsNotExist(serr) {
+				writeErr(w, 500, "读取现有 AGENTS.md 失败："+serr.Error())
+				return
+			}
 		}
 		block := "\n\n<!-- badseed:import source=" + source + " -->\n" + agents + "\n"
 		if strings.Contains(existing, "<!-- badseed:import source="+source+" -->") {
@@ -76,12 +88,12 @@ func (a *API) handleImportExternalAgent(w http.ResponseWriter, r *http.Request, 
 	seenSkills := map[string]bool{}
 	for _, sk := range in.Skills {
 		name := strings.TrimSpace(sk.Name)
-		if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-			warnings = append(warnings, "跳过非法技能名")
-			continue
-		}
 		if len([]rune(name)) > 40 {
 			name = string([]rune(name)[:40])
+		}
+		if !validImportSkillName(name) {
+			warnings = append(warnings, "跳过非法技能名")
+			continue
 		}
 		if seenSkills[name] {
 			warnings = append(warnings, "技能「"+name+"」重复，已跳过")
@@ -134,4 +146,40 @@ func (a *API) handleImportExternalAgent(w http.ResponseWriter, r *http.Request, 
 		imported["commands"] = imported["commands"].(int) + 1
 	}
 	writeJSON(w, 200, map[string]any{"imported": imported, "warnings": warnings})
+}
+
+// sanitizeImportSource 限制来源标记只含字母、数字与 ._- 空格，避免换行或注释闭合符破坏 AGENTS.md 标记。
+func sanitizeImportSource(raw string) string {
+	raw = strings.TrimSpace(raw)
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '_' || r == '-' || r == ' ' {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 120 {
+			break
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if len([]rune(out)) > 40 {
+		out = string([]rune(out)[:40])
+	}
+	if out == "" {
+		return "external"
+	}
+	return out
+}
+
+// validImportSkillName 只接受单个安全目录名：字母/数字/中文开头，后接字母数字中文或 ._-，不允许路径分隔符或隐藏目录。
+func validImportSkillName(name string) bool {
+	if name == "" || len([]rune(name)) > 40 || strings.HasPrefix(name, ".") {
+		return false
+	}
+	for i, r := range []rune(name) {
+		ok := unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || (i > 0 && r == '.')
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

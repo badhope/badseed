@@ -560,19 +560,19 @@ def main():
                             page.wait_for_timeout(400)
                             after = page.locator(".chat-col .msg").count()
                             check("点击后加载全部更早消息", after == 75 and page.locator(".chat-window-more").count() == 0, f"加载后 {after} 条")
-                        seed = page.locator(".seed-line")
-                        collapsed = seed.count() == 1 and seed.evaluate("el => el.classList.contains('is-collapsed')") and seed.locator(".seed-line-actions").count() == 0
+                        seed = page.locator(".context-bar")
+                        collapsed = seed.count() == 1 and seed.evaluate("el => el.classList.contains('is-collapsed')") and seed.locator(".context-bar-actions").count() == 0
                         if seed.count() == 1:
-                            seed.locator(".seed-line-toggle").click()
+                            seed.locator(".context-bar-toggle").click()
                             page.wait_for_timeout(150)
-                        expanded = seed.locator(".seed-line-actions button").count() >= 4 and "存为笔记" in seed.inner_text()
+                        expanded = seed.locator(".context-bar-actions button").count() >= 4 and "存为笔记" in seed.inner_text()
                         if seed.count() == 1:
-                            seed.locator(".seed-line-toggle").click()
+                            seed.locator(".context-bar-toggle").click()
                             page.wait_for_timeout(100)
-                            re_collapsed = seed.evaluate("el => el.classList.contains('is-collapsed')") and seed.locator(".seed-line-actions").count() == 0
+                            re_collapsed = seed.evaluate("el => el.classList.contains('is-collapsed')") and seed.locator(".context-bar-actions").count() == 0
                         else:
                             re_collapsed = False
-                        check("对话顶部种子线默认折叠，展开后才显示统计与统一动作", collapsed and expanded and re_collapsed, f"折叠={collapsed} 展开={expanded} 可再收起={re_collapsed}")
+                        check("对话顶部上下文条默认折叠，展开后才显示统计与统一动作", collapsed and expanded and re_collapsed, f"折叠={collapsed} 展开={expanded} 可再收起={re_collapsed}")
                         why = page.locator(".model-why").first
                         check("助手回答提供模型与判断依据", why.count() == 1)
                         if why.count():

@@ -281,14 +281,14 @@ func (a *API) handleExamReviewHandout(w http.ResponseWriter, r *http.Request, u 
 	sb.WriteString(` · 讲评课讲义</title><style>
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #07110D; color: #F3E9D2; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.65; }
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #0C1A13; color: #F3E9D2; border-bottom: 1px solid #1D3326; }
+body { margin: 0; background: #F5F5F5; color: #171717; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 13px; line-height: 1.65; }
+.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #FFFFFF; color: #171717; border-bottom: 1px solid rgba(10,10,10,.10); }
 .toolbar span { font-size: 12px; opacity: .78; }
-.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #C8F36A; color: #07110D; font-weight: 700; cursor: pointer; }
-.sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 14mm 14mm 12mm; background: #fff; color: #171717; border-radius: 4px; box-shadow: 0 18px 48px rgba(0,0,0,.35); }
+.toolbar button { border: 0; border-radius: 8px; padding: 8px 16px; background: #0A0A0A; color: #FAFAFA; font-weight: 700; cursor: pointer; }
+.sheet { width: 210mm; max-width: 100%; margin: 16px auto; padding: 14mm 14mm 12mm; background: #fff; color: #171717; border-radius: 4px; box-shadow: 0 4px 18px rgba(0,0,0,.08); }
 h1 { margin: 0 0 4px; font-size: 23px; letter-spacing: .03em; }
 .sub { color: #555; font-size: 12px; margin-bottom: 14px; }
-h2 { margin: 18px 0 8px; font-size: 15px; border-left: 4px solid #2F6B4F; padding-left: 8px; }
+h2 { margin: 18px 0 8px; font-size: 15px; border-left: 4px solid #171717; padding-left: 8px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .stat { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; }
 .stat span { display: block; color: #666; font-size: 11px; }
@@ -298,11 +298,11 @@ th, td { border: 1px solid #d8d8d8; padding: 6px 8px; text-align: left; vertical
 th { background: #f6f5f2; }
 .rate-low { color: #b42318; font-weight: 700; }
 .rate-mid { color: #b45309; font-weight: 600; }
-.q-card { border: 1px solid #ddd; border-left: 4px solid #2F6B4F; border-radius: 6px; padding: 8px 11px; margin: 8px 0; page-break-inside: avoid; }
+.q-card { border: 1px solid #ddd; border-left: 4px solid #171717; border-radius: 6px; padding: 8px 11px; margin: 8px 0; page-break-inside: avoid; }
 .q-card b { font-size: 13px; }
 .q-card .meta { color: #666; font-size: 11.5px; margin-left: 8px; }
 .q-card ul { margin: 5px 0 0; padding-left: 18px; }
-.advice { background: #faf7f4; border: 1px solid #eadfd6; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+.advice { background: #FAFAFA; border: 1px solid rgba(10,10,10,.08); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
 .layers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
 .layer { border: 1px dashed #bbb; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
 .layer b { display: block; margin-bottom: 3px; }

@@ -13,13 +13,49 @@ type Props = {
   src: string
   name?: string
   onClose: () => void
-  onSaved?: (res: { id?: string; name?: string }) => void
+  /** persist=true 时保存为资料库新附件（不覆盖原图）；persist=false 时只回传 Blob 给调用方。 */
+  persist?: boolean
+  onSaved?: (res: { id?: string; name?: string; blob?: Blob }) => void
 }
 
 const COLORS = ["#ef4444", "#f59e0b", "#2563eb", "#111827"]
 
-/** 轻量 Canvas 图片标注编辑器：旋转、裁剪、矩形/箭头/文字标注，保存后重新上传为资料库附件。 */
-export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
+function drawShape(ctx: CanvasRenderingContext2D, s: Shape, width: number, height: number) {
+  ctx.save()
+  ctx.strokeStyle = s.color
+  ctx.fillStyle = s.color
+  ctx.lineWidth = Math.max(2, Math.round(Math.min(width, height) / 260))
+  if (s.kind === "rect") {
+    ctx.strokeRect(s.x, s.y, s.w, s.h)
+    ctx.fillStyle = s.color + "22"
+    ctx.fillRect(s.x, s.y, s.w, s.h)
+  } else if (s.kind === "arrow") {
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1
+    const len = Math.hypot(dx, dy) || 1
+    const head = Math.min(18, Math.max(7, len * 0.18))
+    const ang = Math.atan2(dy, dx)
+    ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(s.x2, s.y2)
+    ctx.lineTo(s.x2 - head * Math.cos(ang - Math.PI / 6), s.y2 - head * Math.sin(ang - Math.PI / 6))
+    ctx.moveTo(s.x2, s.y2)
+    ctx.lineTo(s.x2 - head * Math.cos(ang + Math.PI / 6), s.y2 - head * Math.sin(ang + Math.PI / 6))
+    ctx.stroke()
+  } else if (s.kind === "text") {
+    const fs = Math.max(14, Math.round(Math.min(width, height) / 22))
+    ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`
+    ctx.textBaseline = "top"
+    ctx.fillText(s.text, s.x, s.y)
+  }
+  ctx.restore()
+}
+
+function drawShapes(ctx: CanvasRenderingContext2D, shapes: Shape[], width: number, height: number) {
+  for (const s of shapes) drawShape(ctx, s, width, height)
+}
+
+/** 轻量 Canvas 图片标注编辑器：旋转、裁剪、矩形/箭头/文字标注；默认保存为资料库新附件，不覆盖原图。 */
+export function ImageAnnotator({ src, name, onClose, persist = true, onSaved }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const baseRef = useRef<HTMLCanvasElement | null>(null)
   const dragStart = useRef<{ x: number; y: number } | null>(null)
@@ -42,51 +78,21 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
     ctx.clearRect(0, 0, cv.width, cv.height)
     ctx.drawImage(base, 0, 0)
     const all = dr ? [...shps, dr] : shps
-    for (const s of all) {
-      ctx.save()
-      ctx.strokeStyle = s.color
-      ctx.fillStyle = s.color
-      ctx.lineWidth = Math.max(2, Math.round(Math.min(cv.width, cv.height) / 260))
-      if (s.kind === "rect") {
-        ctx.strokeRect(s.x, s.y, s.w, s.h)
-        ctx.fillStyle = s.color + "22"
-        ctx.fillRect(s.x, s.y, s.w, s.h)
-      } else if (s.kind === "arrow") {
-        const dx = s.x2 - s.x1; const dy = s.y2 - s.y1
-        const len = Math.hypot(dx, dy) || 1
-        const head = Math.min(18, Math.max(7, len * 0.18))
-        ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke()
-        const ang = Math.atan2(dy, dx)
-        ctx.beginPath()
-        ctx.moveTo(s.x2, s.y2)
-        ctx.lineTo(s.x2 - head * Math.cos(ang - Math.PI / 6), s.y2 - head * Math.sin(ang - Math.PI / 6))
-        ctx.moveTo(s.x2, s.y2)
-        ctx.lineTo(s.x2 - head * Math.cos(ang + Math.PI / 6), s.y2 - head * Math.sin(ang + Math.PI / 6))
-        ctx.stroke()
-      } else if (s.kind === "text") {
-        const fs = Math.max(14, Math.round(Math.min(cv.width, cv.height) / 22))
-        ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`
-        ctx.textBaseline = "top"
-        ctx.fillText(s.text, s.x, s.y)
-      }
-      ctx.restore()
-    }
     if (cropSel) {
       ctx.save()
       ctx.fillStyle = "rgba(0,0,0,.35)"
       ctx.fillRect(0, 0, cv.width, cv.height)
       ctx.clearRect(cropSel.x, cropSel.y, cropSel.w, cropSel.h)
       ctx.drawImage(base, cropSel.x, cropSel.y, cropSel.w, cropSel.h, cropSel.x, cropSel.y, cropSel.w, cropSel.h)
-      for (const s of shps) {
-        // 在裁剪选区中重绘已有标注
-        ctx.save(); ctx.beginPath(); ctx.rect(cropSel.x, cropSel.y, cropSel.w, cropSel.h); ctx.clip(); ctx.strokeStyle = s.color; ctx.fillStyle = s.color; ctx.lineWidth = Math.max(2, Math.round(Math.min(cv.width, cv.height) / 260))
-        if (s.kind === "rect") ctx.strokeRect(s.x, s.y, s.w, s.h)
-        else if (s.kind === "arrow") { ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke() }
-        else if (s.kind === "text") { ctx.font = `600 ${Math.max(14, Math.round(Math.min(cv.width, cv.height) / 22))}px sans-serif`; ctx.fillText(s.text, s.x, s.y) }
-        ctx.restore()
-      }
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.strokeRect(cropSel.x, cropSel.y, cropSel.w, cropSel.h); ctx.setLineDash([])
+      ctx.beginPath(); ctx.rect(cropSel.x, cropSel.y, cropSel.w, cropSel.h); ctx.clip()
+      drawShapes(ctx, all, cv.width, cv.height)
       ctx.restore()
+      ctx.save()
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.setLineDash([7, 5])
+      ctx.strokeRect(cropSel.x, cropSel.y, cropSel.w, cropSel.h)
+      ctx.restore()
+    } else {
+      drawShapes(ctx, all, cv.width, cv.height)
     }
   }, [])
 
@@ -95,7 +101,7 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
     const img = new Image()
     img.onload = () => {
       if (cancelled) return
-      const bw = img.naturalWidth || 1; const bh = img.naturalHeight || 1
+      const bw = img.naturalWidth || 1, bh = img.naturalHeight || 1
       const base = document.createElement("canvas")
       base.width = bw; base.height = bh
       const bctx = base.getContext("2d")
@@ -147,8 +153,8 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
     const start = dragStart.current
     if (!start) return
     const p = pointFromEvent(e)
-    const x = Math.min(start.x, p.x); const y = Math.min(start.y, p.y)
-    const w = Math.abs(p.x - start.x); const h = Math.abs(p.y - start.y)
+    const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y)
+    const w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y)
     if (tool === "crop") { setCrop({ x, y, w, h }); return }
     if (tool === "rect") setDraft({ kind: "rect", x, y, w, h, color })
     else if (tool === "arrow") setDraft({ kind: "arrow", x1: start.x, y1: start.y, x2: p.x, y2: p.y, color })
@@ -157,8 +163,7 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
   function onPointerUp() {
     if (!dragStart.current) return
     dragStart.current = null
-    if (tool === "crop") return
-    if (!draft) return
+    if (tool === "crop" || !draft) return
     const minSize = Math.min(dims.w, dims.h) * 0.008
     if (draft.kind === "rect" && (draft.w < minSize || draft.h < minSize)) { setDraft(null); return }
     if (draft.kind === "arrow" && Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) < minSize) { setDraft(null); return }
@@ -185,8 +190,8 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
   function applyCrop() {
     const base = baseRef.current
     if (!base || !crop) return
-    const x = Math.max(0, Math.round(crop.x)); const y = Math.max(0, Math.round(crop.y))
-    const w = Math.max(1, Math.round(Math.min(base.width - x, crop.w))); const h = Math.max(1, Math.round(Math.min(base.height - y, crop.h)))
+    const x = Math.max(0, Math.round(crop.x)), y = Math.max(0, Math.round(crop.y))
+    const w = Math.max(1, Math.round(Math.min(base.width - x, crop.w))), h = Math.max(1, Math.round(Math.min(base.height - y, crop.h)))
     if (crop.w < 4 || crop.h < 4) { setErr("裁剪区域太小，请在图片上拖动选择一块区域"); return }
     const next = document.createElement("canvas")
     next.width = w; next.height = h
@@ -211,25 +216,20 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
       const ctx = out.getContext("2d")
       if (!ctx) throw new Error("当前浏览器不支持导出图片")
       ctx.drawImage(base, 0, 0)
-      for (const s of shapes) {
-        ctx.save(); ctx.strokeStyle = s.color; ctx.fillStyle = s.color; ctx.lineWidth = Math.max(2, Math.round(Math.min(out.width, out.height) / 260))
-        if (s.kind === "rect") { ctx.strokeRect(s.x, s.y, s.w, s.h); ctx.fillStyle = s.color + "22"; ctx.fillRect(s.x, s.y, s.w, s.h) }
-        else if (s.kind === "arrow") {
-          const dx = s.x2 - s.x1; const dy = s.y2 - s.y1; const len = Math.hypot(dx, dy) || 1; const head = Math.min(18, Math.max(7, len * 0.18)); const ang = Math.atan2(dy, dx)
-          ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke()
-          ctx.beginPath(); ctx.moveTo(s.x2, s.y2); ctx.lineTo(s.x2 - head * Math.cos(ang - Math.PI / 6), s.y2 - head * Math.sin(ang - Math.PI / 6)); ctx.moveTo(s.x2, s.y2); ctx.lineTo(s.x2 - head * Math.cos(ang + Math.PI / 6), s.y2 - head * Math.sin(ang + Math.PI / 6)); ctx.stroke()
-        } else if (s.kind === "text") {
-          const fs = Math.max(14, Math.round(Math.min(out.width, out.height) / 22)); ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`; ctx.textBaseline = "top"; ctx.fillText(s.text, s.x, s.y)
-        }
-        ctx.restore()
-      }
+      drawShapes(ctx, shapes, out.width, out.height)
       const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"))
       if (!blob) throw new Error("图片导出失败")
       const baseName = (name || "image").replace(/\.[^.]+$/, "")
+      const outName = `${baseName}-标注.png`
+      if (!persist) {
+        onSaved?.({ name: outName, blob })
+        onClose()
+        return
+      }
       const fd = new FormData()
-      fd.append("file", new File([blob], `${baseName}-标注.png`, { type: "image/png" }))
+      fd.append("file", new File([blob], outName, { type: "image/png" }))
       const d = await api<{ id?: string; name?: string; file?: { id?: string; name?: string } }>("/api/files", { method: "POST", body: fd, timeoutMs: 120000 })
-      onSaved?.({ id: d.id || d.file?.id, name: d.name || d.file?.name || `${baseName}-标注.png` })
+      onSaved?.({ id: d.id || d.file?.id, name: d.name || d.file?.name || outName })
       onClose()
     } catch (e: any) {
       setErr(e?.message || "保存标注图片失败")
@@ -271,8 +271,8 @@ export function ImageAnnotator({ src, name, onClose, onSaved }: Props) {
           />
         </div>
         <div className="img-editor-foot">
-          <span className="small muted">选择工具后在图片上拖动；文字工具点击位置后输入内容。保存会生成新的资料库图片，不覆盖原图。</span>
-          <button type="button" className="btn primary small" disabled={!ready || saving} onClick={() => void save()}>{saving ? "保存中…" : "保存为附件"}</button>
+          <span className="small muted">选择工具后在图片上拖动；文字工具点击位置后输入内容。{persist ? "保存会生成新的资料库图片，不覆盖原图。" : "应用后会替换当前待发送图片，不覆盖原图。"}</span>
+          <button type="button" className="btn primary small" disabled={!ready || saving} onClick={() => void save()}>{saving ? "处理中…" : persist ? "保存为附件" : "应用到对话"}</button>
         </div>
       </div>
     </div>,

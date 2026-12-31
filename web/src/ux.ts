@@ -1,6 +1,6 @@
 /** 全站轻量滚动与触控体验增强：不改业务组件，只补齐移动端/桌面端常用交互策略。 */
 
-const H_SCROLL = ".chips-scroll, .drawer-tabs, .hub-tabs, .auto-tabs, .settings-tabs, .seed-line-stats"
+const H_SCROLL = ".chips-scroll, .drawer-tabs, .hub-tabs, .auto-tabs, .settings-tabs, .context-bar-stats"
 
 function isHorizontalScroller(el: HTMLElement): boolean {
   if (!el.matches(H_SCROLL)) return false
@@ -46,7 +46,7 @@ export function initScrollUX(): () => void {
   // 点击横向标签/功能卡片后，等 React 更新选中态再把该项居中。
   const onClick = (ev: MouseEvent) => {
     const el = ev.target instanceof Element ? ev.target.closest<HTMLElement>(
-      ".hub-tab, .settings-tab, .auto-tabs button, .drawer-tabs button, .seed-line-stats button, .chips-scroll button",
+      ".hub-tab, .settings-tab, .auto-tabs button, .drawer-tabs button, .context-bar-stats button, .chips-scroll button",
     ) : null
     if (!el) return
     window.setTimeout(() => centerElementInScroller(el), 60)

@@ -6,6 +6,9 @@ export const KEY_ACTIONS: KeyActionDef[] = [
   { id: "open-palette", label: "打开搜索与命令面板", hint: "任意登录页面可用", group: "全局", def: "mod+k" },
   { id: "new-chat", label: "新建对话", hint: "回到对话页开始新对话", group: "全局", def: "mod+shift+o" },
   { id: "focus-composer", label: "聚焦输入框", hint: "页面不在输入状态时生效", group: "对话", def: "/" },
+  { id: "toggle-sidebar", label: "显示 / 收起侧栏", hint: "桌面端切换左侧导航栏", group: "界面", def: "mod+b" },
+  { id: "open-settings", label: "打开设置", hint: "进入设置独立页面", group: "导航", def: "mod+," },
+  { id: "open-workspace", label: "打开工作区", hint: "进入工作区 Agent 页面", group: "导航", def: "mod+shift+e" },
 ]
 
 export const KEYMAP_STORAGE = "bs_keymap"

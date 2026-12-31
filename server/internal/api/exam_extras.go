@@ -281,18 +281,18 @@ func renderExamShareHTML(b store.ExamBatch, p store.ExamPaper, expiresAt int64) 
 	sb.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>`)
 	sb.WriteString(esc(title))
 	sb.WriteString(` · 成绩反馈</title><style>
-*{box-sizing:border-box}body{margin:0;background:#07110D;color:#1b1a18;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.65}
+*{box-sizing:border-box}body{margin:0;background:#F5F5F5;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.65}
 .wrap{max-width:720px;margin:0 auto;padding:22px 14px 48px}
-.sheet{background:#F3E9D2;border:1px solid #D9CBA8;border-radius:16px;padding:24px 22px;box-shadow:0 18px 48px rgba(0,0,0,.35)}
-.kicker{font-size:12px;letter-spacing:.08em;color:#2F6B4F;font-weight:700}
-h1{margin:6px 0 2px;font-size:23px;line-height:1.3}h2{font-size:15px;margin:22px 0 8px;padding-left:9px;border-left:3px solid #2F6B4F}
-.meta{color:#556558;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#2F6B4F}.score span{color:#556558}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#EFE3C8;border:1px solid #D9CBA8;color:#3E4B40}
-.box{margin-top:14px;padding:12px 14px;border-radius:10px;background:#FBF5E8;border:1px solid #E3D7BC}.box b{display:block;font-size:12px;color:#556558;margin-bottom:4px}
+.sheet{background:#FFFFFF;border:1px solid rgba(10,10,10,.10);border-radius:14px;padding:24px 22px;box-shadow:0 4px 18px rgba(0,0,0,.06)}
+.kicker{font-size:12px;letter-spacing:.06em;color:#6B6B6B;font-weight:600}
+h1{margin:6px 0 2px;font-size:23px;line-height:1.3}h2{font-size:15px;margin:22px 0 8px;padding-left:9px;border-left:3px solid #171717}
+.meta{color:#6B6B6B;font-size:13px}.score{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px}.score b{font-size:40px;line-height:1;color:#171717}.score span{color:#6B6B6B}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#F5F5F5;border:1px solid rgba(10,10,10,.08);color:#525252}
+.box{margin-top:14px;padding:12px 14px;border-radius:10px;background:#FAFAFA;border:1px solid rgba(10,10,10,.08)}.box b{display:block;font-size:12px;color:#6B6B6B;margin-bottom:4px}
 ul{margin:0;padding-left:19px}li{margin:4px 0}
-.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed #D9CBA8}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#2F6B4F;white-space:nowrap}.q-reason{font-size:13px;color:#4A5A4C;margin-top:2px}
-.foot{margin-top:20px;padding-top:14px;border-top:1px solid #D9CBA8;color:#556558;font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
-button{border:0;border-radius:10px;background:#2F6B4F;color:#fff;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;margin-top:16px}
+.q{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed rgba(10,10,10,.12)}.q:last-child{border-bottom:0}.q-no{font-weight:600;white-space:nowrap}.q-score{font-weight:700;color:#171717;white-space:nowrap}.q-reason{font-size:13px;color:#525252;margin-top:2px}
+.foot{margin-top:20px;padding-top:14px;border-top:1px solid rgba(10,10,10,.08);color:#6B6B6B;font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+button{border:0;border-radius:8px;background:#0A0A0A;color:#FAFAFA;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;margin-top:16px}
 @media print{body{background:#fff}.wrap{padding:0;max-width:none}.sheet{background:#fff;border:0;box-shadow:none;padding:0}button{display:none}}
 </style></head><body><div class="wrap"><div class="sheet"><div class="kicker">成绩反馈 · 家长版</div><h1>`)
 	sb.WriteString(esc(title))

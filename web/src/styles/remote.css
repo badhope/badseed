@@ -105,7 +105,7 @@
 
 .remote-pty-block { margin: 12px 0 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .remote-pty-head { margin-bottom: 4px; gap: 8px; flex-wrap: wrap; }
-.remote-pty-box { margin-top: 8px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-soft); background: #1b1713; }
+.remote-pty-box { margin-top: 8px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-soft); background: #0a0a0a; }
 .remote-pty-box .pty-shell { border: 0; border-radius: 0; height: 340px; max-height: 52vh; }
 @media (max-width: 720px) {
   .remote-pty-box .pty-shell { height: 300px; }

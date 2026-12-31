@@ -90,5 +90,5 @@ func (a *API) writePreviewExpired(w http.ResponseWriter, status int, title, deta
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+title+`</title><style>body{margin:0;background:#07110D;color:#F3E9D2;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}div{text-align:center;padding:24px}b{font-size:18px;color:#C8F36A}p{color:#B9C6B2}</style><div><b>`+title+`</b><p>`+detail+`</p></div></html>`)
+	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+title+`</title><style>body{margin:0;background:#FAFAFA;color:#171717;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}div{text-align:center;padding:24px}b{font-size:18px;color:#171717}p{color:#6B6B6B}</style><div><b>`+title+`</b><p>`+detail+`</p></div></html>`)
 }

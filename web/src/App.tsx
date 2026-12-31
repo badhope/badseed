@@ -145,6 +145,7 @@ export default function App() {
   const [toolsTab, setToolsTab] = useState<ToolsTab>(() => hubTabsFromLocation().tools)
   const lastChatSRef = useRef<string | null>(new URLSearchParams(window.location.search).get("s"))
   const newChatRef = useRef<() => void>(() => {})
+  const hotkeyRef = useRef({ settings: () => {}, workspace: () => {}, toggleRail: () => {} })
   const viewRef = useRef(view)
   viewRef.current = view
   const navClosingRef = useRef(false)
@@ -647,18 +648,34 @@ export default function App() {
     }
   }
 
-  // 全局命令面板：Ctrl/⌘+K 在任意登录后页面打开；公开只读页不接管浏览器快捷键。
+  // 全局快捷键：命令面板、新对话、设置、工作区与侧栏；公开只读页与登录页不接管浏览器快捷键。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return
       const km = loadKeymap()
       if (matchCombo(e, km["new-chat"])) {
         e.preventDefault()
         newChatRef.current()
         return
       }
-      if (!matchCombo(e, km["open-palette"])) return
       const path = window.location.pathname.replace(/\/+$/, "") || "/"
       if (showLogin || /^\/s\//.test(path) || ["/try", "/privacy", "/terms"].includes(path)) return
+      if (matchCombo(e, km["open-settings"])) {
+        e.preventDefault()
+        hotkeyRef.current.settings()
+        return
+      }
+      if (matchCombo(e, km["open-workspace"])) {
+        e.preventDefault()
+        hotkeyRef.current.workspace()
+        return
+      }
+      if (matchCombo(e, km["toggle-sidebar"])) {
+        e.preventDefault()
+        hotkeyRef.current.toggleRail()
+        return
+      }
+      if (!matchCombo(e, km["open-palette"])) return
       e.preventDefault()
       setPaletteOpen(true)
     }
@@ -706,6 +723,8 @@ export default function App() {
       return next
     })
   }
+
+  hotkeyRef.current = { settings: () => setView("settings"), workspace: () => setView("agent"), toggleRail }
 
   function openAgentSession(sid: string) {
     setRecentMenu(null)
@@ -1045,7 +1064,7 @@ export default function App() {
           <button type="button" className="rail-toggle" onClick={toggleRail} title={railCollapsed ? "展开侧栏" : "收起侧栏"} aria-label={railCollapsed ? "展开侧栏" : "收起侧栏"}><PanelLeft size={17} /></button>
           <button type="button" className="rail-close" onClick={() => closeMobileNav()} title="关闭菜单" aria-label="关闭菜单"><IconClose size={18} /></button>
         </div>
-        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title="新对话" aria-label="新对话"><MessageCirclePlus size={16} aria-hidden="true" /><span className="rail-lbl">新对话</span><span className="rail-shortcut" aria-hidden="true">{newChatShortcut}</span></button>
+        <button type="button" className="rail-btn new" onClick={() => mobileGo(newChat)} title={`新对话（${newChatShortcut}）`} aria-label="新对话"><MessageCirclePlus size={16} aria-hidden="true" /><span className="rail-lbl">新对话</span><span className="rail-shortcut" aria-hidden="true">{newChatShortcut}</span></button>
         <nav className="rail-nav" aria-label="工作台">
           <button type="button" aria-current={view === "chat" || view === "agent" ? "page" : undefined} className={`rail-btn ${view === "chat" || view === "agent" ? "on" : ""}`} onClick={() => mobileGo(() => { setChatCompare(false); setView("chat") })} title="对话 · 普通问答与工作区执行" aria-label="对话 · 普通问答与工作区执行"><IconChat size={16} /><span className="rail-lbl">对话</span></button>
           <button type="button" aria-current={view === "tasks" ? "page" : undefined} className={`rail-btn ${view === "tasks" ? "on" : ""}`} onClick={() => mobileGo(() => setView("tasks"))} title="任务中心 · 跨会话查看任务进度与待确认" aria-label="任务中心 · 跨会话查看任务进度与待确认">

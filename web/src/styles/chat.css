@@ -438,3 +438,14 @@ button.kb-link:hover { background: var(--bg-soft); }
   .voice-transcript { max-height: 62px; }
   .menu-hint { display: none; }
 }
+
+/* 对话待发送图片：缩略图 + 标注入口，保持中性控件风格 */
+.attach.img-chip { height: auto; padding: 4px 6px 4px 4px; gap: 6px; border: 1px solid var(--line); background: var(--panel); }
+.attach.img-chip img { width: 36px; height: 36px; }
+.attach > button.attach-edit { position: static; width: auto; height: 26px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink-2); font-size: 11px; padding: 0 7px; display: inline-flex; align-items: center; }
+.attach > button.attach-edit:hover { background: var(--bg-soft); }
+.attach > button.attach-remove { width: 18px; height: 18px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; display: grid; place-items: center; padding: 0; position: absolute; top: -5px; right: -5px; }
+@media (max-width: 720px) {
+  .attach > button.attach-edit { min-height: 36px; padding: 0 9px; }
+  .attach > button.attach-remove { width: 26px; height: 26px; top: -8px; right: -8px; }
+}

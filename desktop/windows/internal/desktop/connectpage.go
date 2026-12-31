@@ -26,7 +26,7 @@ type ConnectPageData struct {
 	InitialError string
 }
 
-// ConnectPageHTML 生成内嵌于客户端的本地连接页（Nocturne Seed 视觉）。
+// ConnectPageHTML 生成内嵌于客户端的本地连接页（中性 ZCode 视觉）。
 func ConnectPageHTML(data ConnectPageData) string {
 	if data.DefaultURL == "" {
 		data.DefaultURL = DefaultServerURL
@@ -46,7 +46,7 @@ func ConnectPageHTML(data ConnectPageData) string {
 
 func fallbackConnectHTML() string {
 	return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Badseed Desktop</title>` +
-		`<body style="background:#07110d;color:#f3e9d2;font-family:Microsoft YaHei,sans-serif;padding:48px">` +
+		`<body style="background:#FAFAFA;color:#171717;font-family:Microsoft YaHei,sans-serif;padding:48px">` +
 		`<h1>Badseed Desktop</h1><p>连接页加载失败。请从托盘菜单选择「切换服务器…」重试。</p></body></html>`
 }
 
@@ -58,123 +58,83 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
 <title>Badseed Desktop</title>
 <style>
   :root {
-    --forest: #07110d; --forest-2: #0c1c14; --paper: #f3e9d2; --paper-2: #ece0c5;
-    --ink: #142019; --muted: #556558; --lime: #c8f36a; --lime-ink: #0b1511;
-    --line: rgba(20, 32, 25, .14); --ember: #e8623c;
+    --bg: #FAFAFA; --panel: #FFFFFF; --ink: #171717; --ink-2: #404040; --sub: #6B6B6B;
+    --line: rgba(10,10,10,.10); --line-strong: rgba(10,10,10,.18); --soft: #F5F5F5; --danger: #DC2626;
   }
   * { box-sizing: border-box; }
   html, body { min-height: 100%; }
   body {
-    margin: 0; color: var(--paper);
+    margin: 0; color: var(--ink);
     font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-    background:
-      radial-gradient(1100px 680px at 82% 18%, rgba(200, 243, 106, .10), transparent 64%),
-      radial-gradient(800px 600px at 6% 92%, rgba(47, 107, 63, .26), transparent 66%),
-      linear-gradient(160deg, #07110d 0%, #0a1711 46%, #07110d 100%);
-  }
-  body::before {
-    content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .5;
-    background:
-      radial-gradient(2px 2px at 14% 22%, rgba(200,243,106,.5), transparent 60%),
-      radial-gradient(1.5px 1.5px at 78% 16%, rgba(243,233,210,.45), transparent 60%),
-      radial-gradient(2px 2px at 88% 70%, rgba(200,243,106,.38), transparent 60%),
-      radial-gradient(1.5px 1.5px at 32% 84%, rgba(243,233,210,.3), transparent 60%);
+    background: var(--bg);
   }
   .wrap {
-    position: relative; max-width: 1180px; margin: 0 auto; min-height: 100vh;
+    position: relative; max-width: 1120px; margin: 0 auto; min-height: 100vh;
     padding: 46px 52px; display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: center;
   }
-  .eyebrow {
-    font-size: 11.5px; letter-spacing: .22em; color: #9eb4a6; text-transform: uppercase; margin-bottom: 18px;
-  }
+  .eyebrow { font-size: 11.5px; letter-spacing: .18em; color: var(--sub); text-transform: uppercase; margin-bottom: 18px; }
   .brandline { display: flex; align-items: center; gap: 13px; margin-bottom: 34px; }
-  .mark { width: 58px; height: 58px; flex: none; filter: drop-shadow(0 10px 24px rgba(0,0,0,.35)); }
-  .brandline b { font-size: 20px; letter-spacing: .01em; display: block; }
-  .brandline span { display: block; font-size: 11px; letter-spacing: .18em; color: #9eb4a6; margin-top: 3px; }
+  .mark { width: 52px; height: 52px; flex: none; }
+  .brandline b { font-size: 20px; letter-spacing: -.01em; display: block; color: var(--ink); }
+  .brandline span { display: block; font-size: 11px; letter-spacing: .12em; color: var(--sub); margin-top: 3px; }
   h1.hero {
-    margin: 0; font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
-    font-weight: 700; font-size: clamp(46px, 5.4vw, 72px); line-height: 1.06; letter-spacing: -.04em;
-    color: #f2f0e6;
+    margin: 0; font-weight: 650; font-size: clamp(44px, 5.2vw, 68px); line-height: 1.08; letter-spacing: -.035em;
+    color: var(--ink);
   }
-  .hero-lead { margin: 22px 0 30px; max-width: 470px; color: #b7c7ba; font-size: 14.5px; line-height: 1.9; }
+  .hero-lead { margin: 22px 0 30px; max-width: 470px; color: var(--sub); font-size: 14.5px; line-height: 1.9; }
   .points { display: flex; flex-direction: column; gap: 11px; padding: 0; margin: 0; list-style: none; }
-  .points li { display: flex; gap: 11px; align-items: flex-start; color: #cfdccf; font-size: 13.5px; line-height: 1.7; }
-  .points i {
-    width: 7px; height: 7px; border-radius: 50%; background: var(--lime); flex: none; margin-top: 7px;
-    box-shadow: 0 0 0 4px rgba(200,243,106,.12);
-  }
+  .points li { display: flex; gap: 11px; align-items: flex-start; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
+  .points i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); flex: none; margin-top: 8px; }
   .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .card {
-    background: linear-gradient(165deg, #f6eedc 0%, var(--paper) 48%, var(--paper-2) 100%);
-    color: var(--ink); border-radius: 26px; padding: 34px 34px 28px;
-    box-shadow: 0 30px 80px rgba(0,0,0,.42), inset 0 0 0 1px rgba(20,32,25,.08);
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 32px 32px 26px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.05);
   }
   .card-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; }
-  .card-kicker { font-size: 11px; letter-spacing: .16em; color: #506254; text-transform: uppercase; }
-  .version-pill {
-    font-size: 11px; padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(20,32,25,.16);
-    color: #2f4a37; background: rgba(255,255,255,.35); white-space: nowrap;
-  }
-  .card h2 {
-    margin: 0 0 8px; font-family: "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
-    font-size: 28px; line-height: 1.2; letter-spacing: -.02em; color: #142019;
-  }
-  .card p.sub { margin: 0 0 22px; color: #4d5f51; font-size: 13.5px; line-height: 1.8; }
-  label.field-label { display: block; font-size: 12px; font-weight: 700; color: #2c3f32; margin: 0 0 8px; }
+  .card-kicker { font-size: 11px; letter-spacing: .14em; color: var(--sub); text-transform: uppercase; }
+  .version-pill { font-size: 11px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--sub); background: var(--soft); white-space: nowrap; }
+  .card h2 { margin: 0 0 8px; font-size: 26px; line-height: 1.25; letter-spacing: -.02em; color: var(--ink); }
+  .card p.sub { margin: 0 0 22px; color: var(--sub); font-size: 13.5px; line-height: 1.8; }
+  label.field-label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 8px; }
   .input-row { display: flex; gap: 10px; align-items: stretch; }
   #server {
-    flex: 1; min-width: 0; height: 50px; border-radius: 14px; border: 1px solid rgba(20,32,25,.22);
-    background: rgba(255,251,241,.82); color: #142019; padding: 0 15px; font-size: 14px; outline: none;
+    flex: 1; min-width: 0; height: 48px; border-radius: 10px; border: 1px solid var(--line-strong);
+    background: var(--panel); color: var(--ink); padding: 0 14px; font-size: 14px; outline: none;
     font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
     transition: border-color .15s, box-shadow .15s;
   }
-  #server:focus { border-color: #355f2b; box-shadow: 0 0 0 3px rgba(53,95,43,.16); }
+  #server:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(10,10,10,.08); }
   button { font-family: inherit; cursor: pointer; }
-  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #1e4627; outline-offset: 2px; }
-  #server::placeholder { color: #6b7b6d; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #server::placeholder { color: var(--sub); }
   .btn-primary {
-    height: 50px; border: 0; border-radius: 14px; padding: 0 20px; background: var(--lime); color: var(--lime-ink);
-    font-weight: 800; font-size: 14px; white-space: nowrap; box-shadow: 0 10px 24px rgba(90,130,20,.18);
-    transition: filter .15s, transform .15s;
+    height: 48px; border: 0; border-radius: 10px; padding: 0 18px; background: var(--ink); color: var(--bg);
+    font-weight: 600; font-size: 14px; white-space: nowrap; transition: background .15s, transform .15s;
   }
-  .btn-primary:hover:not(:disabled) { filter: brightness(1.04); }
+  .btn-primary:hover:not(:disabled) { background: #262626; }
   .btn-primary:active:not(:disabled) { transform: translateY(1px); }
-  .btn-primary:disabled { opacity: .62; cursor: wait; }
-  .hint { margin-top: 10px; color: #516355; font-size: 12px; line-height: 1.7; }
-  .status {
-    margin-top: 14px; min-height: 22px; font-size: 12.5px; line-height: 1.65; color: #4d5f51;
-    border-radius: 10px; overflow-wrap: anywhere;
-  }
+  .btn-primary:disabled { opacity: .55; cursor: wait; }
+  .hint { margin-top: 10px; color: var(--sub); font-size: 12px; line-height: 1.7; }
+  .status { margin-top: 14px; min-height: 22px; font-size: 12.5px; line-height: 1.65; color: var(--ink-2); border-radius: 8px; overflow-wrap: anywhere; }
   .status:empty { display: none; }
-  .status[data-kind=busy] { color: #3c5b46; }
-  .status[data-kind=err] { color: #a63a25; background: rgba(232,98,60,.10); padding: 9px 11px; border: 1px solid rgba(180,71,47,.25); }
-  .recent { margin-top: 22px; padding-top: 18px; border-top: 1px dashed rgba(20,32,25,.16); }
-  .recent-title { font-size: 11.5px; letter-spacing: .12em; color: #516355; margin-bottom: 9px; }
+  .status[data-kind=busy] { color: var(--ink-2); }
+  .status[data-kind=err] { color: var(--danger); background: #FEF2F2; padding: 9px 11px; border: 1px solid rgba(220,38,38,.2); }
+  .recent { margin-top: 22px; padding-top: 18px; border-top: 1px dashed var(--line-strong); }
+  .recent-title { font-size: 11.5px; letter-spacing: .1em; color: var(--sub); margin-bottom: 9px; }
   .recent-list { display: flex; flex-direction: column; gap: 7px; }
   .recent-item {
     display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; min-height: 44px;
-    padding: 10px 12px; border-radius: 11px; border: 1px solid rgba(20,32,25,.13);
-    background: rgba(255,251,241,.46); color: #263a2d; font-size: 12.5px; overflow-wrap: anywhere;
-    transition: background .15s, border-color .15s;
+    padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; transition: background .15s, border-color .15s;
   }
-  .recent-item:hover { background: rgba(255,251,241,.88); border-color: rgba(53,95,43,.34); }
-  .recent-item:active { background: rgba(255,251,241,1); }
-  .recent-item b { flex: none; color: #2f6b3f; font-family: Consolas, monospace; font-size: 11px; }
-  .card-foot {
-    margin-top: 22px; padding-top: 14px; border-top: 1px solid rgba(20,32,25,.11);
-    display: flex; justify-content: space-between; gap: 8px 14px; align-items: center; flex-wrap: wrap;
-  }
-  .meta { color: #526456; font-size: 11.5px; line-height: 1.6; flex: 1 1 210px; }
-  .link-btn {
-    border: 0; background: none; color: #2f5a36; font-weight: 700; font-size: 12.5px;
-    padding: 9px 4px; min-height: 38px; display: inline-flex; align-items: center;
-    text-decoration: underline; text-underline-offset: 3px; border-radius: 8px;
-  }
-  .link-btn:hover { color: #142019; }
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; }
-  }
-  .footnote { color: #8fa596; font-size: 11.5px; line-height: 1.7; padding: 0 6px; }
+  .recent-item:hover { background: var(--soft); border-color: var(--line-strong); }
+  .recent-item b { flex: none; color: var(--sub); font-family: Consolas, monospace; font-size: 11px; }
+  .card-foot { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+  .meta { color: var(--sub); font-size: 11.5px; line-height: 1.6; flex: 1 1 210px; }
+  .link-btn { border: 0; background: none; color: var(--ink); font-weight: 600; font-size: 12.5px; padding: 9px 4px; min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px; border-radius: 8px; }
+  .link-btn:hover { color: #404040; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  .footnote { color: var(--sub); font-size: 11.5px; line-height: 1.7; padding: 0 6px; }
   @media (max-width: 980px) {
     .wrap { grid-template-columns: 1fr; gap: 30px; padding: 34px 26px; align-items: start; }
     h1.hero { font-size: 44px; }
@@ -183,7 +143,7 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
   }
   @media (max-width: 560px) {
     .wrap { padding: 24px 16px; }
-    .card { padding: 24px 20px; border-radius: 20px; }
+    .card { padding: 24px 20px; border-radius: 14px; }
     .input-row { flex-direction: column; }
     .btn-primary { width: 100%; }
   }
@@ -192,16 +152,9 @@ var connectPageTpl = template.Must(template.New("connect").Parse(`<!doctype html
 <body>
 <div class="wrap">
   <section class="brand">
-    <div class="eyebrow">NOCTURNE SEED · WINDOWS CLIENT</div>
+    <div class="eyebrow">BADSEED · WINDOWS CLIENT</div>
     <div class="brandline">
-      <svg class="mark" viewBox="0 0 96 96" aria-hidden="true">
-        <circle cx="48" cy="48" r="43" fill="#0c1b14" stroke="#9fb86a" stroke-width="2"/>
-        <circle cx="48" cy="48" r="35" fill="none" stroke="#8fae5e" stroke-width="1" stroke-dasharray="2 5" opacity=".55"/>
-        <path d="M48 27C36 34 33 49 40 62C47 59 52 52 49 43C46 38 47 33 48 27Z" fill="#f3e9d2"/>
-        <path d="M49 47C55 36 67 34 74 37C70 48 60 54 49 47Z" fill="#c8f36a"/>
-        <path d="M48 63C48 54 48 48 49 42" stroke="#1b3525" stroke-width="2" fill="none"/>
-        <circle cx="72" cy="24" r="4" fill="#c8f36a"/>
-      </svg>
+      <svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><rect x="6" y="6" width="84" height="84" rx="22" fill="#0A0A0A"/><text x="48" y="62" text-anchor="middle" font-size="44" font-weight="700" fill="#FAFAFA" font-family="system-ui,-apple-system,sans-serif">B</text></svg>
       <div><b>Badseed Desktop</b><span>WINDOWS · v{{.Version}}</span></div>
     </div>
     <h1 class="hero">把想法<br>种下。</h1>

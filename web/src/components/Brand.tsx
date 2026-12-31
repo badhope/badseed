@@ -1,6 +1,6 @@
 type BrandProps = { size?: number; className?: string }
 
-/** Badseed 品牌印记：细光环里的一枚发芽种子，暗夜种子图书馆的识别核心。 */
+/** Badseed 品牌印记：细光环里的一枚中性色发芽种子。 */
 export function BrandMark({ size = 28, className }: BrandProps) {
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="Badseed" aria-hidden="true">

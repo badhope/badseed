@@ -5,17 +5,39 @@
   "version": "0.1.0",
   "publisher": "badhope",
   "license": "MIT",
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Other", "Programming Languages"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
   "main": "./extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
-      { "command": "badseed.connect", "title": "Badseed: 连接（保存令牌并启动 app-server）" },
-      { "command": "badseed.newTask", "title": "Badseed: 新建任务" },
-      { "command": "badseed.sessions", "title": "Badseed: 查看会话列表" },
-      { "command": "badseed.cancelTask", "title": "Badseed: 取消当前任务" },
-      { "command": "badseed.disconnect", "title": "Badseed: 断开连接" }
+      {
+        "command": "badseed.connect",
+        "title": "Badseed: 连接（保存令牌并启动 app-server）"
+      },
+      {
+        "command": "badseed.newTask",
+        "title": "Badseed: 新建任务"
+      },
+      {
+        "command": "badseed.sessions",
+        "title": "Badseed: 查看会话列表"
+      },
+      {
+        "command": "badseed.cancelTask",
+        "title": "Badseed: 取消当前任务"
+      },
+      {
+        "command": "badseed.disconnect",
+        "title": "Badseed: 断开连接"
+      }
     ],
     "configuration": {
       "title": "Badseed",
@@ -32,11 +54,23 @@
         },
         "badseed.permissionMode": {
           "type": "string",
-          "enum": ["auto", "confirm", "plan"],
+          "enum": [
+            "auto",
+            "confirm",
+            "plan"
+          ],
           "default": "confirm",
           "description": "新任务的执行模式；confirm 时需在通知里审批工具调用"
         }
       }
     }
-  }
+  },
+  "scripts": {
+    "test": "node --test test/client.test.js"
+  },
+  "files": [
+    "extension.js",
+    "client.js",
+    "README.md"
+  ]
 }

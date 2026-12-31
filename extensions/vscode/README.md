@@ -14,10 +14,14 @@
 
 - 令牌只存 VSCode `SecretStorage`，不写 settings/工作区文件。
 - 扩展只通过 stdio JSON-RPC 与 `badseed-cli app-server` 通信（`initialize/ping/session.list/session.create/task.create/task.subscribe/task.approve/task.cancel/task.unsubscribe`），所有任务执行与沙箱策略仍由 Badseed 服务端负责。
-- 无原生依赖，`extension.js` 为纯 CommonJS；打包可直接 `npx @vscode/vsce package`（发布前在扩展市场账号下配置 publisher）。
+- 无原生依赖，`client.js`（AppServerClient 协议客户端）与 `extension.js`（VSCode 命令/通知壳）均为纯 CommonJS；打包可直接 `npx @vscode/vsce package`（发布前在扩展市场账号下配置 publisher）。
 
 ## 本地校验
 
 ```bash
 node --check extensions/vscode/extension.js
+node --check extensions/vscode/client.js
+cd extensions/vscode && npm test   # 使用 test/fake-app-server.js 验证 initialize/session/task/subscribe/approve/通知/退出
 ```
+
+`test/client.test.js` 通过假 app-server 走通完整 JSON-RPC 往返；真实 VSCode 环境仍建议在发布前实机验收。

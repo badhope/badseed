@@ -15,7 +15,7 @@ func TestConnectPageHTML(t *testing.T) {
 	})
 	html := html.UnescapeString(raw)
 	for _, want := range []string{
-		"Badseed Desktop", "NOCTURNE SEED", "连接到你的 Badseed", "https://bs.badhope.top",
+		"Badseed Desktop", "BADSEED · WINDOWS CLIENT", "连接到你的 Badseed", "https://bs.badhope.top",
 		"https://self.example.com/badseed", "window.badseedConnect", "__badseedConnectResult",
 		"v1.0.0", "Ctrl+Alt+B", "系统自带 WebView2", "关闭收进托盘",
 	} {

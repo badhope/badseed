@@ -232,9 +232,7 @@ export function CommandPalette({ open, onClose, actions, recent, onOpenSession, 
           <div className="cmd-shortcuts" aria-label="键盘快捷键">
             <div className="cmd-shortcuts-title">键盘快捷键</div>
             {[
-              ["Ctrl / ⌘ + K", "打开搜索与命令面板"],
-              ["Ctrl / ⌘ + Shift + O", "新建对话"],
-              ["/", "聚焦输入框 / 打开快捷指令"],
+              ...KEY_ACTIONS.map((a) => [comboLabel(keymap[a.id]), a.label] as [string, string]),
               ["@", "引用工作区文件（工作区任务支持）"],
               ["$", "调用工作区技能"],
               ["Enter", "发送消息；面板中打开选中项"],

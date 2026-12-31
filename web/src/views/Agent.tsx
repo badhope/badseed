@@ -5,11 +5,15 @@ import { IconBack, IconClose, IconDownload, IconExpand, IconExternal, IconFolder
 import { copyText, fmtDateTime, fmtSize } from "../utils"
 import { uiConfirm, uiPrompt } from "../components/DialogHost"
 import { useLeaveGuard } from "../hooks/useLeaveGuard"
-import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
+import { ContextBar, type ContextStat, type ContextAction } from "../components/ContextBar"
 import PtyTerminal from "../components/PtyTerminal"
 import { BrowserPanel } from "../components/BrowserPanel"
 import { usePagedList } from "../hooks/usePagedList"
 import { ListLoadMore } from "../components/PageState"
+import { buildFileTreeEntries, isBuiltinSkillPath } from "./agent/fileTree"
+import { GitGraphPanel, type GitGraphCommit } from "./agent/GitGraphPanel"
+import { WorktreePanel, type GitWorktree } from "./agent/WorktreePanel"
+import { SubagentModal } from "./agent/SubagentModal"
 
 type AgentEvent = {
   id: number
@@ -293,8 +297,6 @@ type GitFileStatus = { path: string; index: string; worktree: string; label: str
 type GitRepoState = { is_repo: boolean; branch: string; upstream?: string; ahead: number; behind: number; files: GitFileStatus[]; clean: boolean; git_ok: boolean; sandbox: boolean }
 type TerminalInfo = { id: string; command: string; pgid: number; running: boolean; interactive?: boolean; pty?: boolean; cols?: number; rows?: number; exit_code: number; started_at: string; log_size: number; log: string; preview_port?: number; network?: string; limit_reason?: string }
 type LSPTool = { key: string; name: string; installed: boolean; path: string }
-type GitWorktree = { path: string; branch: string; head: string; main: boolean; status?: string; changed?: number; ahead?: number; behind?: number }
-type GitGraphCommit = { hash: string; short: string; parents: string[]; refs: string[]; author: string; date: string; subject: string }
 type SandboxStatus = {
   sandbox: boolean; strict: boolean; sandbox_mode: string
   cgroup: { available: boolean; backend: string; reason?: string }
@@ -414,41 +416,6 @@ function fileKind(f: WFile) {
   if (ext === "pdf") return "pdf"
   if (ext === "html" || ext === "htm") return "html"
   return f.preview ? "text" : "binary"
-}
-
-type FileTreeEntry = { type: "dir" | "file"; path: string; name: string; depth: number; file?: WFile }
-
-function buildFileTreeEntries(items: WFile[], collapsed: Set<string>): FileTreeEntry[] {
-  type Node = { dirs: Map<string, Node>; files: WFile[] }
-  const root: Node = { dirs: new Map(), files: [] }
-  for (const f of items) {
-    const parts = f.path.split("/").filter(Boolean)
-    let node = root
-    for (let i = 0; i < parts.length - 1; i++) {
-      const seg = parts[i]
-      if (!node.dirs.has(seg)) node.dirs.set(seg, { dirs: new Map(), files: [] })
-      node = node.dirs.get(seg)!
-    }
-    node.files.push(f)
-  }
-  const out: FileTreeEntry[] = []
-  const walk = (node: Node, depth: number, prefix: string) => {
-    const dirNames = Array.from(node.dirs.keys()).sort((a, b) => a.localeCompare(b, "zh-CN"))
-    for (const d of dirNames) {
-      const path = prefix ? `${prefix}/${d}` : d
-      out.push({ type: "dir", path, name: d, depth })
-      if (!collapsed.has(path)) walk(node.dirs.get(d)!, depth + 1, path)
-    }
-    const sorted = [...node.files].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
-    for (const f of sorted) out.push({ type: "file", path: f.path, name: f.name, depth, file: f })
-  }
-  walk(root, 0, "")
-  return out
-}
-
-/** 内置技能目录属于工作区基础设施，不当作任务产物展示。 */
-function isBuiltinSkillPath(path: string): boolean {
-  return path === "skills" || path.startsWith("skills/") || /^projects\/[^/]+\/skills(\/|$)/.test(path)
 }
 
 /** 把后端 usage 事件里的 JSON 统计转成一行可读摘要，避免原始 JSON 直接铺在时间线上。 */
@@ -2227,14 +2194,14 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
       </div>
 
       {tasks.length > 0 && (
-        <SeedLine
+        <ContextBar
           hint="这个工作区线程的进度"
           defaultOpen
-          storageKey="bs_agent_seedline_open"
+          storageKey="bs_agent_context_open"
           stats={(() => {
             const last = tasks[tasks.length - 1]
             const changed = tasks.reduce((n, t) => n + (t.changes?.length || 0), 0)
-            const list: SeedStat[] = [
+            const list: ContextStat[] = [
               { label: "任务", value: `${tasks.length} 个` },
               { label: "当前", value: STATUS_LABEL[last.status] || last.status },
               { label: "改动", value: `${changed} 个文件` },
@@ -2246,7 +2213,7 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
           actions={[
             { label: "看产物", onClick: () => void openSideTab("files"), title: "打开右侧产物列表" },
             { label: "刷新", onClick: () => { void loadTasks(sessionId); void loadFiles(true) }, title: "刷新当前任务进度与产物" },
-          ] satisfies SeedAction[]}
+          ] satisfies ContextAction[]}
         />
       )}
       <div className={`agent-layout ${sideTab === "preview" && preview && !previewWide ? "preview-side" : ""} ${previewWide && preview ? "preview-wide" : ""} ${splitTerm && preview && sideTab === "preview" ? "split-term" : ""}`}>
@@ -3126,67 +3093,26 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
                     {rt.sandbox_policy?.network === "proxy" && rt.resources && (!rt.resources.proxy.available || !rt.resources.proxy.socat) && <span className="badge" style={{ color: "var(--danger)" }} title={rt.resources.proxy.reason || "白名单代理暂不可用，proxy 模式下命令会被拒绝"}>代理不可用</span>}
                     {rt.browser && <span className={`badge${rt.browser.available ? " accent" : ""}`} title={rt.browser.error || "内置 Playwright MCP：智能体可真实打开网页、点击并截图验收"}>浏览器 {rt.browser.available ? "可用" : "未安装"}</span>}
                   </div>
-                  <div className="repo-graph">
-                    <div className="repo-graph-head">
-                      <span className="repo-section-title">提交图</span>
-                      <span className="small muted">当前 {gitGraphCurrent || rt.git.branch || "main"}</span>
-                      <button className="btn ghost small" disabled={gitGraphBusy} onClick={() => void loadGitGraph(true)} title="刷新提交图与分支">{gitGraphBusy ? "读取中…" : "刷新"}</button>
-                    </div>
-                    {gitGraphBranches.length > 0 && (
-                      <div className="repo-branch-chips" role="group" aria-label="切换分支">
-                        {gitGraphBranches.map((b) => (
-                          <button key={b} type="button" className={`repo-branch-chip${b === (gitGraphCurrent || rt.git.branch) ? " on" : ""}`} disabled={rtBusy || b === (gitGraphCurrent || rt.git.branch)} onClick={() => void switchRepoBranch(b)} title={b === (gitGraphCurrent || rt.git.branch) ? "当前分支" : `切换到分支 ${b}`}>{b}</button>
-                        ))}
-                      </div>
-                    )}
-                    {gitGraphErr && <div className="small repo-err">{gitGraphErr}</div>}
-                    {!gitGraphBusy && !gitGraphErr && gitGraph.length === 0 && <div className="small muted repo-graph-empty">还没有提交记录。提交一次改动后，这里会出现提交图和分支引用。</div>}
-                    {gitGraph.length > 0 && (
-                      <div className="repo-graph-list">
-                        {gitGraph.map((c) => (
-                          <div className={`repo-graph-row${c.parents.length > 1 ? " merge" : ""}`} key={c.hash}>
-                            <span className="repo-graph-node" aria-hidden="true"><i /></span>
-                            <div className="repo-graph-main">
-                              <div className="repo-graph-subject">
-                                {c.refs.map((r) => <span key={r} className={`repo-ref-tag${r.includes("HEAD") ? " head" : ""}`}>{r.replace("HEAD -> ", "")}</span>)}
-                                <span>{c.subject}</span>
-                              </div>
-                              <div className="small muted repo-graph-meta">{c.author} · {c.date} · <code>{c.short}</code>{c.parents.length > 1 ? " · 合并提交" : ""}</div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {gitGraphMore && <button className="btn ghost small" disabled={gitGraphBusy} onClick={() => void loadGitGraph(false)}>{gitGraphBusy ? "加载中…" : "加载更多提交"}</button>}
-                  </div>
-                  <div className="repo-worktrees">
-                    <div className="repo-graph-head"><span className="repo-section-title">工作树</span><span className="small muted">{(rt.worktrees || []).filter((w) => !w.main).length} 个独立工作树</span></div>
-                    {(rt.worktrees || []).filter((w) => !w.main).length === 0 ? (
-                      <div className="small muted repo-graph-empty">还没有独立工作树。在下方输入名称并点「工作树」即可创建；并行任务也会自动创建独立工作树。</div>
-                    ) : (
-                      (rt.worktrees || []).filter((w) => !w.main).map((w) => {
-                        const name = w.path.replace(/^\.badseed\/worktrees\//, "")
-                        const statusLabel = w.status === "dirty" ? `${w.changed || 1} 项改动` : w.status === "missing" ? "目录缺失" : "干净"
-                        return (
-                          <div className="repo-worktree-row" key={w.path}>
-                            <div className="repo-wt-main">
-                              <span className="repo-wt-name" title={w.path}>{name}</span>
-                              <span className="small muted repo-wt-branch" title={w.branch}>{w.branch}</span>
-                              <span className={`badge${w.status === "dirty" ? " accent" : ""}`}>{statusLabel}</span>
-                              {(w.ahead || 0) > 0 && <span className="badge" title="相对主分支的新提交">领先 {w.ahead}</span>}
-                              {(w.behind || 0) > 0 && <span className="badge" title="落后主分支的提交">落后 {w.behind}</span>}
-                            </div>
-                            <div className="repo-wt-actions">
-                              <button className="btn small" disabled={rtBusy} onClick={() => void worktreeAction(name, "merge")} title="提交并合并回主工作区当前分支">合并</button>
-                              <button className="btn ghost small" disabled={rtBusy} onClick={() => void openWorktreeInTerminal(name)} title="在主工作区的终端里打开这个工作树">在主工作区打开</button>
-                              <button className="btn ghost small" disabled={rtBusy} onClick={() => void worktreeAction(name, "remove")} title="移除工作树目录">移除</button>
-                              <button className="btn ghost small repo-danger" disabled={rtBusy} onClick={() => void worktreeAction(name, "discard")} title="丢弃工作树并删除分支">丢弃</button>
-                            </div>
-                          </div>
-                        )
-                      })
-                    )}
-                  </div>
+                  <GitGraphPanel
+                    branches={gitGraphBranches}
+                    current={gitGraphCurrent || rt.git.branch || "main"}
+                    commits={gitGraph}
+                    busy={gitGraphBusy}
+                    err={gitGraphErr}
+                    hasMore={gitGraphMore}
+                    disabled={rtBusy}
+                    onRefresh={() => void loadGitGraph(true)}
+                    onLoadMore={() => void loadGitGraph(false)}
+                    onSwitch={(b) => void switchRepoBranch(b)}
+                  />
+                  <WorktreePanel
+                    worktrees={rt.worktrees || []}
+                    busy={rtBusy}
+                    onMerge={(name) => void worktreeAction(name, "merge")}
+                    onOpen={(name) => void openWorktreeInTerminal(name)}
+                    onRemove={(name) => void worktreeAction(name, "remove")}
+                    onDiscard={(name) => void worktreeAction(name, "discard")}
+                  />
                   {rt.git.files.length > 0 && (
                     <div className="repo-files">
                       {rt.git.files.map((f) => (
@@ -3418,43 +3344,15 @@ export function Agent({ models, initialSessionId, onInitialSessionConsumed, onBa
         </aside>
       </div>
       {subDir && (
-        <div className="subagent-modal-mask" role="button" tabIndex={-1} aria-label="关闭子智能体详情" onClick={(e) => { if (e.target === e.currentTarget) setSubDir(null) }} onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setSubDir(null) }}>
-          <div className="subagent-modal" role="dialog" aria-modal="true" aria-label="子智能体详情">
-            <div className="subagent-modal-head">
-              <div className="subagent-modal-title">
-                <span className="agent-subtask-dot" aria-hidden="true" />
-                <b>{subDir.sub.description || "子任务"}</b>
-                <span className={`agent-status ${subDir.sub.status}`}>{STATUS_LABEL[subDir.sub.status] || subDir.sub.status}</span>
-              </div>
-              <button type="button" className="btn ghost small" onClick={() => setSubDir(null)} aria-label="关闭子智能体详情"><IconClose size={14} /></button>
-            </div>
-            <div className="subagent-meta-grid">
-              <div><span className="muted">角色</span><b>{subDir.sub.mode === "write" ? "可写子智能体" : "只读子智能体"}</b></div>
-              <div><span className="muted">模型</span><b>{subDir.sub.model_name || subDir.sub.model || "自动"}</b></div>
-              <div><span className="muted">轮次</span><b>{subDir.sub.rounds || 0}{subDir.sub.max_rounds ? ` / ${subDir.sub.max_rounds}` : ""}</b></div>
-              <div><span className="muted">Tokens</span><b>输入 {subDir.sub.prompt_tokens || 0} · 输出 {subDir.sub.completion_tokens || 0}</b></div>
-              <div><span className="muted">创建</span><b>{subDir.sub.created_at ? new Date(subDir.sub.created_at * 1000).toLocaleString("zh-CN") : "—"}</b></div>
-              <div><span className="muted">结束</span><b>{subDir.sub.finished_at ? new Date(subDir.sub.finished_at * 1000).toLocaleString("zh-CN") : "进行中"}</b></div>
-            </div>
-            {subDir.sub.error && <pre className="agent-subtask-out error">{subDir.sub.error}</pre>}
-            <div className="subagent-section-title">结果</div>
-            <pre className="agent-subtask-out">{subDir.sub.result || (subDir.sub.status === "queued" || subDir.sub.status === "running" ? "子智能体仍在执行中，完成后会在这里显示结果。" : "没有返回文本结果。")}</pre>
-            <div className="subagent-section-title">事件（来自所属任务持久化记录）</div>
-            {(() => {
-              const evs = (subDir.task.events || []).filter((ev) => ev.name === "task" || (subDir.sub.description && (ev.summary || "").includes(subDir.sub.description)) || (ev.input || "").includes(subDir.sub.id))
-              return evs.length === 0 ? <div className="small muted">没有匹配到独立的子智能体事件；子智能体的调用记录在所属任务的 task 工具事件中，结果以上方为准。</div> : evs.slice(-12).map((ev) => (
-                <div className={`subagent-ev ${ev.status}`} key={ev.id}>
-                  <div className="small"><b>{TOOL_LABEL[ev.name] || ev.name}</b> · {ev.summary} <span className="muted">{ev.status}</span></div>
-                  {ev.output && <pre className="agent-subtask-out">{ev.output}</pre>}
-                </div>
-              ))
-            })()}
-            <div className="subagent-modal-foot">
-              <button type="button" className="btn small" onClick={() => { setSubDir(null); void cancelSubtask(subDir.task.id, subDir.sub.id) }} disabled={!(subDir.sub.status === "queued" || subDir.sub.status === "running") || cancelingSubtask === subDir.sub.id}>{cancelingSubtask === subDir.sub.id ? "取消中…" : "取消子智能体"}</button>
-              <button type="button" className="btn small" onClick={() => setSubDir(null)}>关闭</button>
-            </div>
-          </div>
-        </div>
+        <SubagentModal
+          task={subDir.task}
+          sub={subDir.sub}
+          canceling={cancelingSubtask === subDir.sub.id}
+          statusLabel={STATUS_LABEL}
+          toolLabel={TOOL_LABEL}
+          onClose={() => setSubDir(null)}
+          onCancel={() => { const cur = subDir; setSubDir(null); void cancelSubtask(cur.task.id, cur.sub.id) }}
+        />
       )}
     </div>
   )

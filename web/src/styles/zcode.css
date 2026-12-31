@@ -1,6 +1,6 @@
 /* ============================================================
    Badseed · ZCode Neutral 覆盖层
-   替代已下线的 nocturne.css：中性灰白、细边框、低圆角、无纹理/无 3D 装饰。
+   中性灰白、细边框、低圆角、无纹理/无 3D 装饰。
    ============================================================ */
 
 /* 桌面端不显示移动底栏；移动端固定在底部 */
@@ -46,7 +46,7 @@
 .home-greet h1 { font-size: clamp(26px, 3vw, 32px); font-weight: 650; line-height: 1.25; letter-spacing: -.03em; color: var(--ink-2); }
 .home-greet p { max-width: 520px; margin: 8px auto 0; font-size: 14px; line-height: 1.6; color: var(--sub); }
 
-/* Sonner 提示条（原 bs-toast 仅在 nocturne.css 中定义） */
+/* 全局提示条 */
 .bs-toast {
   background: var(--panel) !important; color: var(--text) !important;
   border: 1px solid var(--line) !important; border-radius: 10px !important;
@@ -829,8 +829,8 @@
   .settings-side-head h2 { display: none !important; }
   .page .lead { font-size: 12.5px; line-height: 1.55; margin: 0 0 10px; }
   .settings-side-head .lead { margin-bottom: 0; }
-  /* 移除对话顶部“种子线”条，给聊天内容让位 */
-  .seed-line { display: none !important; }
+  /* 移动端隐藏对话顶部上下文条，给聊天内容让位 */
+  .context-bar { display: none !important; }
   .chat-top, .mobile-page-bar { padding-top: env(safe-area-inset-top); height: calc(44px + env(safe-area-inset-top)); }
 }
 
@@ -838,7 +838,7 @@
 .agent-mobile-title, .agent-head-ops .agent-panel-toggle { display: none; }
 @media (max-width: 720px) {
   .agent { padding: 0; min-height: 0; }
-  .agent .seed-line { display: none !important; }
+  .agent .context-bar { display: none !important; }
   .agent-head {
     display: block !important; padding: 0 6px !important; margin: 0; min-height: 0 !important; height: auto;
     border-bottom: 1px solid var(--line-soft); background: var(--bg); position: relative; z-index: 25;

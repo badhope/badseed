@@ -249,20 +249,20 @@ func (a *API) handleShareOG(w http.ResponseWriter, r *http.Request) {
 	}
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">`)
-	b.WriteString(`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07110D"/><stop offset="1" stop-color="#10241A"/></linearGradient></defs>`)
+	b.WriteString(`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0A0A0A"/><stop offset="1" stop-color="#262626"/></linearGradient></defs>`)
 	b.WriteString(`<rect width="1200" height="630" fill="url(#g)"/>`)
-	b.WriteString(`<circle cx="1050" cy="110" r="180" fill="#C8F36A" opacity="0.08"/><circle cx="180" cy="560" r="220" fill="#C8F36A" opacity="0.05"/>`)
-	b.WriteString(`<text x="80" y="120" fill="#C8F36A" font-size="34" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">Badseed · 对话分享</text>`)
+	b.WriteString(`<circle cx="1050" cy="110" r="180" fill="#FAFAFA" opacity="0.06"/><circle cx="180" cy="560" r="220" fill="#FAFAFA" opacity="0.04"/>`)
+	b.WriteString(`<text x="80" y="120" fill="#A3A3A3" font-size="34" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">Badseed · 对话分享</text>`)
 	y := 250
 	for _, ln := range lines {
-		b.WriteString(fmt.Sprintf(`<text x="80" y="%d" fill="#F3E9D2" font-size="72" font-weight="700" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, y, ln))
+		b.WriteString(fmt.Sprintf(`<text x="80" y="%d" fill="#FAFAFA" font-size="72" font-weight="700" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, y, ln))
 		y += 95
 	}
 	d := []rune(desc)
 	if len(d) > 34 {
 		d = d[:34]
 	}
-	b.WriteString(fmt.Sprintf(`<text x="80" y="530" fill="#B9C6B2" font-size="30" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, html.EscapeString(string(d))))
+	b.WriteString(fmt.Sprintf(`<text x="80" y="530" fill="#A3A3A3" font-size="30" font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">%s</text>`, html.EscapeString(string(d))))
 	b.WriteString(`</svg>`)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

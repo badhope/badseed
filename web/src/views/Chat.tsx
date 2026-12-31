@@ -16,7 +16,8 @@ import {
 import { createSmoothStream, type SmoothStream } from "../smoothStream"
 import { Markdown } from "../components/Markdown"
 import { WorkPanel } from "../components/WorkPanel"
-import { SeedLine, type SeedStat, type SeedAction } from "../components/SeedLine"
+import { ContextBar, type ContextStat, type ContextAction } from "../components/ContextBar"
+import { ImageAnnotator } from "../components/ImageAnnotator"
 import { IconClose, IconColumns, IconCopy, IconDownload, IconFolder, IconGlobe, IconMic, IconPaperclip, IconPlus, IconPencil, IconPin, IconRefresh, IconRobot, IconSearch, IconSend, IconShare, IconTerminal, IconThumbDown, IconThumbUp, IconTrash, IconVolume, IconWand } from "../components/Icons"
 import { BrandMark } from "../components/Brand"
 
@@ -351,6 +352,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     try { return localStorage.getItem("bs_use_kb") === "1" } catch { return false }
   })
   const [images, setImages] = useState<string[]>([])
+  const [editImageIdx, setEditImageIdx] = useState<number | null>(null)
   const [err, setErr] = useState("")
   const [visibleCount, setVisibleCount] = useState(60)
   const draftLoadedRef = useRef(false)
@@ -993,6 +995,22 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     const files = Array.from(e.target.files || [])
     e.target.value = ""
     addFiles(files)
+  }
+
+  async function applyAnnotatedImage(idx: number, res: { id?: string; name?: string; blob?: Blob }) {
+    try {
+      let blob = res.blob
+      if (!blob && res.id) {
+        const r = await fetch(`/api/files/${encodeURIComponent(res.id)}`, { credentials: "same-origin" })
+        if (!r.ok) throw new Error("读取标注图片失败")
+        blob = await r.blob()
+      }
+      if (!blob) throw new Error("缺少图片数据")
+      const url = await fileToChatDataURL(new File([blob], res.name || "标注图片.png", { type: blob.type || "image/png" }))
+      setImages((prev) => prev.map((x, j) => (j === idx ? url : x)))
+    } catch (e: any) {
+      setErr(e?.message || "应用标注图片失败")
+    }
   }
 
   function onPasteFiles(e: React.ClipboardEvent) {
@@ -2080,7 +2098,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
   const hasMsgs = messages.length > 0
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant" && !!m.content && !m.streaming)
   const lastUser = [...messages].reverse().find((m) => m.role === "user")
-  const seedStats: SeedStat[] = []
+  const seedStats: ContextStat[] = []
   if (hasMsgs) {
     const asked = messages.filter((m) => m.role === "user").length
     const attachments = messages.reduce((n, m) => n + (m.attachments?.length || 0), 0)
@@ -2100,7 +2118,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
     const prompt = `请基于下面这段对话继续完成任务，先检查当前工作区文件与已完成内容，不要重复已经做过的工作。\n\n【之前的问题】\n${q || "（见对话）"}\n\n【已有回答】\n${a || "（暂无回答）"}\n\n【接下来要做】\n`
     onOpenWorkspaceTemplate(prompt)
   }
-  const seedActions: SeedAction[] = hasMsgs ? [
+  const seedActions: ContextAction[] = hasMsgs ? [
     { label: "存为笔记", onClick: () => { if (lastAssistant) void saveAnswerAsNote(lastAssistant) }, disabled: !lastAssistant, title: "把最近一次回答存进笔记，后续可继续编辑" },
     { label: "去工作区继续", onClick: seedToWorkspace, disabled: !onOpenWorkspaceTemplate, title: "带着这段对话的上下文进入工作区，接着做事并交付产物" },
     { label: "分享", onClick: () => setShareOptsOpen(true), title: "生成只读分享链接" },
@@ -2171,7 +2189,7 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
           <button className="btn ghost small" onClick={() => setShareOptsOpen(false)}>取消</button>
         </div>
       )}
-      {hasMsgs && <SeedLine stats={seedStats} actions={seedActions} hint="对话工具 · 存为笔记 / 分享 / 导出" storageKey="bs_chat_seedline_open" />}
+      {hasMsgs && <ContextBar stats={seedStats} actions={seedActions} hint="对话工具 · 存为笔记 / 分享 / 导出" storageKey="bs_chat_context_open" />}
       {toolNote && <div className="small muted tool-note"><Wrench size={13} aria-hidden="true" /> 已调用工具：{toolNote}</div>}
       {selQuote && (
         <div className="sel-quote-bar" role="toolbar" aria-label="选中文本操作" style={{ left: selQuote.x, top: selQuote.y }}>
@@ -2727,9 +2745,10 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
               </div>
             ))}
             {images.map((src, i) => (
-              <div className="attach" key={i}>
-                <img src={src} alt="" />
-                <button onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}><IconClose size={11} /></button>
+              <div className="attach img-chip" key={i}>
+                <img src={src} alt={`待发送图片 ${i + 1}`} />
+                <button type="button" className="attach-edit" onClick={() => setEditImageIdx(i)} title="标注 / 裁剪这张图片" aria-label={`编辑图片 ${i + 1}`}>标注</button>
+                <button type="button" className="attach-remove" onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))} aria-label="移除图片"><IconClose size={11} /></button>
               </div>
             ))}
           </div>
@@ -2902,6 +2921,15 @@ export function Chat({ me, models, autoInfo, hidden, onUsage, drawerSignal, assi
             </div>
           )}
         </div>
+      {editImageIdx !== null && images[editImageIdx] && (
+        <ImageAnnotator
+          src={images[editImageIdx]}
+          name={`附图-${editImageIdx + 1}.png`}
+          persist={false}
+          onClose={() => setEditImageIdx(null)}
+          onSaved={(res) => { const idx = editImageIdx; setEditImageIdx(null); void applyAnnotatedImage(idx, res) }}
+        />
+      )}
       </div>
     )
   }
