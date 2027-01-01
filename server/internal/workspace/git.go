@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"badseed.local/internal/shquote"
 )
 
 // GitFileStatus 是 git status --porcelain 的一行。
@@ -175,16 +177,8 @@ func GitWorktreeDiscard(root, name string) (string, error) {
 	return "已丢弃工作树 " + name + " 及其改动", nil
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 func gitQuoted(args []string) string {
-	parts := make([]string, len(args))
-	for i, a := range args {
-		parts[i] = shellQuote(a)
-	}
-	return strings.Join(parts, " ")
+	return shquote.Join(args...)
 }
 
 func gitPrefix() string {

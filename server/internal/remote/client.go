@@ -17,6 +17,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"badseed.local/internal/shquote"
 )
 
 const (
@@ -543,10 +545,6 @@ type ExecResult struct {
 	DurationMS int64  `json:"duration_ms"`
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // Exec 在远程根目录执行一次非交互命令，限制超时与输出大小；非零退出码作为正常结果返回。
 func (c *Client) Exec(ctx context.Context, root, command string, timeout time.Duration) (ExecResult, error) {
 	command = strings.TrimSpace(command)
@@ -562,7 +560,7 @@ func (c *Client) Exec(ctx context.Context, root, command string, timeout time.Du
 	}
 	start := time.Now()
 	if c.local {
-		script := "cd -- " + shellQuote(nr) + " && " + command
+		script := "cd -- " + shquote.Quote(nr) + " && " + command
 		res, lerr := c.runRuntimeScript(ctx, script, nil, MaxExecOutput, timeout)
 		if lerr != nil {
 			if errors.Is(lerr, context.DeadlineExceeded) {

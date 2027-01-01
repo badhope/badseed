@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"badseed.local/internal/shquote"
 	"badseed.local/internal/workspace"
 )
 
@@ -123,9 +124,9 @@ for p in sys.argv[1:]:
         print(f"{p}: {e}")
         bad+=1
 sys.exit(1 if bad else 0)`
-		parts := []string{shellQuote("python3"), "-c", shellQuote(script)}
+		parts := []string{shquote.Quote("python3"), "-c", shquote.Quote(script)}
 		for _, rel := range pyScoped {
-			parts = append(parts, shellQuote(filepath.Join(root, filepath.FromSlash(rel))))
+			parts = append(parts, shquote.Quote(filepath.Join(root, filepath.FromSlash(rel))))
 		}
 		res := workspace.Exec(ctx, root, strings.Join(parts, " "), 45*time.Second)
 		if res.ExitCode != 0 || res.TimedOut {
@@ -171,8 +172,4 @@ sys.exit(1 if bad else 0)`
 		label = "诊断 " + sub
 	}
 	return agentToolOutcome{Summary: label, Output: strings.TrimSpace(b.String()), IsError: len(issues) > 0}
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

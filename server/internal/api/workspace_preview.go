@@ -8,28 +8,17 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/html"
+
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
 )
 
-var (
-	previewRootAttrRe = regexp.MustCompile(`(?i)(src|href|action)=(["'])(/[^"']*)`)
-	previewCSSURLRe   = regexp.MustCompile(`(?i)url\((['"]?)(/[^)'"]*)`)
-)
+var previewCSSURLRe = regexp.MustCompile(`(?i)url\((['"]?)(/[^)'"]*)`)
 
-func previewRewriteURLs(s, prefix string) string {
-	s = previewRootAttrRe.ReplaceAllStringFunc(s, func(m string) string {
-		i := strings.Index(m, "=")
-		if i < 0 || i+2 >= len(m) {
-			return m
-		}
-		val := m[i+2:]
-		if strings.HasPrefix(val, "//") {
-			return m
-		}
-		return m[:i+2] + prefix + val
-	})
-	s = previewCSSURLRe.ReplaceAllStringFunc(s, func(m string) string {
+// previewRewriteCSS 改写 CSS 里的根相对 url(...)；CSS 语法不是 HTML，保持轻量正则处理。
+func previewRewriteCSS(s, prefix string) string {
+	return previewCSSURLRe.ReplaceAllStringFunc(s, func(m string) string {
 		rest := m[4:] // 跳过 "url("
 		quote := ""
 		if strings.HasPrefix(rest, `"`) || strings.HasPrefix(rest, `'`) {
@@ -41,25 +30,50 @@ func previewRewriteURLs(s, prefix string) string {
 		}
 		return "url(" + quote + prefix + rest
 	})
-	return s
 }
 
-func previewInjectBase(html, prefix string) string {
-	base := `<base href="` + prefix + `/">`
-	lower := strings.ToLower(html)
-	if idx := strings.Index(lower, "<head"); idx >= 0 {
-		if gt := strings.IndexByte(html[idx:], '>'); gt >= 0 {
-			pos := idx + gt + 1
-			return html[:pos] + base + html[pos:]
+// previewRewriteHTML 用标准 HTML 解析器改写根相对 src/href/action，并在 head 注入 <base>。
+// 相比正则替换，不会误改 <script>/<style>/注释里的文本，也能正确处理单引号、无引号与实体转义。
+func previewRewriteHTML(s, prefix string) string {
+	doc, err := html.Parse(strings.NewReader(s))
+	if err != nil {
+		return s
+	}
+	var head *html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if n.Data == "head" && head == nil {
+				head = n
+			}
+			for i := range n.Attr {
+				switch strings.ToLower(n.Attr[i].Key) {
+				case "src", "href", "action":
+					v := n.Attr[i].Val
+					if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+						n.Attr[i].Val = prefix + v
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
 		}
 	}
-	if idx := strings.Index(lower, "<html"); idx >= 0 {
-		if gt := strings.IndexByte(html[idx:], '>'); gt >= 0 {
-			pos := idx + gt + 1
-			return html[:pos] + "<head>" + base + "</head>" + html[pos:]
+	walk(doc)
+	if head != nil {
+		base := &html.Node{Type: html.ElementNode, Data: "base", Attr: []html.Attribute{{Key: "href", Val: prefix + "/"}}}
+		if head.FirstChild != nil {
+			head.InsertBefore(base, head.FirstChild)
+		} else {
+			head.AppendChild(base)
 		}
 	}
-	return base + html
+	var b strings.Builder
+	if err := html.Render(&b, doc); err != nil {
+		return s
+	}
+	return b.String()
 }
 
 var previewHTTPClient = &http.Client{
@@ -152,9 +166,11 @@ func (a *API) handleWorkspacePreview(w http.ResponseWriter, r *http.Request, u s
 			writeErr(w, 502, "读取本地服务响应失败")
 			return
 		}
-		out := previewRewriteURLs(string(raw), prefix)
+		out := string(raw)
 		if rewriteHTML {
-			out = previewInjectBase(out, prefix)
+			out = previewRewriteHTML(out, prefix)
+		} else if rewriteCSS {
+			out = previewRewriteCSS(out, prefix)
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.WriteString(w, out)

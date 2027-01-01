@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"badseed.local/internal/shquote"
 )
 
 // 本机 Docker Engine API 直连：只使用标准 HTTP API（unix socket 或回环 TCP），不依赖 Docker CLI 或 SSH。
@@ -401,7 +403,7 @@ func (s *dockerPTYState) code() int {
 }
 
 func (c *Client) startDockerPTY(root, command string, cols, rows int) (*PTYSession, error) {
-	script := "cd -- " + shellQuote(root) + " && " + ptyInnerCommand(command)
+	script := "cd -- " + shquote.Quote(root) + " && " + ptyInnerCommand(command)
 	execID, err := c.dockerExecCreate(context.Background(), script, true, true)
 	if err != nil {
 		return nil, err

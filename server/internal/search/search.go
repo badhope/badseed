@@ -1,11 +1,10 @@
 package search
 
 import (
+	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	stdhtml "html"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mmcdole/gofeed"
 	xhtml "golang.org/x/net/html"
 
 	"badseed.local/internal/safehttp"
@@ -120,28 +120,22 @@ func bingRSS(ctx context.Context, q string, n int) ([]Result, error) {
 	return parseBingRSS(body, n), nil
 }
 
-type bingRSSDoc struct {
-	Channel struct {
-		Items []struct {
-			Title       string `xml:"title"`
-			Link        string `xml:"link"`
-			Description string `xml:"description"`
-		} `xml:"item"`
-	} `xml:"channel"`
-}
-
+// parseBingRSS 用 gofeed 解析必应返回的 RSS（自动处理 XML 实体、编码与命名空间）。
 func parseBingRSS(body []byte, n int) []Result {
-	var doc bingRSSDoc
-	if err := xml.Unmarshal(body, &doc); err != nil {
+	feed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+	if err != nil || feed == nil {
 		return nil
 	}
 	out := make([]Result, 0, n)
 	seen := map[string]bool{}
-	for _, it := range doc.Channel.Items {
+	for _, it := range feed.Items {
 		if len(out) >= n {
 			break
 		}
-		link := strings.TrimSpace(stdhtml.UnescapeString(it.Link))
+		if it == nil {
+			continue
+		}
+		link := strings.TrimSpace(it.Link)
 		title := clean(it.Title)
 		if link == "" || title == "" || !strings.HasPrefix(link, "http") || seen[link] {
 			continue

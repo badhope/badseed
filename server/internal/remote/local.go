@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"badseed.local/internal/shquote"
 )
 
 const DefaultDockerEndpoint = "unix:///var/run/docker.sock"
@@ -194,7 +196,7 @@ func (c *Client) startLocalWSLPTY(root, command string, cols, rows int) (*PTYSes
 	if err != nil {
 		return nil, err
 	}
-	script := "cd -- " + shellQuote(root) + " && " + ptyInnerCommand(command)
+	script := "cd -- " + shquote.Quote(root) + " && " + ptyInnerCommand(command)
 	cmd := exec.Command(exe, "-d", c.runtimeTarget, "--", "sh", "-lc", script)
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	ws := &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}

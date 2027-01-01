@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.47.1`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.47.2`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -358,6 +358,7 @@ badseed/
 - [x] 移动端离线阅读与待发队列（v1.47.0 复核：IndexedDB 离线缓存 + 按账号隔离的 localStorage outbox，最多 20 条，联网自动续发；多端以服务端会话历史为准，不做跨端 outbox 合并）
 - [x] 文档站与部署方案（v1.47.0：systemd / Docker / 静态文档站一键脚本与 Nginx `/docs/` 配置）
 - [x] 服务器优化与备份调度（v1.47.1：每日备份按本地 04:00 计划点调度，启动漏备立即补跑、失败每小时重试；Nginx `/assets/` 直接读盘、安全头与 Go 端对齐、upstream keepalive；生产公网回源隧道改接源机 Nginx 内部 HTTP 入口 `127.0.0.1:4401`，公网静态资源实际经 Nginx 直出）
+- [x] 全仓开源替代与手写解析清理（v1.47.2：RSS/Atom/JSON Feed 改用 `gofeed` 并修复 Atom `<link href>` 指纹丢失；花名册 XLSX 改用既有 `excelize/v2`、CSV 整段解析支持引号跨行；插件版本约束改用 `Masterminds/semver/v3` 支持复合约束；实时预览 HTML 改用 `x/net/html` DOM 改写避免误改脚本/注释；三处重复 shell 转义统一为 `internal/shquote` 复用 `mvdan.cc/sh/v3`）
 - [x] 官方插件市场与 MCP 目录浏览
 - 明确不做：团队成员与细粒度 RBAC / 多租户企业云（个人工作台定位；协作保留会话只读分享，可选密码与有效期）
 

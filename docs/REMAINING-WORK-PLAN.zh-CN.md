@@ -125,3 +125,21 @@ v1.47.0 收口上线后，按用户「继续，还有服务器优化」追加一
 - **版本与文档**：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json` 升 `1.47.1`；`docs/openapi.json` 重新生成（353 paths / 429 operations）；`docs/eval/golden-baseline.json` 刷新（13/13，version 1.47.1）；CHANGELOG/ROADMAP/RUNBOOK/README 同步。
 - **生产发布**：release `/opt/badseed-v2/releases/20270101-083126`，包 sha256 `3d195fc36e61bdb119d30bd173a31c4478e875de2319a70c7f42684102f87d46`；主/备 `/api/health` 均为 `1.47.1`；生产 Nginx 改前配置已备份（`/root/badseed-nginx.conf.bak-20270101-083654-pre-internal` 等），新增 127.0.0.1:4401 回环入口并 reload；`badseed-hk-tunnel.service` 原单元备份为 `/root/badseed-hk-tunnel.service.bak-20270101-083703` 并切到 4401，入口 Envoy/DNS 与其它实例未动；`db-audit` 为 `ok=true`。
 - **边界**：未改动 LightClaw ACE 或其它实例的资源；未改全局 `nginx.conf` 与证书；未引入新依赖；运行数据仅由既有 idle guest 清理在备份时清理 26 个 30 天未活跃游客账号。
+
+## 6. v1.47.2 全仓开源替代审计补记（2027-01-01）
+
+按用户「部署，还有检查全部代码，看看有没有可以用开源替代的更好的？有没有什么值得引进来的？」执行全仓扫描与开源替代，原则与 v1.46.1 一致：能用成熟库直接替换的手写实现立即替换，安全/协议边界与高迁移风险项如实保留。
+
+| 项 | 手写实现 / 问题 | 开源替代与改动 | 验收 |
+|---|---|---|---|
+| A-01 RSS/Atom 订阅解析 | `api/watches.go` 用 `encoding/xml` 手写 `rssFeed`/`atomFeed`，Atom `<link href="...">` 实际取不到、只支持 RSS 2.0/Atom 有限字段；`search/search.go` 另有一套 `bingRSSDoc` 手写解析 | 引入 `github.com/mmcdole/gofeed v1.7.0` 统一解析 RSS 1.0/2.0、Atom、JSON Feed、编码与 CDATA，复用 `safehttp` 客户端与 2MB 上限；两个文件删除手写结构 | `watches_test.go` 覆盖 RSS、Atom href、Atom 仅 link 回退、空 feed 与非 feed；`go test ./internal/search` RSS 用例通过 |
+| A-02 花名册 XLSX/CSV | `exam_roster.go` 用 `archive/zip` + `encoding/xml` 手写 sharedStrings/worksheet 解析（约 180 行）；CSV 逐行 `csv.Read` 遇到引号跨行字段会拆坏 | 改用已有 `excelize/v2.OpenReader`（64MB 解压 / 16MB 单表 XML 限制，读取首个工作表）；CSV 整段 `encoding/csv` 解析，保留 TSV 与空白分列兜底 | 新增 `exam_roster_test.go`：引号逗号/跨行 CSV、TSV、空白名单、excelize 生成 XLSX、损坏文件 |
+| A-03 插件版本约束 | `plugin_market.go` 手写单运算符 `parseVersion/pluginCompatible`，不支持复合区间 | 引入 `github.com/Masterminds/semver/v3 v3.5.0`，支持复合区间、逻辑或、`~`、`^`、通配；保留裸版本号=最低版本兼容语义；版本比较继续用 `x/mod/semver` | `plugin_market_semver_test.go` 增复合区间、裸版本、`^`/`~`、`||`、非法约束用例 |
+| A-04 实时预览 HTML 改写 | `workspace_preview.go` 用正则改写属性、字符串查找注入 `<base>`，会误改脚本/注释内 `href`，对单引号/无引号属性与实体不稳健 | 改用已有 `golang.org/x/net/html` 解析 DOM 改写 `src/href/action` 并注入 `<base>`；CSS `url()` 保留 `previewRewriteCSS` | `workspace_preview_test.go` 增脚本/注释不改写、片段注入 base、协议相对 URL 不改写断言 |
+| A-05 shell 转义重复 | `api/agent_diagnose.go`、`remote/client.go`、`workspace/git.go` 三份相同手写 `shellQuote` | 新增 `internal/shquote`，`Quote/Join` 基于已有 `mvdan.cc/sh/v3/syntax.Quote` POSIX 模式并保留兜底；替换全部调用点 | `shquote_test.go` 用真实 `sh -c` 对空格、单引号、换行、`$`/反引号、中文与空串往返验证 |
+| A-06 评估未替代 | `docs_service/server.py` 轻量 Markdown 块解析、`appserver` JSON-RPC 2.0 适配、`safehttp` SSRF 校验、插件 ZIP 路径校验、`apply_patch` 解析、易支付 MD5 签名 | 前两项评估后暂保留（生产 venv 无 Markdown 库；`jsonrpc2` 对畸形 JSON 会改变现有 `-32700` 契约）；后几项属安全/协议边界不替换，记录在 CHANGELOG | 人工审阅与既有测试通过 |
+
+- **版本与依赖**：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json` 升 `1.47.2`；`server/go.mod` 新增 `github.com/mmcdole/gofeed v1.7.0`、`github.com/Masterminds/semver/v3 v3.5.0` 与间接依赖 `github.com/mmcdole/goxpp/v2 v2.0.0`，`go mod tidy` 后构建通过；`docs/openapi.json` 重新生成（1.47.2，353 paths / 429 operations）；`docs/eval/golden-baseline.json` 刷新（13/13，version 1.47.2）。
+- **验证**：`gofmt`、`go vet ./...`、`go test ./... -count=1` 全过；`go test -race ./internal/api -run 'TestFetchFeed|TestParseRoster|TestPreviewRewriteAndBase|TestPluginCompatibleSemver'` 与 `go test -race ./internal/search ./internal/shquote ./internal/workspace ./internal/remote -count=1` 通过；`go run ./cmd/openapi -check` 通过；前端 `npm run typecheck && npm run lint && npm run build` 通过；文档站重建 15 页。
+- **生产发布**：release `/opt/badseed-v2/releases/20270101-090029`，发布包 sha256 `aff44c24c00c7a77825d58f63f8cb3b2535cc26fe3372fee514713d702553dcd`；主/备 `/api/health` 均返回 `1.47.2`，`badseed-cli`/`badseed-ops` 1.47.2；线上 OpenAPI 1.47.2（353 paths / 429 operations）；`badseed-v2`/`nginx`/`badseed-hk-tunnel`/`badseed-docs` 均 active；`db-audit` 为 `ok=true`、`quick_check=ok`、外键违规 0；最新备份 `badseed-20270101-082447.db.gz` 保留；公网静态 `assets/index-CAQbgg40.js` 200 `application/javascript` + `immutable` + CSP + `nosniff`，缺失资源 404 `no-store`；匿名 Playwright 桌面/移动/登录卡 0 pageerror、0 失败资源、0 横向溢出，截图 `/tmp/bs-online-v1472/`。
+- **边界**：本轮只替换服务端手写解析/转义并部署，未改前端源码（入口哈希与 v1.47.1 相同）；未触碰 LightClaw ACE、其它实例、全局 Nginx/证书/DNS/入口 Envoy；未修改生产业务数据；`docs_service/server.py` 的 Markdown 解析替换与 `appserver` 协议库替换留待后续按需评估。

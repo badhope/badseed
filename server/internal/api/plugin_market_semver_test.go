@@ -16,6 +16,14 @@ func TestPluginCompatibleSemver(t *testing.T) {
 		{">1.0.0", "1.0.0-beta.1", false},
 		{">=abc", "1.46.0", false},
 		{"*", "1.0.0", true},
+		{">=1.0.0 <2.0.0", "1.47.2", true},
+		{">=1.0.0 <1.40.0", "1.47.2", false},
+		{"1.47.0", "1.47.2", true}, // 兼容旧写法：裸版本号表示最低版本
+		{"1.48.0", "1.47.2", false},
+		{"^1.40.0", "1.47.2", true},
+		{"~1.40.0", "1.47.2", false},
+		{">=1.0.0 || <0.5.0", "1.47.2", true},
+		{">=abc", "1.47.2", false},
 	}
 	for _, c := range cases {
 		got, reason := pluginCompatible(c.constraint, c.current)

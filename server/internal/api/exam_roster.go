@@ -1,16 +1,13 @@
 package api
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xuri/excelize/v2"
 
 	"badseed.local/internal/store"
 )
@@ -165,201 +164,71 @@ func parseRosterRows(rows [][]string) ([]store.ExamRosterStudent, error) {
 }
 
 func parseRosterCSV(data []byte) ([]store.ExamRosterStudent, error) {
-	s := strings.TrimSpace(string(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
-	if s == "" {
+	s := strings.TrimPrefix(string(data), "\ufeff")
+	if strings.TrimSpace(s) == "" {
 		return nil, errors.New("名单是空的")
 	}
-	// 统一换行；优先按逗号/制表符解析，失败按空白拆。
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	delim := ','
-	for _, ln := range lines {
-		if strings.Contains(ln, "\t") {
-			delim = '\t'
+	norm := strings.ReplaceAll(s, "\r\n", "\n")
+	first := ""
+	for _, ln := range strings.Split(norm, "\n") {
+		if t := strings.TrimSpace(ln); t != "" {
+			first = t
 			break
 		}
 	}
-	rows := make([][]string, 0, len(lines))
-	for _, ln := range lines {
-		ln = strings.TrimSpace(ln)
-		if ln == "" {
-			continue
+	if first == "" {
+		return nil, errors.New("名单是空的")
+	}
+	delim := ','
+	if strings.Contains(first, "\t") {
+		delim = '\t'
+	} else if !strings.Contains(first, ",") && !strings.Contains(norm, ",") {
+		// 没有逗号/制表符的纯空白名单（如“学号 姓名”）：按 Unicode 空白切分，保留原有容错。
+		if len(strings.Fields(first)) > 1 {
+			return parseRosterWhitespaceRows(norm)
 		}
-		if delim == '\t' {
-			rows = append(rows, strings.Split(ln, "\t"))
-			continue
-		}
-		r := csv.NewReader(strings.NewReader(ln))
-		r.FieldsPerRecord = -1
-		rec, err := r.Read()
-		if err != nil {
-			fields := regexp.MustCompile(`\s+`).Split(ln, -1)
-			rows = append(rows, fields)
-			continue
-		}
-		rows = append(rows, rec)
+	}
+	r := csv.NewReader(strings.NewReader(norm))
+	r.Comma = delim
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	rows, err := r.ReadAll()
+	if err != nil {
+		// 整段 CSV 解析失败时退回逐行空白切分，兼容用户直接从聊天/文档里复制的名单。
+		return parseRosterWhitespaceRows(norm)
 	}
 	return parseRosterRows(rows)
 }
 
-func xlsxColIndex(ref string) int {
-	idx := 0
-	for _, r := range ref {
-		if r >= 'A' && r <= 'Z' {
-			idx = idx*26 + int(r-'A'+1)
-		} else if r >= 'a' && r <= 'z' {
-			idx = idx*26 + int(r-'a'+1)
-		} else {
-			break
+func parseRosterWhitespaceRows(s string) ([]store.ExamRosterStudent, error) {
+	rows := make([][]string, 0)
+	for _, ln := range strings.Split(s, "\n") {
+		fields := strings.Fields(strings.TrimSpace(ln))
+		if len(fields) > 0 {
+			rows = append(rows, fields)
 		}
 	}
-	return idx - 1
+	return parseRosterRows(rows)
 }
 
+// parseRosterXLSX 用项目既有依赖 excelize 读取首个工作表（自动处理 sharedStrings、inlineStr、数值与日期格式），
+// 并限制解压总量与单表 XML 内存上限，防止异常压缩包耗尽内存。
 func parseRosterXLSX(data []byte) ([]store.ExamRosterStudent, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	f, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{
+		UnzipSizeLimit:    64 << 20,
+		UnzipXMLSizeLimit: 16 << 20,
+	})
 	if err != nil {
 		return nil, errors.New("无法读取 Excel 文件")
 	}
-	readZip := func(name string) ([]byte, bool) {
-		for _, f := range zr.File {
-			if f.Name == name {
-				rc, err := f.Open()
-				if err != nil {
-					return nil, false
-				}
-				defer rc.Close()
-				b, _ := io.ReadAll(io.LimitReader(rc, 8<<20))
-				return b, true
-			}
-		}
-		return nil, false
-	}
-	var shared []string
-	if raw, ok := readZip("xl/sharedStrings.xml"); ok {
-		dec := xml.NewDecoder(bytes.NewReader(raw))
-		inSI, inT := false, false
-		var cur strings.Builder
-		for {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				if t.Name.Local == "si" {
-					inSI = true
-					cur.Reset()
-				} else if t.Name.Local == "t" && inSI {
-					inT = true
-				}
-			case xml.EndElement:
-				if t.Name.Local == "t" {
-					inT = false
-				} else if t.Name.Local == "si" {
-					shared = append(shared, cur.String())
-					inSI = false
-				}
-			case xml.CharData:
-				if inT {
-					cur.Write([]byte(t))
-				}
-			}
-		}
-	}
-	sheetName := ""
-	for _, f := range zr.File {
-		if strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".xml") {
-			if sheetName == "" || f.Name < sheetName {
-				sheetName = f.Name
-			}
-		}
-	}
-	raw, ok := readZip(sheetName)
-	if !ok && sheetName != "" {
+	defer f.Close()
+	sheets := f.GetSheetList()
+	if len(sheets) == 0 {
 		return nil, errors.New("上传的 Excel 里没有工作表")
 	}
-	if !ok {
-		return nil, errors.New("上传的 Excel 里没有工作表")
-	}
-	dec := xml.NewDecoder(bytes.NewReader(raw))
-	var rows [][]string
-	var row []string
-	var cellText strings.Builder
-	cellCol := -1
-	cellType := ""
-	inV, inT, inCell := false, false, false
-	flushCell := func() {
-		if cellCol < 0 {
-			return
-		}
-		val := cellText.String()
-		if cellType == "s" {
-			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n >= 0 && n < len(shared) {
-				val = shared[n]
-			}
-		}
-		for len(row) <= cellCol {
-			row = append(row, "")
-		}
-		row[cellCol] = strings.TrimSpace(val)
-		cellCol = -1
-		cellType = ""
-		cellText.Reset()
-	}
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, errors.New("上传的 Excel 文件内容损坏")
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "row":
-				row = []string{}
-			case "c":
-				inCell = true
-				cellCol = -1
-				cellType = ""
-				cellText.Reset()
-				for _, a := range t.Attr {
-					if a.Name.Local == "r" {
-						cellCol = xlsxColIndex(a.Value)
-					} else if a.Name.Local == "t" {
-						cellType = a.Value
-					}
-				}
-			case "v":
-				if inCell {
-					inV = true
-				}
-			case "t":
-				if inCell {
-					inT = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "v":
-				inV = false
-			case "t":
-				inT = false
-			case "c":
-				inCell = false
-				flushCell()
-			case "row":
-				if len(row) > 0 {
-					rows = append(rows, row)
-				}
-				row = nil
-			}
-		case xml.CharData:
-			if inCell && (inV || inT) {
-				cellText.Write([]byte(t))
-			}
-		}
+	rows, err := f.GetRows(sheets[0])
+	if err != nil {
+		return nil, errors.New("上传的 Excel 文件内容损坏")
 	}
 	return parseRosterRows(rows)
 }

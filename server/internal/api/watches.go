@@ -4,14 +4,14 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/xml"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mmcdole/gofeed"
 
 	"badseed.local/internal/safehttp"
 	"badseed.local/internal/search"
@@ -154,70 +154,31 @@ func (a *API) checkOneWatch(wch store.Watch) {
 	}
 }
 
-type rssFeed struct {
-	Channel struct {
-		Title string `xml:"title"`
-		Items []struct {
-			Title   string `xml:"title"`
-			Link    string `xml:"link"`
-			GUID    string `xml:"guid"`
-			PubDate string `xml:"pubDate"`
-		} `xml:"item"`
-	} `xml:"channel"`
-}
-
-type atomFeed struct {
-	Title   string `xml:"title"`
-	Entries []struct {
-		Title   string `xml:"title"`
-		ID      string `xml:"id"`
-		Link    string `xml:"link"`
-		Updated string `xml:"updated"`
-	} `xml:"entry"`
-}
-
-// fetchFeed 取 RSS 2.0 或 Atom，返回「最新一条」的指纹和标题。
+// fetchFeed 取 RSS 2.0 / Atom / JSON Feed，返回「最新一条」的指纹和标题。
+// 解析统一交给 gofeed：自动识别格式与字符编码，正确读取 Atom 的 <link href>、CDATA 与多命名空间字段。
 func fetchFeed(ctx context.Context, feedURL string) (fp, title string, err error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", feedURL, nil)
+	p := gofeed.NewParser()
+	p.Client = watchClient
+	p.UserAgent = "Mozilla/5.0 (compatible; BadseedWatch/1.0)"
+	p.MaxByteSize = 2 << 20
+	feed, err := p.ParseURLWithContext(feedURL, ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("不是有效的 RSS/Atom 源：%w", err)
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; BadseedWatch/1.0)")
-	resp, err := watchClient.Do(req)
-	if err != nil {
-		return "", "", err
+	if feed == nil || len(feed.Items) == 0 {
+		return "", "", fmt.Errorf("不是有效的 RSS/Atom 源")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	it := feed.Items[0]
+	if it == nil {
+		return "", "", fmt.Errorf("不是有效的 RSS/Atom 源")
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", "", err
+	key := strings.TrimSpace(it.GUID)
+	if key == "" {
+		key = strings.TrimSpace(it.Link)
 	}
-	var rf rssFeed
-	if xml.Unmarshal(body, &rf) == nil && len(rf.Channel.Items) > 0 {
-		it := rf.Channel.Items[0]
-		key := it.GUID
-		if key == "" {
-			key = it.Link
-		}
-		if key == "" {
-			key = it.Title
-		}
-		return key + "|" + it.Title, strings.TrimSpace(it.Title), nil
+	if key == "" {
+		key = strings.TrimSpace(it.Title)
 	}
-	var af atomFeed
-	if xml.Unmarshal(body, &af) == nil && len(af.Entries) > 0 {
-		it := af.Entries[0]
-		key := it.ID
-		if key == "" {
-			key = it.Link
-		}
-		if key == "" {
-			key = it.Title
-		}
-		return key + "|" + it.Title, strings.TrimSpace(it.Title), nil
-	}
-	return "", "", fmt.Errorf("不是有效的 RSS/Atom 源")
+	title = strings.TrimSpace(it.Title)
+	return key + "|" + title, title, nil
 }

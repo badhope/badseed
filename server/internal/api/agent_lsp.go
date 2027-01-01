@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"badseed.local/internal/lsp"
+	"badseed.local/internal/shquote"
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
 )
@@ -522,7 +523,7 @@ func formatOneFile(ctx context.Context, root, full, rel string) (string, error) 
 		return "内置 JSON 格式化", nil
 	}
 	// 3) 常见 CLI 格式化器（存在才使用）
-	q := shellQuote(rel)
+	q := shquote.Quote(rel)
 	var cmd string
 	var mode string
 	switch ext {

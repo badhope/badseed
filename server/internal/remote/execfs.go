@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"badseed.local/internal/shquote"
 )
 
 // ErrRemoteNotFound 表示远程路径在容器/WSL/主机内不存在。
@@ -32,16 +34,16 @@ func (c *Client) wrapRuntimeScript(script string, pty bool) string {
 		if pty {
 			flag = "-it"
 		}
-		return "docker exec " + flag + " " + shellQuote(c.runtimeTarget) + " sh -lc " + shellQuote(script)
+		return "docker exec " + flag + " " + shquote.Quote(c.runtimeTarget) + " sh -lc " + shquote.Quote(script)
 	case "wsl":
-		return "wsl.exe -d " + shellQuote(c.runtimeTarget) + " -- sh -lc " + shellQuote(script)
+		return "wsl.exe -d " + shquote.Quote(c.runtimeTarget) + " -- sh -lc " + shquote.Quote(script)
 	default:
 		return script
 	}
 }
 
 func (c *Client) wrapRuntimeShell(root, command string, pty bool) string {
-	script := "cd -- " + shellQuote(root) + " && " + command
+	script := "cd -- " + shquote.Quote(root) + " && " + command
 	return c.wrapRuntimeScript(script, pty)
 }
 
@@ -120,7 +122,7 @@ func execPathGuard(root, cleanRel string) string {
 			continue
 		}
 		cur = path.Join(cur, p)
-		quoted = append(quoted, shellQuote(cur))
+		quoted = append(quoted, shquote.Quote(cur))
 	}
 	if len(quoted) == 0 {
 		return ""
@@ -141,7 +143,7 @@ func (c *Client) listDirExec(root, rel string) ([]FileEntry, string, bool, error
 		return nil, "", false, err
 	}
 	script := execPathGuard(nr, cleanRel)
-	script += "cd -- " + shellQuote(abs) + " 2>/dev/null || { echo 'remote directory not found' >&2; exit 2; }\n"
+	script += "cd -- " + shquote.Quote(abs) + " 2>/dev/null || { echo 'remote directory not found' >&2; exit 2; }\n"
 	script += `for _bs_p in * .[!.]* ..?*; do
   [ -e "$_bs_p" ] || [ -L "$_bs_p" ] || continue
   if [ -L "$_bs_p" ]; then
@@ -224,7 +226,7 @@ func (c *Client) readFileExec(root, rel string, maxBytes int64) ([]byte, string,
 		return nil, "", err
 	}
 	script := execPathGuard(nr, cleanRel)
-	script += "p=" + shellQuote(abs) + "\n" +
+	script += "p=" + shquote.Quote(abs) + "\n" +
 		"if [ -L \"$p\" ]; then echo 'symbolic link' >&2; exit 13; fi\n" +
 		"if [ ! -e \"$p\" ]; then echo 'missing' >&2; exit 2; fi\n" +
 		"if [ -d \"$p\" ]; then echo 'directory' >&2; exit 14; fi\n" +
@@ -273,11 +275,11 @@ func (c *Client) writeFileExec(root, rel string, data []byte) (string, error) {
 	tmp := abs + ".bs-tmp-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	script := execPathGuard(nr, cleanRel)
 	script += "set -e\n" +
-		"tmp=" + shellQuote(tmp) + "\n" +
+		"tmp=" + shquote.Quote(tmp) + "\n" +
 		"trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n" +
-		"mkdir -p -- " + shellQuote(path.Dir(abs)) + "\n" +
+		"mkdir -p -- " + shquote.Quote(path.Dir(abs)) + "\n" +
 		"cat > \"$tmp\"\n" +
-		"mv -f -- \"$tmp\" " + shellQuote(abs) + "\n"
+		"mv -f -- \"$tmp\" " + shquote.Quote(abs) + "\n"
 	res, err := c.runRuntimeScript(context.Background(), script, strings.NewReader(string(data)), 64<<10, 30*time.Second)
 	if err != nil {
 		return "", err
@@ -296,7 +298,7 @@ func (c *Client) walkRemoteExec(root string) ([]remoteFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	script := "cd -- " + shellQuote(nr) + " 2>/dev/null || { echo 'remote root not found' >&2; exit 2; }\n" +
+	script := "cd -- " + shquote.Quote(nr) + " 2>/dev/null || { echo 'remote root not found' >&2; exit 2; }\n" +
 		"find . \\( -name .git -o -name node_modules -o -name .badseed -o -name .venv -o -name __pycache__ \\) -prune -o -type f -print\n"
 	res, err := c.runRuntimeScript(context.Background(), script, nil, 1<<20, 60*time.Second)
 	if err != nil {

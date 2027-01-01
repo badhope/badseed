@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	msemver "github.com/Masterminds/semver/v3"
 	"golang.org/x/mod/semver"
 
 	"badseed.local/internal/agentplugin"
@@ -192,7 +193,7 @@ func validateCatalogEntry(e *pluginCatalogEntry) error {
 		return fmt.Errorf("插件 %s 缺少 download_url", e.Name)
 	}
 	if e.CompatibleVersion != "" {
-		if _, err := parseVersion(e.CompatibleVersion, true); err != nil {
+		if err := validateVersionConstraint(e.CompatibleVersion); err != nil {
 			return fmt.Errorf("插件 %s 的 compatible_version 不合法：%v", e.Name, err)
 		}
 	}
@@ -330,63 +331,50 @@ func compareVersions(a, b string) int {
 	return semver.Compare(va, vb)
 }
 
-// parseVersion 解析 compatible_version 约束，如 >=1.16.0 / =1.16.0 / 1.16.0。
-func parseVersion(raw string, constraint bool) (string, error) {
+// bareVersionConstraintRE 匹配历史兼容写法：只有版本号、没有运算符时按最低版本（>=）处理。
+var bareVersionConstraintRE = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){0,2}(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// normalizeConstraint 把 compatible_version 规整为 Masterminds/semver 可解析的约束：
+// 支持 >=1.0 <2.0、>=1.0 || <0.9、~1.2、^1.2、1.2.x 等完整语义，同时保留旧写法 1.16.0 表示 >=1.16.0。
+func normalizeConstraint(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
-	op := ""
-	for _, candidate := range []string{">=", "<=", ">", "<", "="} {
-		if strings.HasPrefix(s, candidate) {
-			op = candidate
-			s = strings.TrimSpace(strings.TrimPrefix(s, candidate))
-			break
-		}
+	if s == "" {
+		return "", errors.New("版本约束为空")
 	}
-	if op != "" && !constraint {
-		return "", errors.New("版本号不应带比较符号")
+	if bareVersionConstraintRE.MatchString(s) {
+		s = ">=" + s
 	}
-	return normalizeSemver(s)
+	if _, err := msemver.NewConstraint(s); err != nil {
+		return "", err
+	}
+	return s, nil
 }
 
+// validateVersionConstraint 校验目录条目里的 compatible_version 是否能被正确解析。
+func validateVersionConstraint(raw string) error {
+	_, err := normalizeConstraint(raw)
+	return err
+}
+
+// pluginCompatible 用 Masterminds/semver 完整约束语法判断当前 Badseed 版本是否满足插件要求。
 func pluginCompatible(constraint, current string) (bool, string) {
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" || constraint == "*" {
 		return true, ""
 	}
-	op := ""
-	v := constraint
-	for _, candidate := range []string{">=", "<=", ">", "<", "="} {
-		if strings.HasPrefix(constraint, candidate) {
-			op = candidate
-			v = strings.TrimSpace(strings.TrimPrefix(constraint, candidate))
-			break
-		}
-	}
-	if op == "" {
-		op = ">="
-	}
-	target, err := normalizeSemver(v)
+	norm, err := normalizeConstraint(constraint)
 	if err != nil {
 		return false, fmt.Sprintf("版本约束不合法：%s", constraint)
 	}
-	cur, err := normalizeSemver(current)
+	c, err := msemver.NewConstraint(norm)
+	if err != nil {
+		return false, fmt.Sprintf("版本约束不合法：%s", constraint)
+	}
+	cur, err := msemver.NewVersion(strings.TrimSpace(current))
 	if err != nil {
 		return false, fmt.Sprintf("当前版本号不合法：%s", current)
 	}
-	cmp := semver.Compare(cur, target)
-	ok := false
-	switch op {
-	case ">=":
-		ok = cmp >= 0
-	case ">":
-		ok = cmp > 0
-	case "<=":
-		ok = cmp <= 0
-	case "<":
-		ok = cmp < 0
-	case "=":
-		ok = cmp == 0
-	}
-	if ok {
+	if c.Check(cur) {
 		return true, ""
 	}
 	return false, fmt.Sprintf("需要 Badseed %s 当前版本 %s", constraint, current)
