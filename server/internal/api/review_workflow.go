@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluekeyes/go-gitdiff/gitdiff"
+
 	"badseed.local/internal/store"
 	"badseed.local/internal/workspace"
 )
@@ -111,35 +113,33 @@ func reviewRiskLabel(risk string) string {
 	}
 }
 
+// parseUnifiedAddedLines 用 go-gitdiff 解析标准 unified diff（兼容 git diff 与任务快照 diff），
+// 准确统计增删行并按新文件行号收集新增行，避免手写 @@ 头解析在特殊格式下漂移。
 func parseUnifiedAddedLines(diff string) (added []reviewLine, additions, deletions int) {
-	lineNo := 0
-	for _, ln := range strings.Split(diff, "\n") {
-		if strings.HasPrefix(ln, "@@") {
-			// @@ -old,count +new,count @@
-			if i := strings.Index(ln, "+"); i >= 0 {
-				rest := ln[i+1:]
-				end := strings.IndexAny(rest, ", ")
-				if end > 0 {
-					rest = rest[:end]
-				}
-				if n, err := strconv.Atoi(rest); err == nil {
-					lineNo = n
+	files, _, err := gitdiff.Parse(strings.NewReader(strings.ReplaceAll(diff, "\r\n", "\n")))
+	if err != nil && len(files) == 0 {
+		return nil, 0, 0
+	}
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		for _, frag := range f.TextFragments {
+			lineNo := int(frag.NewPosition)
+			for _, ln := range frag.Lines {
+				text := strings.TrimSuffix(ln.Line, "\n")
+				text = strings.TrimSuffix(text, "\r")
+				switch ln.Op {
+				case gitdiff.OpAdd:
+					additions++
+					added = append(added, reviewLine{no: lineNo, text: text})
+					lineNo++
+				case gitdiff.OpDelete:
+					deletions++
+				default:
+					lineNo++
 				}
 			}
-			continue
-		}
-		if strings.HasPrefix(ln, "+++") || strings.HasPrefix(ln, "---") {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(ln, "+"):
-			additions++
-			added = append(added, reviewLine{no: lineNo, text: strings.TrimPrefix(ln, "+")})
-			lineNo++
-		case strings.HasPrefix(ln, "-"):
-			deletions++
-		case strings.HasPrefix(ln, " "):
-			lineNo++
 		}
 	}
 	return
@@ -362,42 +362,39 @@ func (a *API) analyzeProjectReview(w http.ResponseWriter, u store.User, pid stri
 	writeJSON(w, 200, rep)
 }
 
+// splitGitDiffByFile 用 go-gitdiff 按文件拆分 git diff，正确处理带空格的引号路径、
+// 重命名/复制以及新增/删除文件，不再按空格手拆 diff --git 头。
 func splitGitDiffByFile(diff string) []reviewDiffInput {
 	diff = strings.ReplaceAll(diff, "\r\n", "\n")
 	if strings.TrimSpace(diff) == "" {
 		return nil
 	}
-	out := []reviewDiffInput{}
-	chunks := strings.Split(diff, "diff --git ")
-	for _, ch := range chunks[1:] {
-		lines := strings.Split(ch, "\n")
-		if len(lines) == 0 {
+	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+	if err != nil && len(files) == 0 {
+		return nil
+	}
+	out := make([]reviewDiffInput, 0, len(files))
+	for _, f := range files {
+		if f == nil {
 			continue
 		}
-		header := strings.TrimSpace(lines[0])
-		fields := strings.Fields(header)
-		path := ""
+		path := f.NewName
+		if path == "" || f.IsDelete {
+			path = f.OldName
+		}
+		if path == "" || path == "/dev/null" {
+			continue
+		}
 		status := "modified"
-		if len(fields) >= 2 {
-			path = strings.TrimPrefix(fields[1], "b/")
-			if strings.TrimPrefix(fields[1], "b/") == "/dev/null" {
-				path = strings.TrimPrefix(fields[0], "a/")
-			}
+		switch {
+		case f.IsNew:
+			status = "added"
+		case f.IsDelete:
+			status = "deleted"
+		case f.IsRename || f.IsCopy:
+			status = "renamed"
 		}
-		for _, ln := range lines[1:] {
-			if strings.HasPrefix(ln, "new file mode") {
-				status = "added"
-			} else if strings.HasPrefix(ln, "deleted file mode") {
-				status = "deleted"
-			} else if strings.HasPrefix(ln, "rename to ") {
-				status = "renamed"
-				path = strings.TrimSpace(strings.TrimPrefix(ln, "rename to "))
-			}
-		}
-		if path == "" {
-			continue
-		}
-		out = append(out, reviewDiffInput{Path: path, Status: status, Diff: "diff --git " + ch})
+		out = append(out, reviewDiffInput{Path: path, Status: status, Diff: f.String()})
 	}
 	return out
 }

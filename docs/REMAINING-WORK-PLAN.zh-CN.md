@@ -143,3 +143,17 @@ v1.47.0 收口上线后，按用户「继续，还有服务器优化」追加一
 - **验证**：`gofmt`、`go vet ./...`、`go test ./... -count=1` 全过；`go test -race ./internal/api -run 'TestFetchFeed|TestParseRoster|TestPreviewRewriteAndBase|TestPluginCompatibleSemver'` 与 `go test -race ./internal/search ./internal/shquote ./internal/workspace ./internal/remote -count=1` 通过；`go run ./cmd/openapi -check` 通过；前端 `npm run typecheck && npm run lint && npm run build` 通过；文档站重建 15 页。
 - **生产发布**：release `/opt/badseed-v2/releases/20270101-090029`，发布包 sha256 `aff44c24c00c7a77825d58f63f8cb3b2535cc26fe3372fee514713d702553dcd`；主/备 `/api/health` 均返回 `1.47.2`，`badseed-cli`/`badseed-ops` 1.47.2；线上 OpenAPI 1.47.2（353 paths / 429 operations）；`badseed-v2`/`nginx`/`badseed-hk-tunnel`/`badseed-docs` 均 active；`db-audit` 为 `ok=true`、`quick_check=ok`、外键违规 0；最新备份 `badseed-20270101-082447.db.gz` 保留；公网静态 `assets/index-CAQbgg40.js` 200 `application/javascript` + `immutable` + CSP + `nosniff`，缺失资源 404 `no-store`；匿名 Playwright 桌面/移动/登录卡 0 pageerror、0 失败资源、0 横向溢出，截图 `/tmp/bs-online-v1472/`。
 - **边界**：本轮只替换服务端手写解析/转义并部署，未改前端源码（入口哈希与 v1.47.1 相同）；未触碰 LightClaw ACE、其它实例、全局 Nginx/证书/DNS/入口 Envoy；未修改生产业务数据；`docs_service/server.py` 的 Markdown 解析替换与 `appserver` 协议库替换留待后续按需评估。
+
+## 7. v1.47.3 复查补记（2027-01-01）
+
+用户翻阅上线结果后要求「再看看」，对仓库与生产做二次复查，发现并修复两处遗留。
+
+| 项 | 复查发现 | 修复与验收 |
+|---|---|---|
+| B-01 审查 diff 手写解析 | `review_workflow.go` 仍按空格拆 `diff --git` 头、按 `@@` 字符串切分新增行，带空格/中文引号路径与重命名会取错路径/状态 | 引入 `github.com/bluekeyes/go-gitdiff v0.9.0` 替换 `parseUnifiedAddedLines` 与 `splitGitDiffByFile`；新增 `review_diff_test.go` 覆盖带空格新增文件、重命名、删除文件与任务快照 diff 行号，`go test ./...` 全过 |
+| B-02 文档服务部署漂移 | `deploy.sh` 只发布 Go/前端，生产 `/opt/badseed-v2/server.py` 仍是 2026-12-16 旧版（12007 字节），缺少仓库已测试的 HTML 正文抽取；`.html/.htm` 文档抽取在生产会返回不支持 | `deploy.sh` 将 `docs_service/server.py` 纳入发布包与 `SHA256SUMS`，远端备份旧文件、主服务健康后安装并重启 `badseed-docs`、轮询 `/health` 12 秒，失败恢复旧文件；生产同步后 sha256 与仓库一致，`POST /extract?name=probe.html` 返回 `T\nHello\nWorld & more` |
+| B-03 版本与文档 | — | `server/internal/version/version.go`、`web/package.json`、`web/package-lock.json` 升 `1.47.3`；`docs/openapi.json` 刷新（1.47.3，353 paths / 429 operations）；`docs/eval/golden-baseline.json` 13/13；README/CHANGELOG/ROADMAP 更新；文档站重建 15 页 |
+
+- **验证**：`bash -n deploy/deploy.sh`；`gofmt`、`go vet ./...`、`go test ./... -count=1`；`go test -race ./internal/api -run 'TestSplitGitDiffByFile|TestParseUnifiedAddedLines|TestAnalyzeReviewDiffs|TestReview'`；`go run ./cmd/openapi -check`；前端 `npm run typecheck && npm run lint && npm run build`；`python3 docs_service/test_server.py` 7 项通过。
+- **生产发布**：release `/opt/badseed-v2/releases/20270101-094700`，包 sha256 `6bbf6fa94778c62468286a896393af46c19e1c9924577e8cfe5c75b47162d3a2`；主/备 `/api/health` 均 1.47.2 → 1.47.3，`badseed-cli`/`badseed-ops` 1.47.3；线上 OpenAPI 1.47.3（353/429）；四个服务 active；`db-audit` `ok=true`、`quick_check=ok`、外键违规 0；备份保留；部署日志确认「文档服务已同步并通过健康检查」；公网入口仍 `assets/index-CAQbgg40.js` 200 immutable+CSP+nosniff；无错误日志。
+- **边界**：本轮不改前端源码；`docs_service` 的轻量 Markdown 块解析仍保留（生产 venv 未引入 markdown-it/mistune），只同步已有 HTML 抽取等修复；未触碰其它实例、全局 Nginx/证书/DNS/入口 Envoy，未改生产业务数据。

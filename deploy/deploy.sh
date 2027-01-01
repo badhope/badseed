@@ -40,9 +40,12 @@ rm -rf "$ROOT/.local/release"/*
 (cd "$ROOT/server" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
 mkdir -p "$ROOT/.local/release/web"
 cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
+# 文档生成/抽取小服务与 Go 主服务同源发布：此前 deploy.sh 只更新 Go/前端，生产 server.py 会停留旧版本。
+mkdir -p "$ROOT/.local/release/docs_service"
+cp "$ROOT/docs_service/server.py" "$ROOT/.local/release/docs_service/server.py"
 # 发布包校验和：远端解包前校验，发布目录保留 SHA256SUMS 便于事后核验。
-(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html > SHA256SUMS)
-tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web SHA256SUMS
+(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html docs_service/server.py > SHA256SUMS)
+tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web docs_service SHA256SUMS
 PKG_HASH="$(sha256sum "$ROOT/.local/release.tgz" | awk '{print $1}')"
 printf '%s  bsv2pkg.tgz\n' "$PKG_HASH" > "$ROOT/.local/release.tgz.sha256"
 echo "[deploy] 发布包 sha256=$PKG_HASH"
@@ -67,6 +70,9 @@ mkdir -p "$REL"
 # 保存当前线上版本用于自动回滚
 if [ -f "$REMOTE/badseed" ]; then
   tar -C "$REMOTE" -czf "$REL/prev.tgz" badseed web
+fi
+if [ -f "$REMOTE/server.py" ]; then
+  cp -a "$REMOTE/server.py" "$REL/prev-server.py"
 fi
 (cd /tmp && sha256sum -c bsv2pkg.tgz.sha256)
 rm -rf /tmp/bsv2x && mkdir -p /tmp/bsv2x && tar -C /tmp/bsv2x -xzf /tmp/bsv2pkg.tgz
@@ -133,8 +139,29 @@ if [ "$OK" != "1" ]; then
   exit 1
 fi
 ln -sfn "$REL" "$REMOTE/releases/latest"
+# 同步文档服务 server.py 到生产（仅更新已安装 docs 服务的实例），并验证 /health；失败时恢复旧文件。
+if [ -f "$REMOTE/server.py" ] && [ -f /tmp/bsv2x/docs_service/server.py ]; then
+  install -m644 -o bsv2 -g bsv2 /tmp/bsv2x/docs_service/server.py "$REMOTE/server.py"
+  if systemctl cat badseed-docs.service >/dev/null 2>&1; then
+    systemctl restart badseed-docs || true
+    DOC_OK=0
+    for i in $(seq 1 12); do
+      sleep 1
+      if curl -fsS http://127.0.0.1:4501/health 2>/dev/null | grep -q '"ok":true'; then DOC_OK=1; break; fi
+    done
+    if [ "$DOC_OK" != "1" ]; then
+      echo "[deploy] 警告：badseed-docs 健康检查失败，恢复旧 server.py" >&2
+      if [ -f "$REL/prev-server.py" ]; then
+        install -m644 -o bsv2 -g bsv2 "$REL/prev-server.py" "$REMOTE/server.py"
+      fi
+      systemctl restart badseed-docs || true
+    else
+      echo "[deploy] 文档服务已同步并通过健康检查"
+    fi
+  fi
+fi
 # 上线成功后清理旧回滚包；只保留当前最新发布目录。
-rm -f "$REL/prev.tgz"
+rm -f "$REL/prev.tgz" "$REL/prev-server.py"
 ls -1dt "$REMOTE"/releases/2* 2>/dev/null | tail -n +2 | xargs -r rm -rf
 rm -rf /tmp/bsv2x /tmp/bsv2pkg.tgz /tmp/bsv2pkg.tgz.sha256 /tmp/bsv2assets /tmp/bsv2newassets.txt
 echo "[deploy] 已上线 v$EXPECT，发布包：$REL"
