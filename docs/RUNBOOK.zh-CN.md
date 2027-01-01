@@ -69,6 +69,10 @@ DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 bash deploy/deploy.sh
 
 首次部署额外步骤（只做一次）：`useradd -r -s /usr/sbin/nologin bsv2`（或 systemd 单元中配置你自己的运行用户）、准备数据目录属主、配置反代 HTTPS 与 `BS_PUBLIC_URL`、在服务器上安装 `bubblewrap`/`socat`、可选安装 `playwright-mcp` 与 Chromium。
 
+Nginx 参考 `deploy/nginx.badseed.conf`：`/assets/` 由 Nginx 直接从 `/opt/badseed-v2/web` 读盘（存在的哈希资源 200 `immutable`、缺失资源 404 `no-store`，并带与 Go 端一致的 CSP 等安全头），`upstream badseed_app` 开启 `keepalive 32` 复用连接；若部署目录或静态目录不同，需同步修改模板中的 `root` 路径。
+
+模板同时包含监听 `127.0.0.1:4401` 的回环 HTTP 入口，供外部 TLS 边缘（或反向 SSH 回源隧道）接入：边缘终止 TLS 后把 `Host` 与 `X-Forwarded-*` 头透传进来，Nginx 统一处理静态 `/assets/` 并把其余请求反代到 Go `127.0.0.1:4400`（SSE 不缓冲、WebSocket 升级参数与 443 入口一致）。如果站点经由回源隧道暴露到公网，隧道本地落点应指向 `127.0.0.1:4401` 而不是 Go 的 `4400`，否则公网请求会绕过 Nginx 静态层；切换前先在源机用 `curl -H "Host: <域名>" http://127.0.0.1:4401/api/health` 与静态资源响应头确认，并保留原隧道单元备份以便回退。
+
 ### 手动回滚
 
 ```bash
@@ -88,7 +92,7 @@ curl -fsS http://127.0.0.1:4400/api/health
 
 ### 自动备份与保留
 
-- 服务启动约 45 秒后补当日备份，之后每 24 小时执行一次：`VACUUM INTO` 一致性快照 + gzip，目录 `data/backups/`，只保留最近 14 份（`store.PruneBackups`）。
+- 每日本地时间 04:00 执行自动备份：服务启动约 45 秒后检查最近一次应完成的 04:00 计划点——最新备份早于该时间点则立即补备，否则等到下一个 04:00；成功后睡到再下一个 04:00，失败每小时重试。备份内容为 `VACUUM INTO` 一致性快照 + gzip，目录 `data/backups/`，只保留最近 14 份（`store.PruneBackups`）。
 - 每次备份后自动用 `store.VerifyBackupFile` 做 gzip 解压、`integrity_check`、`quick_check`、外键检查、核心表与抽样读取校验；失败会记录告警/日志。
 - 每日自动执行 `backup-drill`（启动约 4 分钟后首次，之后每 24 小时）：校验最新备份、执行 AES-256-GCM 加密→解密回环并比较 SHA-256、清理超过 14 份的旧备份。配置了「外部服务 → 异地备份」口令时用真实异地口令验证，否则用临时口令验证算法链路。失败写入 `alert_events` 并通知管理员；可通过 `POST /api/admin/backups/drill` 手动触发，`GET /api/admin/backups` 查看最近结果。
 

@@ -173,6 +173,39 @@ func TestObservabilityAdminEndpointsTraceHeaderAndPersistence(t *testing.T) {
 	}
 }
 
+func TestHealthProbeResolvesStaleAlertAfterRestart(t *testing.T) {
+	a, st, u := newV99TestAPI(t)
+	if err := st.SetRole(u.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	a.obs = observability.NewRuntime(a.cfg.DataDir)
+	a.cfg.BackupMaxAgeHours = 30
+	if _, err := st.BackupNow(a.backupDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddAlertEvent("backup", "backups", "firing", "旧告警"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddAlertEvent("backup", "backups", "still_failing", "旧告警持续"); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟重启：新 API 的 probeResults 为空，但数据库里仍留着未关闭的告警。
+	res := a.runObservabilityProbes(context.Background())
+	if len(res) != 1 || !res[0].OK {
+		t.Fatalf("fresh backup probe should be ok: %+v", res)
+	}
+	alerts, _ := st.ListAlertEvents(10)
+	if len(alerts) != 3 || alerts[0].Kind != "backup" || alerts[0].Status != "resolved" {
+		t.Fatalf("重启后首次健康探测应补发 resolved: %+v", alerts)
+	}
+	// 再次探测不应重复记录 resolved。
+	a.runObservabilityProbes(context.Background())
+	alerts, _ = st.ListAlertEvents(10)
+	if len(alerts) != 3 {
+		t.Fatalf("resolved 不应重复写入: %+v", alerts)
+	}
+}
+
 func TestHealthProbesBackupAlertsAndRecovery(t *testing.T) {
 	a, st, u := newV99TestAPI(t)
 	if err := st.SetRole(u.ID, "admin"); err != nil {

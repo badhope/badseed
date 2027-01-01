@@ -19,17 +19,51 @@ import (
 
 func (a *API) backupDir() string { return filepath.Join(a.cfg.DataDir, "backups") }
 
-// startAutoBackup 启动后先补一份当日备份，之后每 24 小时备份一次。
+const autoBackupHour = 4
+
+// autoBackupCutoff 返回最近一个应该完成每日备份的时间点（本地时区 04:00）。
+// 以“计划时间点”而不是“今天文件名是否出现过”判断，避免部署/重启后
+// 当天已有凌晨备份时跳过，随后 24 小时定时器把下一次备份拖到 30 小时告警线之后。
+func autoBackupCutoff(now time.Time) time.Time {
+	t := time.Date(now.Year(), now.Month(), now.Day(), autoBackupHour, 0, 0, 0, now.Location())
+	if now.Before(t) {
+		t = t.AddDate(0, 0, -1)
+	}
+	return t
+}
+
+// autoBackupNeeded 根据最近一次备份的 mtime 判断是否已错过应完成的每日备份。
+func autoBackupNeeded(backups []store.BackupInfo, now time.Time) bool {
+	if len(backups) == 0 {
+		return true
+	}
+	latest := backups[0].At
+	for _, b := range backups[1:] {
+		if b.At > latest {
+			latest = b.At
+		}
+	}
+	return latest < autoBackupCutoff(now).Unix()
+}
+
+// nextAutoBackupAt 返回 now 之后的下一个每日备份时间点（本地时区 04:00）。
+func nextAutoBackupAt(now time.Time) time.Time {
+	t := time.Date(now.Year(), now.Month(), now.Day(), autoBackupHour, 0, 0, 0, now.Location())
+	if !t.After(now) {
+		t = t.AddDate(0, 0, 1)
+	}
+	return t
+}
+
+// startAutoBackup 启动后立即检查是否已错过最近一个 04:00 备份点，之后每天 04:00 备份；
+// 失败时每小时重试直到成功，避免一次失败或进程重启造成整天空窗。
 func (a *API) startAutoBackup() {
 	go func() {
 		time.Sleep(45 * time.Second)
-		run := func() {
-			list, _ := store.ListBackups(a.backupDir())
-			today := time.Now().Format("20060102")
-			for _, b := range list {
-				if strings.Contains(b.Name, today) {
-					return
-				}
+		run := func() bool {
+			list, err := store.ListBackups(a.backupDir())
+			if err == nil && !autoBackupNeeded(list, time.Now()) {
+				return true
 			}
 			// 顺手清理长期不用的游客账号（只动 @guest.local，且 30 天没有活动），
 			// 顺便删掉对应工作区目录，避免空账号与空目录越堆越多。
@@ -43,22 +77,26 @@ func (a *API) startAutoBackup() {
 			if name, err := a.st.BackupNow(a.backupDir()); err != nil {
 				a.obsRuntime().RecordBackup(false)
 				log.Printf("[backup] failed: %v", err)
+				return false
 			} else if res, verr := store.VerifyBackupFile(filepath.Join(a.backupDir(), name)); verr != nil {
 				a.obsRuntime().RecordBackup(false)
 				log.Printf("[backup] created %s but verification failed: %v", name, verr)
+				return false
 			} else {
 				a.obsRuntime().RecordBackup(true)
 				log.Printf("[backup] created %s (verified: tables=%d users=%d messages=%d)", name, res.Tables, res.Users, res.Messages)
 				if err := a.uploadOffsite(name); err != nil {
 					log.Printf("[offsite] upload failed: %v", err)
 				}
+				return true
 			}
 		}
-		run()
-		t := time.NewTicker(24 * time.Hour)
-		defer t.Stop()
-		for range t.C {
-			run()
+		for {
+			if run() {
+				time.Sleep(time.Until(nextAutoBackupAt(time.Now())))
+			} else {
+				time.Sleep(time.Hour)
+			}
 		}
 	}()
 }

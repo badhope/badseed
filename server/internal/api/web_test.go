@@ -71,6 +71,18 @@ func TestAssetCacheImmutable(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("missing asset content-type = %q", ct)
 	}
+	// /assets 目录本身不能回落成 index.html（否则会返回 200 HTML）
+	for _, p := range []string{"/assets/", "/assets"} {
+		req = httptest.NewRequest(http.MethodGet, p, nil)
+		rec = httptest.NewRecorder()
+		a.handleWeb(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404", p, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); strings.Contains(got, "immutable") || !strings.Contains(got, "no-store") {
+			t.Fatalf("%s Cache-Control = %q", p, got)
+		}
+	}
 	// 无扩展名的 SPA 深链仍应回落到 index.html，且不缓存
 	req = httptest.NewRequest(http.MethodGet, "/agent/some-task", nil)
 	rec = httptest.NewRecorder()

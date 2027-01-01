@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.47.0`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.47.1`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -357,6 +357,7 @@ badseed/
 - [x] 更多开箱即用的专项模板与教学场景工作流（v1.47.0：备课教案 / 试卷讲评 / 错题巩固 / 班级成绩分析 4 个教学模板）
 - [x] 移动端离线阅读与待发队列（v1.47.0 复核：IndexedDB 离线缓存 + 按账号隔离的 localStorage outbox，最多 20 条，联网自动续发；多端以服务端会话历史为准，不做跨端 outbox 合并）
 - [x] 文档站与部署方案（v1.47.0：systemd / Docker / 静态文档站一键脚本与 Nginx `/docs/` 配置）
+- [x] 服务器优化与备份调度（v1.47.1：每日备份按本地 04:00 计划点调度，启动漏备立即补跑、失败每小时重试；Nginx `/assets/` 直接读盘、安全头与 Go 端对齐、upstream keepalive；生产公网回源隧道改接源机 Nginx 内部 HTTP 入口 `127.0.0.1:4401`，公网静态资源实际经 Nginx 直出）
 - [x] 官方插件市场与 MCP 目录浏览
 - 明确不做：团队成员与细粒度 RBAC / 多租户企业云（个人工作台定位；协作保留会话只读分享，可选密码与有效期）
 

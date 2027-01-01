@@ -28,7 +28,8 @@ func (a *API) handleWeb(w http.ResponseWriter, r *http.Request) {
 		rel = "index.html"
 	}
 	// 带扩展名的路径或 assets/ 下的一定是静态资源：找不到就 404，不做 SPA 回落。
-	isAssetPath := strings.HasPrefix(rel, "assets/")
+	// 目录本身（/assets 或 /assets/）也按静态资源 404 处理，与 Nginx 直出行为一致。
+	isAssetPath := rel == "assets" || strings.HasPrefix(rel, "assets/")
 	isStaticPath := isAssetPath || (rel != "index.html" && path.Ext(rel) != "")
 	full := filepath.Join(dir, rel)
 	st, err := os.Stat(full)

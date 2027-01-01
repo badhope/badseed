@@ -1,8 +1,8 @@
 # Badseed 路线图
 
-更新时间：2026-12-31
+更新时间：2027-01-01
 
-基线版本：`v1.47.0`
+基线版本：`v1.47.1`
 
 定位：轻量个人 AI 工作台；主线为 **维护收口、真实闭环验收、模块化与质量补强**，不堆叠重复壳层或多租户企业功能。
 
@@ -10,6 +10,7 @@
 
 - ZCode 全量对标计划（`docs/ZCODE-PARITY-PLAN.zh-CN.md`）全部复选框已清零；v1.43.0 完成全仓审计与清理（详见 `docs/MAINTENANCE-AUDIT.zh-CN.md`），v1.47.0 完成历史边界更正（移动远控配对持久化、VSCode 真实宿主、离线队列定位）。
 - Codex 对标主线（`docs/CODEX-PARITY-PLAN.zh-CN.md`）已交付 CLI/TUI/ACP/app-server/OpenAPI；v1.47.0 收口剩余项：ACP `systemPrompt` append 模式、真实 SSH 长任务 + 移动端审批 E2E、VSCode 扩展真实宿主验收与 VSIX、部署脚本与离线文档站、黄金评测基线刷新。
+- v1.47.1 完成服务器优化：每日备份改为本地 04:00 计划点 + 启动漏备补跑 + 失败每小时重试；Nginx `/assets/` 静态直出、安全头对齐 Go 端、`upstream` keepalive 复用，源机 443 路径静态资源 P95 1.881ms → 0.707ms；生产公网回源隧道落点切到 Nginx 回环 HTTP `127.0.0.1:4401`，公网静态资源实际经 Nginx 直出。
 - 剩余工作清单、逐项设计与验收结果见 `docs/REMAINING-WORK-PLAN.zh-CN.md`；交互式终端工作台截图保留在 `docs/assets/screenshots/cli-tui*.png`。
 
 ## 已完成里程碑（摘要）
@@ -18,6 +19,7 @@
 - v1.45.0：ACP 会话管理（`list/delete/resume`）、`model/reasoning` 配置项、`fs.readTextFile` 读取代理、真实 Zed 冒烟。
 - v1.46.0：GPT/豆包式对话首页与输入栏、侧栏分组、移动端 44px 触控与 `+` 能力菜单。
 - v1.46.1：全仓缺陷清查、依赖升级（Vite 7 / esbuild / `pkg/sftp`）、手写 HTML 剥离/分享密码哈希/版本比较/diff 替换为成熟库、视觉回归基线冻结时钟。
+- v1.47.1：服务器优化与每日备份调度修复（04:00 计划点、漏备立即补跑、失败每小时重试）、Nginx `/assets/` 静态直出与安全头对齐、upstream keepalive、公网回源隧道改接 Nginx 回环 HTTP 入口。
 - v1.47.0：教学场景工作流模板、移动远控配对 SQLite 持久化、ACP `systemPrompt` append、真实 SSH 长任务 + 移动端审批 E2E（修复文件内容空白裁剪缺陷）、VSCode 真实宿主验收与 VSIX、systemd/Docker/文档站部署脚本。
 
 ## 后续方向

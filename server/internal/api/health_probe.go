@@ -225,16 +225,24 @@ func (a *API) runObservabilityProbes(ctx context.Context) []probeResult {
 		if res.OK {
 			a.probeLastRunAt = now.Unix()
 			// 从异常恢复：发一次恢复通知并清空告警冷却。
-			if hadOld && !old.OK {
+			recovered := hadOld && !old.OK
+			// 服务重启后内存态 probeResults 为空，若数据库里最后一条告警仍是 firing/still_failing，
+			// 第一次健康探测也应补发 resolved，避免告警面板永远停在未恢复状态。
+			if !hadOld {
+				if latest, ok, err := a.st.LatestAlertEvent(res.Kind, res.Target); err == nil && ok && (latest.Status == "firing" || latest.Status == "still_failing") {
+					recovered = true
+				}
+			}
+			if recovered {
 				delete(a.alertLast, res.Target)
-				a.probeMu.Unlock()
+			}
+			a.probeMu.Unlock()
+			if recovered {
 				a.recordAlert(res.Kind, res.Target, "resolved", res.Message)
 				if hasRecipient {
 					a.notifyUserTo(recipient.ID, fmt.Sprintf("Badseed 告警恢复：%s 已恢复正常（%s）", res.Target, res.Message), "/admin", false)
 				}
-				continue
 			}
-			a.probeMu.Unlock()
 			continue
 		}
 		// 失败状态：首次失败或状态从正常转为失败时立即告警；持续失败按冷却时间重复提醒。

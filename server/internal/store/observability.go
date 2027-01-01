@@ -130,6 +130,20 @@ func (s *Store) AddAlertEvent(kind, target, status, message string) (int64, erro
 	return res.LastInsertId()
 }
 
+// LatestAlertEvent 返回指定 kind/target 最新一条告警事件；用于服务重启后核对未关闭的历史告警。
+func (s *Store) LatestAlertEvent(kind, target string) (AlertEvent, bool, error) {
+	var e AlertEvent
+	err := s.db.QueryRow(`SELECT id, kind, target, status, message, created_at FROM alert_events WHERE kind=? AND target=? ORDER BY id DESC LIMIT 1`, kind, target).
+		Scan(&e.ID, &e.Kind, &e.Target, &e.Status, &e.Message, &e.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AlertEvent{}, false, nil
+	}
+	if err != nil {
+		return AlertEvent{}, false, err
+	}
+	return e, true, nil
+}
+
 // ListAlertEvents 返回最近告警记录（最新在前）。
 func (s *Store) ListAlertEvents(limit int) ([]AlertEvent, error) {
 	if limit <= 0 || limit > 200 {
