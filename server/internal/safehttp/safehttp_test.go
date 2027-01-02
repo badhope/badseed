@@ -2,8 +2,8 @@ package safehttp
 
 import (
 	"context"
-	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +15,7 @@ func TestBlocked(t *testing.T) {
 		"100.64.0.1", "0.0.0.0", "224.0.0.1", "240.0.0.1", "192.0.0.1", "192.0.2.1",
 		"198.18.0.1", "198.51.100.1", "203.0.113.1", "::1", "fc00::1", "fe80::1",
 		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "2001:db8::1", "64:ff9b::7f00:1",
+		"192.88.99.1", "2002:c000:0201::1", "fe80::1%eth0",
 	}
 	for _, s := range bad {
 		if !blocked(parseIP(s)) {
@@ -24,8 +25,8 @@ func TestBlocked(t *testing.T) {
 	if blocked(parseIP("8.8.8.8")) || blocked(parseIP("1.1.1.1")) || blocked(parseIP("2606:4700:4700::1111")) {
 		t.Error("public ip blocked")
 	}
-	if !blocked(nil) {
-		t.Error("nil ip should be blocked")
+	if !blocked(netip.Addr{}) {
+		t.Error("invalid ip should be blocked")
 	}
 }
 
@@ -101,4 +102,10 @@ func TestDefaultClientTimeout(t *testing.T) {
 	}
 }
 
-func parseIP(s string) net.IP { return net.ParseIP(s) }
+func parseIP(s string) netip.Addr {
+	ip, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ip
+}

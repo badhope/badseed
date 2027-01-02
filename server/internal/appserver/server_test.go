@@ -248,3 +248,48 @@ func fmtID(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestAppServerJSONRPCErrorRecovery(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+	input := strings.Join([]string{
+		`{"jsonrpc":"1.0","id":99,"method":"ping"}`,
+		`{"jsonrpc":"2.0","method":"不存在的通知"}`,
+		`{"jsonrpc":"2.0","id":"p1","method":"ping"}`,
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`,
+		`{"jsonrpc":"2.0","id":100,"method":"shutdown"}`,
+	}, "\n") + "\n"
+	var buf strings.Builder
+	if err := Serve(context.Background(), strings.NewReader(input), &buf, sdk.New(ts.URL, "tok")); err != nil {
+		t.Fatalf("Serve 失败：%v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("应有 4 行响应（通知不响应），实际 %d：%s", len(lines), buf.String())
+	}
+	var invalid, pong, batch, shutdown map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &invalid); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := invalid["error"].(map[string]any); e == nil || int(e["code"].(float64)) != -32600 || int(invalid["id"].(float64)) != 99 {
+		t.Fatalf("非法版本应返回 -32600 并回显 id=99：%s", lines[0])
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &pong); err != nil {
+		t.Fatal(err)
+	}
+	if pong["id"] != "p1" || pong["error"] != nil {
+		t.Fatalf("未知通知后应继续处理 ping：%s", lines[1])
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &batch); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := batch["error"].(map[string]any); e == nil || int(e["code"].(float64)) != -32600 {
+		t.Fatalf("批量数组应返回 -32600：%s", lines[2])
+	}
+	if err := json.Unmarshal([]byte(lines[3]), &shutdown); err != nil {
+		t.Fatal(err)
+	}
+	if shutdown["error"] != nil {
+		t.Fatalf("shutdown 异常：%s", lines[3])
+	}
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/md5"
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -441,7 +442,8 @@ func (a *API) handlePayNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expect := epaySign(params, pc.Key)
-	if !strings.EqualFold(expect, params["sign"]) {
+	gotSign := strings.ToLower(params["sign"])
+	if subtle.ConstantTimeCompare([]byte(expect), []byte(gotSign)) != 1 {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte("sign error"))
 		return

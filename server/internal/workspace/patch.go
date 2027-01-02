@@ -271,6 +271,7 @@ func parsePatch(patch string) ([]patchOp, error) {
 		}
 	}
 	sawBegin := false
+	sawEnd := false
 	for _, line := range lines {
 		if line == "*** Begin Patch" {
 			sawBegin = true
@@ -278,6 +279,7 @@ func parsePatch(patch string) ([]patchOp, error) {
 		}
 		if line == "*** End Patch" {
 			flushOp()
+			sawEnd = true
 			break
 		}
 		switch {
@@ -347,7 +349,7 @@ func parsePatch(patch string) ([]patchOp, error) {
 			}
 		}
 	}
-	if !sawBegin && len(ops) == 0 {
+	if !sawBegin || !sawEnd {
 		return nil, errors.New("补丁需要以 *** Begin Patch 开头，以 *** End Patch 结尾")
 	}
 	flushOp()

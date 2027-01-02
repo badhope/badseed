@@ -34,7 +34,7 @@
 
 > **在线站点**：<https://bs.badhope.top>（免登录可直接试用；正式使用建议注册并接入自己的模型 / 搜索 / 语音服务）
 > **代码仓库**：GitHub 主库 [badhope/badseed](https://github.com/badhope/badseed)，同步镜像到 [Gitee](https://gitee.com/badhope/badseed) 与 [GitCode](https://gitcode.com/badhope/badseed)
-> **当前版本**：`v1.47.3`，可在 `GET /api/health` 查看
+> **当前版本**：`v1.47.4`，可在 `GET /api/health` 查看
 
 ## 为什么是 Badseed
 
@@ -360,6 +360,7 @@ badseed/
 - [x] 服务器优化与备份调度（v1.47.1：每日备份按本地 04:00 计划点调度，启动漏备立即补跑、失败每小时重试；Nginx `/assets/` 直接读盘、安全头与 Go 端对齐、upstream keepalive；生产公网回源隧道改接源机 Nginx 内部 HTTP 入口 `127.0.0.1:4401`，公网静态资源实际经 Nginx 直出）
 - [x] 全仓开源替代与手写解析清理（v1.47.2：RSS/Atom/JSON Feed 改用 `gofeed` 并修复 Atom `<link href>` 指纹丢失；花名册 XLSX 改用既有 `excelize/v2`、CSV 整段解析支持引号跨行；插件版本约束改用 `Masterminds/semver/v3` 支持复合约束；实时预览 HTML 改用 `x/net/html` DOM 改写避免误改脚本/注释；三处重复 shell 转义统一为 `internal/shquote` 复用 `mvdan.cc/sh/v3`）
 - [x] 复查补丁（v1.47.3：代码审查预检的 git diff 拆分/新增行解析改用 `go-gitdiff`，修复带空格路径与重命名误判；`deploy.sh` 将 `docs_service/server.py` 纳入发布包与校验和并同步生产、重启 `badseed-docs` 做健康检查与失败恢复，修复生产文档服务长期停留在旧版缺少 HTML 正文抽取的问题）
+- [x] 保留项收口（v1.47.4：`docs_service` Markdown 解析改用 `mistune` AST 并通过 `docs_service/requirements.txt` 随发布安装；`appserver` JSON-RPC 2.0 报文模型/校验/编解码迁移到 `go.lsp.dev/jsonrpc2` 且保留畸形 JSON `-32700` 续跑契约；插件 ZIP 路径校验改用 `io/fs.ValidPath` 并修复顶层目录解包；`safehttp` SSRF 地址判定迁移 `net/netip` 与集中保留网段表；`apply_patch` 强制起止标记；易支付验签改常量时间比较）
 - [x] 官方插件市场与 MCP 目录浏览
 - 明确不做：团队成员与细粒度 RBAC / 多租户企业云（个人工作台定位；协作保留会话只读分享，可选密码与有效期）
 

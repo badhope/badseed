@@ -20,6 +20,23 @@ class ParseAndExtractTest(unittest.TestCase):
         self.assertEqual(blocks[4], ("bullet", "要点二"))
         self.assertEqual(blocks[5], ("table", [["A", "B"], ["1", "2"]]))
         self.assertEqual(blocks[6], ("para", "正文"))
+        self.assertEqual(len(blocks), 7)
+
+    def test_parse_blocks_mistune_ast(self):
+        blocks = server.parse_blocks(
+            "段落一\n\n**加粗** 与 [链接](https://example.com) 和 `code`\n\n"
+            "> 引用段落\n\n1. 有序一\n2. 有序二\n\n```py\nprint(1)\n```\n\n"
+            "#### 四级标题\n\n| 名称 | 值 |\n| :--- | ---: |\n| 甲 | 1 |\n| 乙 | 2 |"
+        )
+        self.assertIn(("para", "段落一"), blocks)
+        self.assertIn(("para", "加粗 与 链接 和 code"), blocks)
+        self.assertIn(("para", "引用段落"), blocks)
+        self.assertIn(("bullet", "有序一"), blocks)
+        self.assertIn(("bullet", "有序二"), blocks)
+        self.assertIn(("para", "print(1)"), blocks)
+        self.assertIn(("h3", "四级标题"), blocks)
+        self.assertIn(("table", [["名称", "值"], ["甲", "1"], ["乙", "2"]]), blocks)
+        self.assertEqual(server.parse_blocks(""), [])
 
     def test_extract_text(self):
         self.assertEqual(server.extract_text("a.md", "# 你好".encode()), "# 你好")

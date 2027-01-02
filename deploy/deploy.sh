@@ -43,8 +43,9 @@ cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
 # 文档生成/抽取小服务与 Go 主服务同源发布：此前 deploy.sh 只更新 Go/前端，生产 server.py 会停留旧版本。
 mkdir -p "$ROOT/.local/release/docs_service"
 cp "$ROOT/docs_service/server.py" "$ROOT/.local/release/docs_service/server.py"
+cp "$ROOT/docs_service/requirements.txt" "$ROOT/.local/release/docs_service/requirements.txt"
 # 发布包校验和：远端解包前校验，发布目录保留 SHA256SUMS 便于事后核验。
-(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html docs_service/server.py > SHA256SUMS)
+(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html docs_service/server.py docs_service/requirements.txt > SHA256SUMS)
 tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web docs_service SHA256SUMS
 PKG_HASH="$(sha256sum "$ROOT/.local/release.tgz" | awk '{print $1}')"
 printf '%s  bsv2pkg.tgz\n' "$PKG_HASH" > "$ROOT/.local/release.tgz.sha256"
@@ -141,6 +142,12 @@ fi
 ln -sfn "$REL" "$REMOTE/releases/latest"
 # 同步文档服务 server.py 到生产（仅更新已安装 docs 服务的实例），并验证 /health；失败时恢复旧文件。
 if [ -f "$REMOTE/server.py" ] && [ -f /tmp/bsv2x/docs_service/server.py ]; then
+  # 文档服务依赖通过 requirements.txt 与代码同源发布：缺依赖时安装一次，安装失败由健康检查回滚旧 server.py。
+  if [ -x "$REMOTE/venv/bin/pip" ] && [ -f /tmp/bsv2x/docs_service/requirements.txt ]; then
+    if ! "$REMOTE/venv/bin/python" -c "import mistune" >/dev/null 2>&1; then
+      "$REMOTE/venv/bin/pip" install --quiet --disable-pip-version-check --no-input -r /tmp/bsv2x/docs_service/requirements.txt || echo "[deploy] 警告：文档服务依赖安装失败，将回滚旧 server.py" >&2
+    fi
+  fi
   install -m644 -o bsv2 -g bsv2 /tmp/bsv2x/docs_service/server.py "$REMOTE/server.py"
   if systemctl cat badseed-docs.service >/dev/null 2>&1; then
     systemctl restart badseed-docs || true

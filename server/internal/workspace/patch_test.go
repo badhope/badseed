@@ -83,3 +83,19 @@ func TestApplyPatchAtomicAndGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePatchRequiresBeginAndEnd(t *testing.T) {
+	cases := []string{
+		"*** Add File: a.txt\n+hi\n*** End Patch",
+		"*** Begin Patch\n*** Add File: a.txt\n+hi\n",
+		"*** Add File: a.txt\n+hi\n",
+	}
+	for _, patch := range cases {
+		if _, err := parsePatch(patch); err == nil {
+			t.Fatalf("malformed patch should be rejected: %q", patch)
+		}
+	}
+	if ops, err := parsePatch("*** Begin Patch\r\n*** Add File: a.txt\r\n+hi\r\n*** End Patch\r\n"); err != nil || len(ops) != 1 || len(ops[0].add) != 1 || ops[0].add[0] != "hi" {
+		t.Fatalf("CRLF patch parse failed: ops=%+v err=%v", ops, err)
+	}
+}

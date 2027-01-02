@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Badseed 文档生成小服务：POST /generate {kind, title, content} -> 文件字节
-支持 docx / pptx / xlsx / pdf；content 用轻量 Markdown（# 标题、## 小标题、- 列表、| 表格 |）。
+支持 docx / pptx / xlsx / pdf；content 用 Markdown（标题、列表、引用、代码块、GFM 表格），
+块级解析交给 Mistune AST，本服务只把 AST 映射成文档生成器需要的块结构。
 只监听本机，由 Go 引擎调用。"""
 import io
 import json
@@ -8,46 +9,127 @@ import re
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import mistune
 import os
 PORT = int(os.environ.get("PORT", "4501"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 
 
+_MD = mistune.create_markdown(renderer="ast", plugins=["table"])
+_TABLE_SEP_LINE = re.compile(r"^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$")
+
+
+def _normalize_markdown(content):
+    """让紧跟在列表/段落后的 GFM 表格也能被 CommonMark 解析器识别为表格块。"""
+    lines = content.splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("|") and i + 1 < len(lines) and _TABLE_SEP_LINE.match(lines[i + 1].strip()):
+            if out and out[-1].strip() != "":
+                out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
+def _inline_text(node):
+    """把 Mistune inline AST 展平为纯文本（保留加粗/链接/行内代码的文字）。"""
+    if isinstance(node, list):
+        return "".join(_inline_text(item) for item in node)
+    if not isinstance(node, dict):
+        return ""
+    kind = node.get("type")
+    if kind == "softbreak":
+        return " "
+    if kind == "linebreak":
+        return "\n"
+    if kind in ("blank_line", "thematic_break"):
+        return ""
+    if "raw" in node:
+        return str(node.get("raw") or "")
+    return "".join(_inline_text(child) for child in node.get("children", []))
+
+
+def _list_item_text(item):
+    parts = []
+    for child in item.get("children", []):
+        if child.get("type") == "list":
+            continue
+        text = _inline_text(child).strip()
+        if text:
+            parts.append(text)
+    return " ".join(parts).strip()
+
+
 def parse_blocks(content):
-    """把轻量 markdown 拆成块：('h1'|'h2'|'bullet'|'para'|'table', 内容)"""
+    """用 Mistune AST 把 Markdown 拆成块：('h1'|'h2'|'h3'|'bullet'|'para'|'table', 内容)。"""
     blocks = []
-    rows = []
 
-    def flush_table():
-        if rows:
-            blocks.append(("table", [r[:] for r in rows]))
-            rows.clear()
-
-    for raw in content.splitlines():
-        line = raw.rstrip()
-        s = line.strip()
-        if s.startswith("|") and s.endswith("|") and len(s) > 2:
-            cells = [c.strip() for c in s.strip("|").split("|")]
-            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
-                continue  # 表格分隔行
-            rows.append(cells)
-            continue
-        flush_table()
-        if not s:
-            continue
-        if s.startswith("### "):
-            blocks.append(("h3", s[4:].strip()))
-        elif s.startswith("## "):
-            blocks.append(("h2", s[3:].strip()))
-        elif s.startswith("# "):
-            blocks.append(("h1", s[2:].strip()))
-        elif s.startswith(("- ", "* ", "• ")):
-            blocks.append(("bullet", s[2:].strip()))
+    def emit(node):
+        if isinstance(node, list):
+            for item in node:
+                emit(item)
+            return
+        if not isinstance(node, dict):
+            return
+        kind = node.get("type")
+        if kind == "blank_line":
+            return
+        if kind == "heading":
+            level = int((node.get("attrs") or {}).get("level") or 1)
+            text = _inline_text(node.get("children", [])).strip()
+            if text:
+                blocks.append((f"h{max(1, min(level, 3))}", text))
+            return
+        if kind == "paragraph":
+            text = _inline_text(node.get("children", [])).strip()
+            if text:
+                blocks.append(("para", text))
+            return
+        if kind == "list":
+            for item in node.get("children", []):
+                if item.get("type") != "list_item":
+                    continue
+                text = _list_item_text(item)
+                if text:
+                    blocks.append(("bullet", text))
+                for child in item.get("children", []):
+                    if child.get("type") == "list":
+                        emit(child)
+            return
+        if kind == "table":
+            rows = []
+            for section in node.get("children", []):
+                if section.get("type") in ("table_head", "table_body"):
+                    row_nodes = section.get("children", [])
+                    if section.get("type") == "table_head" and row_nodes and row_nodes[0].get("type") == "table_cell":
+                        row_nodes = [section]
+                    for row in row_nodes:
+                        cells = [re.sub(r"\s+", " ", _inline_text(cell)).strip() for cell in row.get("children", [])]
+                        if cells and any(cells):
+                            rows.append(cells)
+            if rows:
+                blocks.append(("table", rows))
+            return
+        if kind == "block_quote":
+            emit(node.get("children", []))
+            return
+        if kind == "block_code":
+            text = str(node.get("raw") or "").rstrip("\n")
+            if text:
+                blocks.append(("para", text))
+            return
+        if kind == "thematic_break":
+            return
+        if "children" in node:
+            emit(node.get("children", []))
         else:
-            blocks.append(("para", s))
-    flush_table()
-    return blocks
+            text = _inline_text(node).strip()
+            if text:
+                blocks.append(("para", text))
 
+    emit(_MD(_normalize_markdown(content or "")))
+    return blocks
 
 def gen_docx(title, content):
     from docx import Document
@@ -292,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"ok":true,"service":"badseed-docs"}')
+            self.wfile.write(b'{"ok":true,"service":"badseed-docs","parser":"mistune"}')
             return
         self.send_response(404)
         self.end_headers()

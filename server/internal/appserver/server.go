@@ -14,43 +14,19 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"go.lsp.dev/jsonrpc2"
+
 	"badseed.local/internal/version"
 	sdk "badseed.local/sdk/badseed"
 )
 
 const ProtocolVersion = "badseed.app-server.v1"
 
-type rpcRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data,omitempty"`
-}
-
-type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-type rpcNotification struct {
-	JSONRPC string `json:"jsonrpc"`
-	Method  string `json:"method"`
-	Params  any    `json:"params,omitempty"`
-}
-
 type server struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	client  *sdk.Client
-	out     *json.Encoder
+	out     io.Writer
 	writeMu sync.Mutex
 	subMu   sync.Mutex
 	subs    map[string]context.CancelFunc
@@ -58,42 +34,53 @@ type server struct {
 }
 
 // Serve 在 in 上逐行读取 JSON-RPC 请求，在 out 上写出响应与 task.update 等通知，直到 EOF、shutdown 或 ctx 结束。
+// JSON-RPC 2.0 报文模型、校验与编解码使用 go.lsp.dev/jsonrpc2；传输层保留逐行扫描，
+// 以便畸形 JSON 返回 -32700 后继续处理后续行，而不是直接断开连接。
 func Serve(ctx context.Context, in io.Reader, out io.Writer, client *sdk.Client) error {
 	if client == nil {
 		return errors.New("appserver: 需要 Badseed SDK 客户端")
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &server{ctx: runCtx, cancel: cancel, client: client, out: json.NewEncoder(out), subs: map[string]context.CancelFunc{}}
+	s := &server{ctx: runCtx, cancel: cancel, client: client, out: out, subs: map[string]context.CancelFunc{}}
 	defer s.cancelSubs()
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 2<<20)
+loop:
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		var req rpcRequest
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			s.write(rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{Code: -32700, Message: "JSON 解析失败：" + err.Error()}})
-			continue
-		}
-		if req.JSONRPC != "" && req.JSONRPC != "2.0" {
-			s.write(rpcResponse{JSONRPC: "2.0", ID: idOrNull(req.ID), Error: &rpcError{Code: -32600, Message: "仅支持 JSON-RPC 2.0"}})
-			continue
-		}
-		result, rerr, stop := s.handle(req)
-		if !isNotification(req.ID) {
-			resp := rpcResponse{JSONRPC: "2.0", ID: idOrNull(req.ID)}
-			if rerr != nil {
-				resp.Error = rerr
-			} else {
-				resp.Result = result
+		msg, derr := jsonrpc2.DecodeMessage([]byte(line))
+		if derr != nil {
+			code := jsonrpc2.InvalidRequest
+			message := "无效的 JSON-RPC 2.0 请求"
+			if errors.Is(derr, jsonrpc2.ErrParse) {
+				code = jsonrpc2.ParseError
+				message = "JSON 解析失败"
+				var raw any
+				if jerr := json.Unmarshal([]byte(line), &raw); jerr != nil {
+					message += "：" + jerr.Error()
+				}
 			}
-			s.write(resp)
+			s.writeMessage(jsonrpc2.NewResponse(decodeErrorID(line, code), nil, jsonrpc2.NewError(code, message)))
+			continue
 		}
-		if stop {
-			break
+		switch m := msg.(type) {
+		case *jsonrpc2.Call:
+			result, rerr, stop := s.handle(m.Method(), json.RawMessage(m.Params()))
+			s.writeResult(m.ID(), result, rerr)
+			if stop {
+				break loop
+			}
+		case *jsonrpc2.Notification:
+			_, _, stop := s.handle(m.Method(), json.RawMessage(m.Params()))
+			if stop {
+				break loop
+			}
+		default:
+			s.writeMessage(jsonrpc2.NewResponse(jsonrpc2.ID{}, nil, jsonrpc2.NewError(jsonrpc2.InvalidRequest, "仅接受 JSON-RPC 2.0 请求")))
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -102,26 +89,59 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, client *sdk.Client)
 	return nil
 }
 
-func isNotification(id json.RawMessage) bool {
-	s := strings.TrimSpace(string(id))
-	return s == "" || s == "null"
-}
-
-func idOrNull(id json.RawMessage) json.RawMessage {
-	if isNotification(id) {
-		return json.RawMessage("null")
+func decodeErrorID(line string, code jsonrpc2.Code) jsonrpc2.ID {
+	if code != jsonrpc2.InvalidRequest {
+		return jsonrpc2.ID{}
 	}
-	return id
+	var env struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal([]byte(line), &env) != nil || len(strings.TrimSpace(string(env.ID))) == 0 {
+		return jsonrpc2.ID{}
+	}
+	if strings.HasPrefix(strings.TrimSpace(string(env.ID)), `"`) {
+		var id string
+		if json.Unmarshal(env.ID, &id) == nil {
+			return jsonrpc2.NewStringID(id)
+		}
+		return jsonrpc2.ID{}
+	}
+	var id int64
+	if json.Unmarshal(env.ID, &id) == nil {
+		return jsonrpc2.NewNumberID(id)
+	}
+	return jsonrpc2.ID{}
 }
 
-func (s *server) write(v any) {
+func (s *server) writeMessage(msg jsonrpc2.Message) {
+	data, err := jsonrpc2.EncodeMessage(msg)
+	if err != nil {
+		return
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_ = s.out.Encode(v)
+	_, _ = s.out.Write(append(data, '\n'))
+}
+
+func (s *server) writeResult(id jsonrpc2.ID, result any, rerr *jsonrpc2.Error) {
+	if rerr != nil {
+		s.writeMessage(jsonrpc2.NewResponse(id, nil, rerr))
+		return
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		s.writeMessage(jsonrpc2.NewResponse(id, nil, jsonrpc2.NewError(jsonrpc2.InternalError, "结果序列化失败："+err.Error())))
+		return
+	}
+	s.writeMessage(jsonrpc2.NewResponse(id, jsonrpc2.RawMessage(raw), nil))
 }
 
 func (s *server) notify(method string, params any) {
-	s.write(rpcNotification{JSONRPC: "2.0", Method: method, Params: params})
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return
+	}
+	s.writeMessage(jsonrpc2.NewNotification(method, jsonrpc2.RawMessage(raw)))
 }
 
 func (s *server) cancelSubs() {
@@ -133,8 +153,8 @@ func (s *server) cancelSubs() {
 	}
 }
 
-func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
-	switch req.Method {
+func (s *server) handle(method string, params json.RawMessage) (any, *jsonrpc2.Error, bool) {
+	switch method {
 	case "initialize":
 		return map[string]any{
 			"protocolVersion": ProtocolVersion,
@@ -172,11 +192,11 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 			PermissionMode string `json:"permission_mode"`
 			CallbackURL    string `json:"callback_url"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		if strings.TrimSpace(p.Message) == "" {
-			return nil, &rpcError{Code: -32602, Message: "message 不能为空"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "message 不能为空"), false
 		}
 		res, err := s.client.CreateTask(s.ctx, sdk.CreateTaskInput{SessionID: p.SessionID, Message: p.Message, Model: p.Model, PermissionMode: p.PermissionMode, CallbackURL: p.CallbackURL})
 		if err != nil {
@@ -188,12 +208,12 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 			TaskID string `json:"task_id"`
 			ID     string `json:"id"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		id := firstNonEmpty(p.TaskID, p.ID)
 		if id == "" {
-			return nil, &rpcError{Code: -32602, Message: "缺少 task_id"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "缺少 task_id"), false
 		}
 		t, err := s.client.GetTask(s.ctx, id)
 		if err != nil {
@@ -205,12 +225,12 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 			TaskID string `json:"task_id"`
 			ID     string `json:"id"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		id := firstNonEmpty(p.TaskID, p.ID)
 		if id == "" {
-			return nil, &rpcError{Code: -32602, Message: "缺少 task_id"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "缺少 task_id"), false
 		}
 		if err := s.client.CancelTask(s.ctx, id); err != nil {
 			return nil, mapErr(err), false
@@ -223,11 +243,11 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 			Allow    *bool  `json:"allow"`
 			Decision string `json:"decision"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		if strings.TrimSpace(p.TaskID) == "" || p.EventID <= 0 {
-			return nil, &rpcError{Code: -32602, Message: "需要 task_id 与有效的 event_id"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "需要 task_id 与有效的 event_id"), false
 		}
 		allow := true
 		if p.Allow != nil {
@@ -243,18 +263,18 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 		var p struct {
 			TaskID string `json:"task_id"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		if strings.TrimSpace(p.TaskID) == "" {
-			return nil, &rpcError{Code: -32602, Message: "缺少 task_id"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "缺少 task_id"), false
 		}
 		t, err := s.client.GetTask(s.ctx, p.TaskID)
 		if err != nil {
 			return nil, mapErr(err), false
 		}
 		if strings.TrimSpace(t.ResumePrompt) == "" {
-			return nil, &rpcError{Code: -32009, Message: "任务当前状态没有可续做的中断进度（仅失败或已取消任务支持续做）"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.Code(-32009), "任务当前状态没有可续做的中断进度（仅失败或已取消任务支持续做）"), false
 		}
 		res, err := s.client.CreateTask(s.ctx, sdk.CreateTaskInput{SessionID: t.SessionID, Message: t.ResumePrompt, Model: t.Model, PermissionMode: t.PermissionMode})
 		if err != nil {
@@ -266,12 +286,12 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 			TaskID string `json:"task_id"`
 			ID     string `json:"id"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		id := firstNonEmpty(p.TaskID, p.ID)
 		if id == "" {
-			return nil, &rpcError{Code: -32602, Message: "缺少 task_id"}, false
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "缺少 task_id"), false
 		}
 		subID := fmt.Sprintf("sub-%d", s.subSeq.Add(1))
 		subCtx, cancel := context.WithCancel(s.ctx)
@@ -284,8 +304,8 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 		var p struct {
 			SubscriptionID string `json:"subscription_id"`
 		}
-		if err := decodeParams(req.Params, &p); err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}, false
+		if err := decodeParams(params, &p); err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error()), false
 		}
 		s.subMu.Lock()
 		cancel, ok := s.subs[p.SubscriptionID]
@@ -299,7 +319,7 @@ func (s *server) handle(req rpcRequest) (any, *rpcError, bool) {
 		cancel()
 		return map[string]any{"ok": true, "cancelled": true}, nil, false
 	default:
-		return nil, &rpcError{Code: -32601, Message: "未知方法：" + req.Method}, false
+		return nil, jsonrpc2.NewError(jsonrpc2.MethodNotFound, "未知方法："+method), false
 	}
 }
 
@@ -347,13 +367,13 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func mapErr(err error) *rpcError {
+func mapErr(err error) *jsonrpc2.Error {
 	var ae *sdk.APIError
 	if errors.As(err, &ae) {
-		code := -32000
+		code := jsonrpc2.Code(-32000)
 		switch ae.Status {
 		case 400, 422:
-			code = -32602
+			code = jsonrpc2.InvalidParams
 		case 401, 403:
 			code = -32001
 		case 404:
@@ -363,7 +383,11 @@ func mapErr(err error) *rpcError {
 		case 429:
 			code = -32029
 		}
-		return &rpcError{Code: code, Message: ae.Msg, Data: map[string]any{"status": ae.Status}}
+		out := jsonrpc2.NewError(code, ae.Msg)
+		if raw, merr := json.Marshal(map[string]any{"status": ae.Status}); merr == nil {
+			out.Data = jsonrpc2.RawMessage(raw)
+		}
+		return out
 	}
-	return &rpcError{Code: -32603, Message: err.Error()}
+	return jsonrpc2.NewError(jsonrpc2.InternalError, err.Error())
 }

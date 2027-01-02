@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -157,11 +159,13 @@ func parsePluginZip(data []byte) (*pluginZipPackage, error) {
 			return nil, fmt.Errorf("插件包里不能包含符号链接或设备文件")
 		}
 		name := strings.ReplaceAll(zf.Name, "\\", "/")
-		name = strings.TrimPrefix(name, "./")
-		clean := filepath.ToSlash(filepath.Clean(name))
-		if clean == "." || clean == "" || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") || clean == ".badseed" || strings.HasPrefix(clean, ".badseed/") {
+		for strings.HasPrefix(name, "./") {
+			name = strings.TrimPrefix(name, "./")
+		}
+		if !fs.ValidPath(name) || strings.ContainsRune(name, 0) || name == ".badseed" || strings.HasPrefix(name, ".badseed/") {
 			return nil, fmt.Errorf("插件包包含不安全的路径：%s", zf.Name)
 		}
+		clean := path.Clean(name)
 		if _, dup := files[clean]; dup {
 			return nil, fmt.Errorf("插件包包含重复文件：%s", clean)
 		}
@@ -202,7 +206,7 @@ func parsePluginZip(data []byte) (*pluginZipPackage, error) {
 					trimmed[strings.TrimPrefix(p, prefix+"/")] = raw
 				}
 			}
-			if _, ok := trimmed["plugin.json"]; ok {
+			if _, exists := trimmed["plugin.json"]; exists {
 				files = trimmed
 				manifestRaw = files["plugin.json"]
 				ok = true

@@ -1,5 +1,6 @@
 // Package safehttp 提供带 SSRF 防护的 HTTP 客户端：只允许访问公网 http/https 的 80/443 端口，
-// 域名解析后逐一校验 IP，拒绝回环、内网、链路本地等地址；每次重定向都会重新走同一套校验。
+// 域名解析后逐一校验 IP，拒绝回环、内网、链路本地、文档/基准测试等保留地址；每次重定向都会重新走同一套校验。
+// 地址判定统一使用标准库 net/netip（含 IPv4-mapped IPv6 归一化），保留段集中维护，避免手写字节位判断遗漏。
 package safehttp
 
 import (
@@ -8,40 +9,45 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 )
 
-func blocked(ip net.IP) bool {
-	if ip == nil {
+// reservedPrefixes 汇总 IANA Special-Purpose Address Registry 中不应由 SSRF 客户端访问的网段。
+// 回环/私网/链路本地/组播等由 netip.Addr 标准方法判定，这里补齐文档、基准测试、CGNAT、NAT64 等特殊段。
+var reservedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+}
+
+func blocked(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
 		return true
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || !ip.IsGlobalUnicast() {
 		return true
 	}
-	// 云元数据、文档/基准测试与其他保留段
-	if ip4 := ip.To4(); ip4 != nil {
-		if ip4[0] == 169 && ip4[1] == 254 || ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 || ip4[0] == 0 || ip4[0] >= 224 {
-			return true
-		}
-		if ip4[0] == 192 && ip4[1] == 0 && (ip4[2] == 0 || ip4[2] == 2) {
-			return true
-		}
-		if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
-			return true
-		}
-		if ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100 || ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113 {
-			return true
-		}
-	}
-	if ip16 := ip.To16(); ip16 != nil && ip.To4() == nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
-			return true
-		}
-		// IPv6 文档段与 IPv4 映射的 NAT64 前缀，避免借转换网关绕过 IPv4 校验。
-		if ip16[0] == 0x20 && ip16[1] == 0x01 && ip16[2] == 0x0d && ip16[3] == 0xb8 {
-			return true
-		}
-		if ip16[0] == 0x00 && ip16[1] == 0x64 && ip16[2] == 0xff && ip16[3] == 0x9b {
+	for _, prefix := range reservedPrefixes {
+		if prefix.Contains(ip) {
 			return true
 		}
 	}
@@ -79,17 +85,15 @@ func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	if port != "80" && port != "443" {
 		return nil, fmt.Errorf("仅允许访问 80/443 端口")
 	}
-	var ips []net.IP
-	if ip := net.ParseIP(host); ip != nil {
-		ips = []net.IP{ip}
+	var ips []netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ips = []netip.Addr{ip}
 	} else {
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range addrs {
-			ips = append(ips, a.IP)
-		}
+		ips = addrs
 	}
 	if len(ips) == 0 {
 		return nil, errors.New("域名解析失败")
@@ -99,7 +103,8 @@ func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 			return nil, errors.New("不允许访问内网或保留地址")
 		}
 	}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	target := net.JoinHostPort(ips[0].Unmap().String(), port)
+	return dialer.DialContext(ctx, network, target)
 }
 
 func newClient(timeout, header time.Duration) *http.Client {
@@ -139,7 +144,7 @@ func ValidPublicURL(raw string) error {
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return errors.New("仅支持 http/https")
 	}
-	if ip := net.ParseIP(req.URL.Hostname()); ip != nil && blocked(ip) {
+	if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && blocked(ip) {
 		return errors.New("不允许填写内网或本机地址")
 	}
 	return nil
