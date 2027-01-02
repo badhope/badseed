@@ -15,7 +15,7 @@ function dirName(path: string): string {
 }
 
 /** 解析 ZCode / Codex / Claude 风格的配置文件目录，返回可导入的结构。 */
-export function parseExternalAgentFiles(files: { path: string; content: string }[]): { agents: string[]; skills: SkillItem[]; commands: CommandItem[]; skipped: number } {
+function parseExternalAgentFiles(files: { path: string; content: string }[]): { agents: string[]; skills: SkillItem[]; commands: CommandItem[]; skipped: number } {
   const agents: string[] = []
   const skills: SkillItem[] = []
   const commands: CommandItem[] = []

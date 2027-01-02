@@ -1,6 +1,6 @@
 export type Keymap = Record<string, string>
 
-export type KeyActionDef = { id: string; label: string; hint: string; group: string; def: string }
+type KeyActionDef = { id: string; label: string; hint: string; group: string; def: string }
 
 export const KEY_ACTIONS: KeyActionDef[] = [
   { id: "open-palette", label: "打开搜索与命令面板", hint: "任意登录页面可用", group: "全局", def: "mod+k" },
@@ -11,10 +11,10 @@ export const KEY_ACTIONS: KeyActionDef[] = [
   { id: "open-workspace", label: "打开工作区", hint: "进入工作区 Agent 页面", group: "导航", def: "mod+shift+e" },
 ]
 
-export const KEYMAP_STORAGE = "bs_keymap"
+const KEYMAP_STORAGE = "bs_keymap"
 export const KEYMAP_EVENT = "bs:keymap-changed"
 
-export function defaultKeymap(): Keymap {
+function defaultKeymap(): Keymap {
   const m: Keymap = {}
   for (const a of KEY_ACTIONS) m[a.id] = a.def
   return m

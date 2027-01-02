@@ -249,11 +249,6 @@ func (a *API) platformSearch() search.Options {
 	return o
 }
 
-func (a *API) applySearchRuntime() {
-	o := a.platformSearch()
-	search.Configure(o.Provider, o.SearxURL, o.APIBase, o.APIKey)
-}
-
 func (a *API) serviceReady(name string) bool {
 	switch name {
 	case "smtp":
@@ -500,9 +495,6 @@ func (a *API) handleAdminSaveService(w http.ResponseWriter, r *http.Request, u s
 		writeErr(w, 500, "保存失败")
 		return
 	}
-	if name == "search" {
-		a.applySearchRuntime()
-	}
 	a.audit(u, "保存外部服务", "service:"+name, a.serviceSummary(name))
 	writeJSON(w, 200, map[string]any{"ok": true, "service": a.serviceAdminView(d)})
 }
@@ -515,9 +507,6 @@ func (a *API) handleAdminResetService(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	_ = a.st.DeleteExternalService(name)
-	if name == "search" {
-		a.applySearchRuntime()
-	}
 	a.audit(u, "清除外部服务覆盖", "service:"+name, "恢复 env 配置")
 	writeJSON(w, 200, map[string]any{"ok": true, "service": a.serviceAdminView(d)})
 }

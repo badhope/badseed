@@ -10,6 +10,9 @@ bin/
 # local data, secrets, releases and backups (private repo only)
 .local/
 data/
+# 内嵌节假日数据是构建必需资源，不能被通用 data/ 规则忽略
+!server/internal/workdays/data/
+!server/internal/workdays/data/**
 backups/
 *.db
 *.db-shm

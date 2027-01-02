@@ -1,6 +1,6 @@
 # 跨端形态评估：Web/PWA、Windows 轻客户端、macOS/Linux 与 Android
 
-> 对应计划项 ZC-14。结论：**统一以 Web/PWA 作为 macOS、Linux、Android 与 iOS 的主形态，不再为每个桌面系统单独维护 Electron/Tauri 壳；Windows 保留现有 WebView2 轻客户端并保持能力不退化。**
+> 结论：**统一以 Web/PWA 作为 macOS、Linux、Android 与 iOS 的主形态，不再为每个桌面系统单独维护 Electron/Tauri 壳；Windows 保留现有 WebView2 轻客户端并保持能力不退化。**
 
 ## 1. 现状盘点
 
@@ -23,7 +23,7 @@
 
 - `manifest.webmanifest` 的 `background_color` / `theme_color` 从旧暗绿 `#07110D` 改为中性主题 `#FAFAFA`，避免安装启动闪屏与当前中性主题不一致。
 - 设置 → 偏好新增「各平台安装方式」折叠指引（Windows/macOS/Linux/Android/iOS + 手机远控配对入口），并保留原有 `beforeinstallprompt` 一键安装按钮与已安装状态提示。
-- 移动远控链路（ZC-12）为手机访问电脑提供 `/remote?pair=` 三段式配对页，PWA 安装后同样可用。
+- 移动远控链路为手机访问电脑提供 `/remote?pair=` 三段式配对页，PWA 安装后同样可用。
 
 ## 4. 验收
 

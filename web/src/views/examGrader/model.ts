@@ -10,9 +10,9 @@ export type Question = {
   rubric: string
 }
 
-export type GradeBand = { label: string; min_rate: number }
+type GradeBand = { label: string; min_rate: number }
 export type RosterStudent = { student_no: string; name: string }
-export type PageRef = { file_id: string; name: string }
+type PageRef = { file_id: string; name: string }
 
 export type Batch = {
   id: string
@@ -42,7 +42,7 @@ export type Batch = {
   updated_at: number
 }
 
-export type PointHit = { point: string; hit: boolean; score: number; note?: string }
+type PointHit = { point: string; hit: boolean; score: number; note?: string }
 
 export type Item = {
   question_id: string
@@ -74,7 +74,7 @@ export type Annotation = {
 
 export type ExamShare = { id: string; path: string; expires_at: number; created_at: number }
 
-export type Result = {
+type Result = {
   items: Item[]
   total_score: number
   raw_score?: number
@@ -98,8 +98,8 @@ export type Result = {
   annotations?: Annotation[]
 }
 
-export type PageQuality = { page?: number; score: number; level: string; warnings?: string[]; width?: number; height?: number; blur?: number; skew?: number; brightness?: number; contrast?: number; corrected?: boolean; cropped?: boolean }
-export type PaperQuality = { score: number; level: string; warnings?: string[]; pages?: PageQuality[] }
+type PageQuality = { page?: number; score: number; level: string; warnings?: string[]; width?: number; height?: number; blur?: number; skew?: number; brightness?: number; contrast?: number; corrected?: boolean; cropped?: boolean }
+type PaperQuality = { score: number; level: string; warnings?: string[]; pages?: PageQuality[] }
 
 export type Paper = {
   id: string
@@ -146,16 +146,16 @@ export type PresetDef = { id: string; name: string; desc: string }
 export type TemplateDef = { id: string; name: string; subject: string; desc: string; instructions: string }
 export type ModelOption = { id: string; name: string; vision: boolean; mine?: boolean; available?: boolean; unavailable_reason?: string }
 export type Job = { id: string; kind: string; model?: string; status: string; total: number; done: number; error_count: number; cancel_requested?: boolean; message?: string; created_at: number; updated_at: number }
-export type RosterEntry = { student_no: string; name: string; status: string; paper_ids: string[] }
+type RosterEntry = { student_no: string; name: string; status: string; paper_ids: string[] }
 export type RosterCheck = { roster_count: number; paper_count: number; matched: number; missing: number; duplicate: number; unassigned: number; entries: RosterEntry[]; extras: { paper_id: string; student_no: string; name: string }[]; duplicates: string[] }
 export type Estimate = { pending: number; failed: number; done: number; target: number; model: string; model_name?: string; vision: boolean; warning?: string; tokens_per_paper: number; estimated_cost_micro: number; estimated_minutes: number; concurrency: number }
 export type Audit = { id: string; action: string; detail: string; undone: boolean; created_at: number }
-export type QuestionStat = { question_id: string; no: string; title: string; type: string; knowledge: string; max_score: number; avg: number; rate: number; full_rate: number; zero_rate: number; difficulty: number; discrimination: number }
-export type KnowledgeStat = { name: string; question_count: number; max_score: number; avg: number; rate: number }
-export type TypicalError = { question_id: string; no: string; reason: string; evidence: string; student_name: string }
-export type ArchivePoint = { batch_id: string; title: string; created_at: number; rate: number }
-export type ArchiveKnowledge = { name: string; score: number; max_score: number; rate: number; first_rate: number; last_rate: number; delta: number; exams: number; history: ArchivePoint[] }
-export type ArchiveRecord = { batch_id: string; paper_id: string; title: string; subject: string; grade?: string; class_name?: string; created_at: number; total_score: number; max_score: number; rate: number; grade_label?: string; rank: number; countable: number; knowledge?: KnowledgeStat[]; weak_questions?: TypicalError[] }
+type QuestionStat = { question_id: string; no: string; title: string; type: string; knowledge: string; max_score: number; avg: number; rate: number; full_rate: number; zero_rate: number; difficulty: number; discrimination: number }
+type KnowledgeStat = { name: string; question_count: number; max_score: number; avg: number; rate: number }
+type TypicalError = { question_id: string; no: string; reason: string; evidence: string; student_name: string }
+type ArchivePoint = { batch_id: string; title: string; created_at: number; rate: number }
+type ArchiveKnowledge = { name: string; score: number; max_score: number; rate: number; first_rate: number; last_rate: number; delta: number; exams: number; history: ArchivePoint[] }
+type ArchiveRecord = { batch_id: string; paper_id: string; title: string; subject: string; grade?: string; class_name?: string; created_at: number; total_score: number; max_score: number; rate: number; grade_label?: string; rank: number; countable: number; knowledge?: KnowledgeStat[]; weak_questions?: TypicalError[] }
 export type StudentArchive = { student_no: string; name: string; records: ArchiveRecord[]; knowledge: ArchiveKnowledge[]; avg_rate: number; trend?: string }
 export type QuestionBank = { id: string; name: string; subject?: string; grade?: string; preset?: string; instructions?: string; subject_template?: string; questions: Question[]; total_score: number; pass_line?: number; excellent_line?: number; grade_bands?: GradeBand[]; created_at: number; updated_at?: number }
 

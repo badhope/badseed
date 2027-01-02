@@ -302,8 +302,8 @@ def extract_text(name, data):
     if not data:
         return ""
     if ext == ".pdf":
-        import fitz  # pymupdf
-        doc = fitz.open(stream=data, filetype="pdf")
+        import pymupdf
+        doc = pymupdf.open(stream=data, filetype="pdf")
         parts = []
         for page in doc:
             parts.append(page.get_text("text"))

@@ -118,14 +118,6 @@ func InitLogging(cfg LogConfig) (*LogHandle, error) {
 	return handle, nil
 }
 
-// Writer 返回脱敏后的 JSON 日志多路写入器，便于测试或单独构造 logger。
-func (h *LogHandle) Writer() io.Writer {
-	if h == nil {
-		return io.Discard
-	}
-	return h.writer
-}
-
 // Close 恢复全局日志设置并关闭文件。
 func (h *LogHandle) Close() error {
 	if h == nil {

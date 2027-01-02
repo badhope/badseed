@@ -238,15 +238,6 @@ func TraceIDFromContext(ctx context.Context) string {
 	return sc.TraceID().String()
 }
 
-// SpanIDFromContext 返回当前上下文 span id（无则空串）。
-func SpanIDFromContext(ctx context.Context) string {
-	sc := trace.SpanContextFromContext(ctx)
-	if !sc.IsValid() {
-		return ""
-	}
-	return sc.SpanID().String()
-}
-
 // ContextWithTaskTrace 让后台任务继续沿用创建请求的 trace id；使用确定性合成 parent id 以便窗口重启后仍可关联。
 func ContextWithTaskTrace(ctx context.Context, taskID, traceID string) context.Context {
 	if traceID == "" {

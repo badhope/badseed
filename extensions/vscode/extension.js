@@ -2,6 +2,7 @@
 // 需要本机已安装支持 `badseed-cli app-server` 的 CLI（与网页共用同一套任务/审批/会话接口）。
 const vscode = require("vscode")
 const { AppServerClient } = require("./client")
+const { version: EXTENSION_VERSION } = require("./package.json")
 
 function activate(context) {
   const out = vscode.window.createOutputChannel("Badseed")
@@ -35,7 +36,7 @@ function activate(context) {
     if (url) env.BADSEED_URL = url
     client = new AppServerClient(cfg.get("cliPath") || "badseed-cli", env)
     client.onNotification((msg) => void onNotification(msg))
-    await client.request("initialize", { clientInfo: { name: "badseed-vscode", version: "0.1.0" } })
+    await client.request("initialize", { clientInfo: { name: "badseed-vscode", version: EXTENSION_VERSION } })
     await client.request("ping")
     setStatus("$(plug) Badseed 已连接", "Badseed app-server 已连接")
     log("已连接 app-server" + (url ? " → " + url : ""))

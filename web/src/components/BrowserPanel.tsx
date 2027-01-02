@@ -122,7 +122,7 @@ function fmtBytes(n: number): string {
 const AUDIT_KIND_LABEL: Record<string, string> = { navigate: "导航", click: "点击", tab: "标签", download: "下载", other: "其它" }
 
 /** 浏览器深度能力面板：点击流逐步回放、下载管理与审计清空。 */
-export function BrowserDeepPanel() {
+function BrowserDeepPanel() {
   const [deep, setDeep] = useState(false)
   const [isolate, setIsolate] = useState(false)
   const [events, setEvents] = useState<BrowserAuditEvent[]>([])

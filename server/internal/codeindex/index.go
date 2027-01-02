@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -832,11 +831,4 @@ func ListImports(dbPath, root, pathPrefix, module string, limit int) ([]Import, 
 		out = append(out, im)
 	}
 	return out, rows.Err()
-}
-
-// SupportedLanguages 给 API/工具展示当前支持的语言。
-func SupportedLanguages() []string {
-	out := []string{"go", "typescript", "tsx", "javascript", "python"}
-	sort.Strings(out)
-	return out
 }

@@ -2,7 +2,7 @@
 // 上游返回的音频增量按时间轴排队播放，并收集 user/assistant 文字记录。
 
 export type RealtimeTurn = { role: "user" | "assistant"; content: string }
-export type RealtimeState = "listening" | "thinking" | "speaking"
+type RealtimeState = "listening" | "thinking" | "speaking"
 
 type Callbacks = {
   onState: (state: RealtimeState) => void

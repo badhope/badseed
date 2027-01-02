@@ -16,20 +16,16 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 
 PAGES = [
-    ("index", "文档首页", "README.md", "项目总览、功能、快速开始与路线图"),
-    ("runbook", "运行手册", "docs/RUNBOOK.zh-CN.md", "本地启动、部署升级、回滚、备份与故障排查"),
-    ("remaining-plan", "剩余工作与收口", "docs/REMAINING-WORK-PLAN.zh-CN.md", "v1.47.0 未完成项清单、展开设计与验收结果"),
+    ("index", "文档首页", "README.md", "项目总览、能力、截图与快速开始"),
+    ("runbook", "运行手册", "docs/RUNBOOK.zh-CN.md", "本地启动、部署升级、备份恢复与故障排查"),
+    ("closeout", "完结收口审计", "docs/CLOSEOUT-AUDIT.zh-CN.md", "v1.48.0 全仓审计、清理项、验收与边界"),
     ("acp", "ACP 与编辑器", "docs/ACP.zh-CN.md", "Zed / VS Code 等编辑器的 Agent Client Protocol 接入"),
-    ("desktop-mobile", "桌面 / 移动 / PWA", "docs/DESKTOP-MOBILE-PWA.md", "TUI、Windows 连接页、PWA 与移动远控"),
-    ("design", "设计规范", "docs/DESIGN.zh-CN.md", "界面与交互设计基线"),
-    ("architecture", "架构说明", "docs/ARCHITECTURE.zh-CN.md", "服务端、前端与执行链路架构"),
+    ("desktop-mobile", "桌面 / 移动 / PWA", "docs/DESKTOP-MOBILE-PWA.md", "TUI、Windows 客户端、PWA 与移动远控"),
+    ("design", "设计规范", "docs/DESIGN.zh-CN.md", "中性主题、组件与交互设计基线"),
+    ("architecture", "架构说明", "docs/ARCHITECTURE.zh-CN.md", "服务端、前端、文档服务与执行链路架构"),
     ("prd", "产品需求", "docs/PRD.zh-CN.md", "能力范围与接口索引"),
-    ("roadmap", "路线图", "docs/ROADMAP.zh-CN.md", "阶段目标与当前状态"),
-    ("codex-parity", "Codex 对标计划", "docs/CODEX-PARITY-PLAN.zh-CN.md", "Codex 对标清单、收口说明与非目标"),
-    ("zcode-parity", "ZCode 对标计划", "docs/ZCODE-PARITY-PLAN.zh-CN.md", "ZCode 前端/交互对标记录"),
-    ("maintenance", "维护审计", "docs/MAINTENANCE-AUDIT.zh-CN.md", "v1.43.0 维护审计与边界"),
-    ("infra", "基础设施审计", "docs/INFRA_AUDIT_zh-CN.md", "部署、备份、可观测性与安全审计"),
-    ("accessibility", "可访问性审计", "docs/ACCESSIBILITY-AUDIT.zh-CN.md", "键盘、读屏与对比度验收"),
+    ("roadmap", "路线图", "docs/ROADMAP.zh-CN.md", "完结状态、维护模式与非目标"),
+    ("accessibility", "可访问性审计", "docs/ACCESSIBILITY-AUDIT.zh-CN.md", "键盘、读屏、对比度与触控验收"),
     ("changelog", "变更记录", "docs/CHANGELOG.zh-CN.md", "全部版本记录"),
 ]
 

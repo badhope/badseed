@@ -18,15 +18,17 @@
 ## 本地检查清单
 
 ```bash
-cd server && gofmt -w . && go vet ./... && go test ./... -count=1
-cd ../web && npm run build
+cd server && gofmt -w . && go vet ./... && CGO_ENABLED=1 go test ./... -count=1
+cd ../web && npm run lint -- --quiet && npm run typecheck && npm run build
+python3 docs_service/test_server.py
+python3 deploy/build_docs_site.py --out docs-site --clean
 # 可选：启动服务后跑端到端
 python3 web/e2e/smoke.py
 ```
 
 ## 设计约定
 
-- 界面延续暖纸背景、墨绿主色、衬线标题与克制的橙红点缀；避免通用 AI 星芒、蓝紫渐变和玻璃拟态堆叠。
+- 界面遵循 ZCode Neutral 中性主题：浅色 `#FAFAFA` 画布、白色卡片、10% 透明细边与低圆角，搭配中性深色主题；避免蓝紫渐变、玻璃拟态堆叠与旧版暖纸 / 墨绿装饰。具体令牌与组件见 `docs/DESIGN.zh-CN.md`。
 - 移动端优先保证触控命中区、滚动容器与安全区，不能把桌面布局简单压缩。
 - 新能力优先复用标准协议与成熟库（MCP、OpenAPI 风格、标准 Web API），不要在已有标准的地方自造协议。
 - 报错必须说明真实原因与可执行的下一步，不用统一的「网络错误」掩盖问题。

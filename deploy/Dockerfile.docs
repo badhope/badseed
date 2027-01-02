@@ -1,8 +1,9 @@
-# Badseed —— 文档生成服务（docx / pptx / xlsx / pdf）
+# Badseed —— 文档生成服务（docx / pptx / xlsx / pdf + 正文抽取）
 FROM python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
-RUN pip install --no-cache-dir python-docx python-pptx openpyxl reportlab pymupdf
 WORKDIR /app
+COPY docs_service/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY docs_service/server.py /app/server.py
-ENV HOST=0.0.0.0 PORT=4501
+ENV HOST=0.0.0.0 PORT=4501 PYTHONUNBUFFERED=1
 EXPOSE 4501
 CMD ["python", "server.py"]

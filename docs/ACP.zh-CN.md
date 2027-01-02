@@ -1,7 +1,7 @@
 # Badseed ACP 接入（编辑器协议）
 
-更新时间：2026-12-31  
-适用版本：v1.28.0 起（v1.45.0 扩展会话管理与配置项，v1.47.0 支持 `systemPrompt` append 模式）
+更新时间：2027-01-02  
+适用版本：v1.48.0（v1.28.0 起提供 ACP，v1.45.0 扩展会话管理与配置项，v1.47.0 支持 `systemPrompt` append 模式）
 
 Badseed 通过 **ACP（Agent Client Protocol）** 把同一套智能体会话、任务 SSE、工具审批与权限模式直接接进支持 ACP 的编辑器（例如 Zed）。协议层使用成熟库 **`github.com/coder/acp-go-sdk` v0.20.0**（Apache-2.0），不手写 JSON-RPC，不复制 Agent 循环，也不为每个编辑器另造后端。
 
@@ -166,7 +166,7 @@ badseed-cli acp --project 我的项目 --mode confirm
   - 工作区 API 回读写入结果一致，最终 `agent_message_chunk` 完整，`stopReason: "end_turn"`；
   - 同一会话 `session/load` 成功回放 user / assistant 历史；
   - 正常退出码 0，stderr 为空。
-- 真实 Zed GUI 实机（v1.45.0）：在 Linux 云主机用 Xvfb 软件渲染运行 Zed v1.33.0，自定义 `agent_servers` 指向本地编译的 `badseed-cli acp`，对接本地 Badseed v1.45.0 与本地假模型，完成核心链路冒烟：Zed Agent 面板 `+` 菜单的「External Agents → Badseed」入口出现并可新建 Badseed 线程；底部展示模型「本地假模型 Zed」与推理档位「自动 / 低 / 中 / 高」，在界面切换到「高」后会话配置更新；发送 prompt 后收到完整助手回复（`end_turn`）。截图见 [`assets/screenshots/zed-acp-v1.45.0.png`](assets/screenshots/zed-acp-v1.45.0.png)。`session/list|delete|resume` 与客户端 `fs.readTextFile` 由协议测试、独立 JSON-RPC 客户端冒烟与真实后端覆盖，未在 Zed 界面逐项点击验证。
+- 真实 Zed GUI 实机（v1.45.0）：在 Linux 云主机用 Xvfb 软件渲染运行 Zed v1.33.0，自定义 `agent_servers` 指向本地编译的 `badseed-cli acp`，对接本地 Badseed v1.45.0 与本地假模型，完成核心链路冒烟：Zed Agent 面板 `+` 菜单的「External Agents → Badseed」入口出现并可新建 Badseed 线程；底部展示模型「本地假模型 Zed」与推理档位「自动 / 低 / 中 / 高」，在界面切换到「高」后会话配置更新；发送 prompt 后收到完整助手回复（`end_turn`）。截图见 [`assets/screenshots/zed-acp.png`](assets/screenshots/zed-acp.png)。`session/list|delete|resume` 与客户端 `fs.readTextFile` 由协议测试、独立 JSON-RPC 客户端冒烟与真实后端覆盖，未在 Zed 界面逐项点击验证。
 - 真实 VSCode 扩展宿主（v1.47.0）：`extensions/vscode/test/host-suite.js` 在真实 VSCode 1.151.1（Linux x64、Xvfb）扩展宿主内激活扩展并执行连接、会话列表、新建任务、通知审批、`task.approve` 往返与断开；生成 VSIX（v0.2.0）并验证 `code --install-extension` 安装成功。市场发布仍需外部发布者账号，未上架 Marketplace。
 - 已知限制：客户端 `fs.writeTextFile` 与 `terminal/*` 代理不实现（所有读写与命令执行保持在 Badseed 服务端沙箱/工作区）；`logout` 未声明 API 认证能力，返回 `-32601`。
 - 公开接入示例：见 [`examples/acp/`](../examples/acp/) 的编辑器配置与手测命令，以及 [`examples/app-server/`](../examples/app-server/) 的最小 JSON-RPC 客户端。

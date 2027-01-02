@@ -34,19 +34,23 @@ echo "[deploy] 版本 v$VERSION"
 
 echo "[deploy] 构建前端…"
 (cd "$ROOT/web" && npm run build >/dev/null)
+echo "[deploy] 构建离线文档站…"
+python3 "$ROOT/deploy/build_docs_site.py" --out "$ROOT/docs-site" --clean >/dev/null
 echo "[deploy] 构建 Linux 二进制…"
 mkdir -p "$ROOT/.local/release"
 rm -rf "$ROOT/.local/release"/*
 (cd "$ROOT/server" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed" ./cmd/badseed && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-cli" ./cmd/badseed-cli && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags "netgo,osusergo" -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$ROOT/.local/release/badseed-ops" ./cmd/badseed-ops)
 mkdir -p "$ROOT/.local/release/web"
 cp -r "$ROOT/web/dist/." "$ROOT/.local/release/web/"
+mkdir -p "$ROOT/.local/release/docs-site"
+cp -r "$ROOT/docs-site/." "$ROOT/.local/release/docs-site/"
 # 文档生成/抽取小服务与 Go 主服务同源发布：此前 deploy.sh 只更新 Go/前端，生产 server.py 会停留旧版本。
 mkdir -p "$ROOT/.local/release/docs_service"
 cp "$ROOT/docs_service/server.py" "$ROOT/.local/release/docs_service/server.py"
 cp "$ROOT/docs_service/requirements.txt" "$ROOT/.local/release/docs_service/requirements.txt"
 # 发布包校验和：远端解包前校验，发布目录保留 SHA256SUMS 便于事后核验。
-(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html docs_service/server.py docs_service/requirements.txt > SHA256SUMS)
-tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web docs_service SHA256SUMS
+(cd "$ROOT/.local/release" && sha256sum badseed badseed-cli badseed-ops web/index.html docs-site/index.html docs_service/server.py docs_service/requirements.txt > SHA256SUMS)
+tar -C "$ROOT/.local/release" -czf "$ROOT/.local/release.tgz" badseed badseed-cli badseed-ops web docs-site docs_service SHA256SUMS
 PKG_HASH="$(sha256sum "$ROOT/.local/release.tgz" | awk '{print $1}')"
 printf '%s  bsv2pkg.tgz\n' "$PKG_HASH" > "$ROOT/.local/release.tgz.sha256"
 echo "[deploy] 发布包 sha256=$PKG_HASH"
@@ -70,7 +74,9 @@ REL="$REMOTE/releases/$TS"
 mkdir -p "$REL"
 # 保存当前线上版本用于自动回滚
 if [ -f "$REMOTE/badseed" ]; then
-  tar -C "$REMOTE" -czf "$REL/prev.tgz" badseed web
+  PREV_PATHS="badseed badseed-cli badseed-ops web"
+  [ -d "$REMOTE/docs-site" ] && PREV_PATHS="$PREV_PATHS docs-site"
+  tar -C "$REMOTE" -czf "$REL/prev.tgz" $PREV_PATHS
 fi
 if [ -f "$REMOTE/server.py" ]; then
   cp -a "$REMOTE/server.py" "$REL/prev-server.py"
@@ -97,12 +103,14 @@ if [ "$(find "$REMOTE/web/assets" -maxdepth 1 -type f | wc -l)" -gt 1200 ]; then
   find "$REMOTE/web/assets" -maxdepth 1 -type f -printf '%T@ %p\n' | sort -n | head -n "$(( $(find "$REMOTE/web/assets" -maxdepth 1 -type f | wc -l) - 1200 ))" | cut -d' ' -f2- | xargs -r rm -f
 fi
 cp /tmp/bsv2newassets.txt "$REMOTE/web/build-assets.txt"
+# 离线文档站与站点代码同源发布；/docs/ 由 Nginx 从 $REMOTE/docs-site 直接提供。
+rm -rf "$REMOTE/docs-site" && cp -r /tmp/bsv2x/docs-site "$REMOTE/docs-site"
 install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
 install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
 install -m644 /tmp/bsv2x/SHA256SUMS "$REL/SHA256SUMS"
 ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
 ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
-chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web"
+chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web" "$REMOTE/docs-site"
 # 生产开启严格沙箱：bubblewrap 不可用时拒绝子进程命令，而不是静默降级为无隔离执行。
 mkdir -p /etc/systemd/system/badseed-v2.service.d
 cat > /etc/systemd/system/badseed-v2.service.d/sandbox-strict.conf <<'UNIT'
@@ -130,11 +138,9 @@ if [ "$OK" != "1" ]; then
   if [ -f "$REL/prev.tgz" ]; then
     systemctl stop badseed-v2 || true
     tar -xzf "$REL/prev.tgz" -C "$REMOTE"
-    install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
-    install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
     ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
     ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
-    chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web"
+    chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web" "$REMOTE/docs-site"
     systemctl start badseed-v2 || true
   fi
   exit 1
@@ -144,7 +150,7 @@ ln -sfn "$REL" "$REMOTE/releases/latest"
 if [ -f "$REMOTE/server.py" ] && [ -f /tmp/bsv2x/docs_service/server.py ]; then
   # 文档服务依赖通过 requirements.txt 与代码同源发布：缺依赖时安装一次，安装失败由健康检查回滚旧 server.py。
   if [ -x "$REMOTE/venv/bin/pip" ] && [ -f /tmp/bsv2x/docs_service/requirements.txt ]; then
-    if ! "$REMOTE/venv/bin/python" -c "import mistune" >/dev/null 2>&1; then
+    if ! "$REMOTE/venv/bin/python" -c "import mistune, docx, pptx, openpyxl, reportlab, pymupdf" >/dev/null 2>&1; then
       "$REMOTE/venv/bin/pip" install --quiet --disable-pip-version-check --no-input -r /tmp/bsv2x/docs_service/requirements.txt || echo "[deploy] 警告：文档服务依赖安装失败，将回滚旧 server.py" >&2
     fi
   fi

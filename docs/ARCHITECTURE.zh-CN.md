@@ -8,6 +8,7 @@ Badseed 是一个**单仓库、单后端二进制、前后端同源部署**的�
 
 - 前端：React 18 + TypeScript + Vite 构建为静态资源（`web/dist`），由 Go 服务端直接托管。
 - 后端：Go 程序（`server/`），负责 HTTP API、SSE 流、账号与计费、智能体运行、工作区沙箱、自动化、改试卷、文件与笔记等能力。
+- 文档服务：独立的 Python 进程（`docs_service/`）负责 docx / pptx / xlsx / pdf 生成与正文抽取，Markdown 使用 Mistune AST 解析，依赖通过 `docs_service/requirements.txt` 锁版本。
 - 数据：SQLite（WAL 模式）保存结构化数据；用户工作区、附件、产物与备份保存在 `BS_DATA_DIR`。
 - 外部能力：模型、搜索、语音、SMTP、Web Push 与 MCP 服务均由配置或用户自带 Key 接入，可替换。
 
@@ -48,7 +49,7 @@ sequenceDiagram
 | `server/internal/store` | SQLite 存储与迁移 | 单文件数据库；备份与加密归档由数据目录管理 |
 | `web/src/views` | 页面级视图 | 统一 `api()/apiBlob()` 处理超时与错误；移动端独立适配 |
 | `web/src/components` | 品牌、图标、Markdown、弹层、错误边界 | 复用设计令牌，不引入通用 AI 风格模板 |
-| `docs_service` | 文档生成微服务 | docx / pptx / xlsx / pdf，独立部署，可按需关闭 |
+| `docs_service` | 文档生成与抽取服务 | Mistune AST + docx / pptx / xlsx / pdf；systemd 由 `badseed-docs.service` 独立运行，Docker Compose 以 docs 健康检查依赖启动 |
 
 ## 4. 智能体执行模型
 
@@ -74,6 +75,6 @@ sequenceDiagram
 
 ## 7. 部署形态
 
-- **systemd**：构建二进制与前端后，由 `badseed-*.service` 启动；`deploy/deploy.sh` 提供带健康检查与自动回滚的模板，需自行设置 `DEPLOY_HOST`。
+- **systemd**：构建二进制与前端后，由 `badseed-v2.service` 与 `badseed-docs.service` 启动；`deploy/install.sh systemd` 安装文档服务 venv、生成配置并可选写入 Nginx，`deploy/deploy.sh` 提供带健康检查与自动回滚的模板，需自行设置 `DEPLOY_HOST`。
 - **Docker Compose**：`deploy/docker-compose.yml` 构建服务端与文档服务；默认只绑定 `127.0.0.1:4400`，由外层 Nginx / Caddy 反代 HTTPS。
-- **反向代理**：`deploy/nginx.badseed.conf` 提供安全头与反代模板，替换示例域名后使用。
+- **反向代理**：`deploy/nginx.badseed.conf` 提供安全头、`/assets/` 静态直出、`/docs/` 离线文档站与反代模板（443 与 4401 回源入口一致），替换示例域名和部署前缀后使用。

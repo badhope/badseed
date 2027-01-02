@@ -1,0 +1,20 @@
+[Unit]
+Description=Badseed docs service (docx/pptx/xlsx/pdf + extract)
+After=network.target
+
+[Service]
+Type=simple
+User=bsv2
+Group=bsv2
+WorkingDirectory=/opt/badseed-v2
+Environment=HOST=127.0.0.1 PORT=4501 PYTHONUNBUFFERED=1
+ExecStart=/opt/badseed-v2/venv/bin/python /opt/badseed-v2/server.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

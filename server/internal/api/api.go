@@ -99,7 +99,6 @@ func New(cfg config.Config, st *store.Store) *API {
 	} else {
 		a.platHTTP = &http.Client{}
 	}
-	a.applySearchRuntime()
 	if cfg.UpstreamBase != "" && len(cfg.Models) > 0 {
 		keys := []string{cfg.UpstreamKey}
 		models := make([]string, 0, len(cfg.Models))

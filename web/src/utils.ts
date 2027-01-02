@@ -42,10 +42,6 @@ export function fmtSize(n: number) {
   return `${(n / 1024 / 1024).toFixed(2)} MB`
 }
 
-export function fmtDate(ts: number) {
-  return new Date(ts * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" })
-}
-
 export function fmtDateTime(ts: number) {
   const d = new Date(ts * 1000)
   return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`

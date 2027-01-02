@@ -102,6 +102,3 @@ func rules(text string) Task {
 	}
 	return Fast
 }
-
-// Intent 暴露规则意图识别结果，供 CLI、SDK 与测试复用。
-func Intent(text string, opt IntentOptions) IntentResult { return ParseIntent(text, opt) }

@@ -1,7 +1,7 @@
 # Badseed 视觉与交互设计（ZCode Neutral）
 
-适用版本：v1.46.0 起
-实现位置：`web/src/styles/core.css`（令牌与基础组件）、`styles/views.css` / `chat.css` / `mobile.css` / `zcode.css`（各区域布局）、`styles/polish.css`（v1.46.0 对话首页、输入栏、消息操作与侧栏最近分组打磨）、`styles/a11y.css`（无障碍覆盖）、`web/src/styles.css`（汇总入口）。
+适用版本：v1.48.0（视觉基线自 v1.46.0 起未变）
+实现位置：`web/src/styles/tokens.css`（唯一设计令牌）、`styles/core.css`（基础组件）、`styles/views.css` / `chat.css` / `mobile.css` / `zcode.css`（各区域布局）、`styles/polish.css`（对话首页、输入栏、消息操作与侧栏最近分组打磨）、`styles/a11y.css`（无障碍覆盖）、`web/src/styles.css`（汇总入口）。
 
 ## 1. 设计原则
 

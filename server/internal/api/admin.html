@@ -15,7 +15,7 @@ a{color:var(--accent);text-decoration:none}
 .wrap{max-width:1120px;margin:0 auto;padding:26px 18px 64px}
 header{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
 header .brand{display:flex;align-items:center;gap:10px}
-header .spark{width:34px;height:34px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center;flex:none}
+header .brand-mark{width:34px;height:34px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center;flex:none}
 header h1{font-family:var(--sans);font-size:20px;margin:0;font-weight:650;letter-spacing:-.02em}
 header .who{margin-left:auto;color:var(--sub);font-size:12.5px;background:var(--panel);border:1px solid var(--line-soft);padding:5px 12px;border-radius:999px;white-space:nowrap}
 .tabs{display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap;background:var(--bg-soft);padding:4px;border-radius:14px;width:fit-content;max-width:100%}
@@ -61,7 +61,7 @@ th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
 .hint{color:var(--sub);font-size:12.5px;margin-top:8px;line-height:1.65}
 .login{max-width:400px;margin:56px auto;padding:34px 30px 28px;border-radius:22px;background:var(--panel);border:1px solid var(--line-soft);box-shadow:var(--shadow);overflow:visible}
 .login .brand{display:flex;align-items:center;gap:10px;margin-bottom:4px}
-.login .brand .spark{width:36px;height:36px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+.login .brand .brand-mark{width:36px;height:36px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center}
 .login .brand h2{margin:0;font-family:var(--sans);font-size:21px;font-weight:650;letter-spacing:-.02em}
 .login .sub{color:var(--sub);font-size:13px;margin:6px 0 20px}
 .login input{width:100%;margin-bottom:10px}
@@ -96,7 +96,7 @@ th{color:var(--sub);font-weight:500;white-space:nowrap;font-size:12.5px}
 @media (max-width:720px){
   .wrap{padding:14px 12px 50px}
   header{gap:8px;margin-bottom:14px;flex-wrap:nowrap}
-  header .spark{width:30px;height:30px;border-radius:9px}
+  header .brand-mark{width:30px;height:30px;border-radius:9px}
   header h1{font-size:16.5px;white-space:nowrap}
   header .who{margin-left:auto;font-size:11px;padding:4px 9px}
   .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:100%;padding:4px;margin-bottom:12px}
@@ -146,7 +146,7 @@ body{background:var(--bg)!important;color:var(--text);min-height:100vh}
 header{margin-bottom:18px;flex-wrap:wrap;gap:12px}
 header .brand{gap:10px}
 header .brand::after{content:"BADSEED · ADMIN";font:600 9.5px/1 var(--mono);letter-spacing:.14em;color:var(--sub);margin-left:2px;padding-top:8px}
-header .spark,.login .brand .spark{width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--accent-ink);border:0;box-shadow:none}
+header .brand-mark,.login .brand .brand-mark{width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--accent-ink);border:0;box-shadow:none}
 header h1,.login .brand h2{font-family:var(--sans);font-weight:650;letter-spacing:-.02em;color:var(--ink-2)}
 header .who{background:var(--panel);border:1px solid var(--line);color:var(--sub);padding:6px 14px;box-shadow:none;backdrop-filter:none}
 header .who a{color:var(--ink-2)}
@@ -228,7 +228,7 @@ input[type="checkbox"]:not(.native):focus-visible{outline:2px solid var(--accent
 <div class="wrap">
   <div id="loginView" class="login hidden">
     <div class="brand">
-      <span class="spark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
+      <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
       <h2>Badseed 管理后台</h2>
     </div>
     <div class="sub">用管理员邮箱收验证码登录</div>
@@ -245,7 +245,7 @@ input[type="checkbox"]:not(.native):focus-visible{outline:2px solid var(--accent
   <div id="appView" class="hidden">
     <header>
       <div class="brand">
-        <span class="spark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
+        <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9z"/></svg></span>
         <h1>Badseed 管理后台</h1>
       </div>
       <div class="who"><span id="who"></span> · <a href="#" onclick="logout();return false">退出</a></div>

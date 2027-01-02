@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 最小 badseed.app-server.v1 客户端：启动 CLI、发 initialize、列出会话、创建任务并打印通知。
+// 最小 badseed.app-server.v1 客户端：启动 CLI、发 initialize、创建任务、打印任务通知。
 // 用法：BADSEED_URL=... BADSEED_TOKEN=... node minimal-client.mjs "帮我总结工作区状态"
 import { spawn } from "node:child_process"
 import readline from "node:readline"

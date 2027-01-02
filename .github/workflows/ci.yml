@@ -78,6 +78,21 @@ jobs:
           name: web-sbom
           path: web-sbom.cdx.json
 
+  docs:
+    name: Docs service tests & static docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install docs dependencies
+        run: pip install -r docs_service/requirements.txt markdown
+      - name: Docs service unit/integration tests
+        run: python3 docs_service/test_server.py
+      - name: Build offline docs site
+        run: python3 deploy/build_docs_site.py --out docs-site --clean
+
   docker:
     name: Docker builds (server + docs)
     runs-on: ubuntu-latest

@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// Options 一次搜索使用的来源配置。页面/工具会按用户选择传入自己的配置，
-// 不传时使用 Configure 设置的平台默认配置。
+// Options 一次搜索使用的来源配置。页面/工具按当前账号与系统配置显式传入。
 type Options struct {
 	Provider string
 	SearxURL string
@@ -28,24 +27,6 @@ func normalizeOptions(o Options) Options {
 	o.APIBase = strings.TrimRight(strings.TrimSpace(o.APIBase), "/")
 	o.APIKey = strings.TrimSpace(o.APIKey)
 	return o
-}
-
-var (
-	provMu     sync.RWMutex
-	globalOpts Options // 平台默认配置（后台/env 解析后传入）
-)
-
-// Configure 由主程序在启动时调用，配置可选的搜索来源；都不配置则用免费必应兜底。
-func Configure(provider, searx, base, key string) {
-	provMu.Lock()
-	defer provMu.Unlock()
-	globalOpts = normalizeOptions(Options{Provider: provider, SearxURL: searx, APIBase: base, APIKey: key})
-}
-
-func currentOptions() Options {
-	provMu.RLock()
-	defer provMu.RUnlock()
-	return globalOpts
 }
 
 func activeProviderFor(o Options) string {
@@ -83,11 +64,6 @@ var (
 	cache    = map[string]cacheEnt{}
 	cacheTTL = 10 * time.Minute
 )
-
-// SearchCached 带 10 分钟缓存的搜索，按平台默认配置分发。
-func SearchCached(ctx context.Context, query string, n int) ([]Result, error) {
-	return SearchCachedWith(ctx, query, n, currentOptions())
-}
 
 // SearchCachedWith 按指定来源配置搜索，缓存键包含来源与接口地址，避免不同 Key 串结果。
 func SearchCachedWith(ctx context.Context, query string, n int, opt Options) ([]Result, error) {

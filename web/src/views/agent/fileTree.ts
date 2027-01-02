@@ -1,4 +1,4 @@
-export type FileTreeEntry<T extends { path: string; name: string }> = {
+type FileTreeEntry<T extends { path: string; name: string }> = {
   type: "dir" | "file"
   path: string
   name: string

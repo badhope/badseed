@@ -8,7 +8,7 @@ function isHorizontalScroller(el: HTMLElement): boolean {
 }
 
 /** 把当前激活的标签/卡片滚到横向滚动条中间，移动端切换分区时不会停在屏幕外。 */
-export function centerElementInScroller(el: HTMLElement | null | undefined) {
+function centerElementInScroller(el: HTMLElement | null | undefined) {
   if (!el) return
   const scroller = el.closest<HTMLElement>(H_SCROLL)
   if (!scroller || !isHorizontalScroller(scroller)) return

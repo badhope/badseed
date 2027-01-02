@@ -251,8 +251,6 @@ func Start(ctx context.Context, command string, args []string, root string) (*Cl
 	return c, nil
 }
 
-func (c *Client) Stderr() string { return c.stderr.String() }
-
 // handleIncoming 处理语言服务器主动发来的通知与请求（诊断推送、配置拉取、能力注册等）。
 func (c *Client) handleIncoming(_ context.Context, req *jsonrpc2.Request) (any, error) {
 	switch req.Method() {

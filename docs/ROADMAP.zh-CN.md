@@ -1,44 +1,36 @@
 # Badseed 路线图
 
-更新时间：2027-01-01
+更新时间：2027-01-02
 
-基线版本：`v1.47.4`
+当前版本：`v1.48.0`（完结维护版）
 
-定位：轻量个人 AI 工作台；主线为 **维护收口、真实闭环验收、模块化与质量补强**，不堆叠重复壳层或多租户企业功能。
+## 状态
 
-## 当前状态
+Badseed 的主线功能已经完成并进入**维护模式**：后续只做安全修复、真实缺陷修复、依赖升级、文档勘误与必要的兼容性维护；不再追加重复壳层、多租户企业功能或与个人 AI 工作台定位无关的大模块。
 
-- ZCode 全量对标计划（`docs/ZCODE-PARITY-PLAN.zh-CN.md`）全部复选框已清零；v1.43.0 完成全仓审计与清理（详见 `docs/MAINTENANCE-AUDIT.zh-CN.md`），v1.47.0 完成历史边界更正（移动远控配对持久化、VSCode 真实宿主、离线队列定位）。
-- Codex 对标主线（`docs/CODEX-PARITY-PLAN.zh-CN.md`）已交付 CLI/TUI/ACP/app-server/OpenAPI；v1.47.0 收口剩余项：ACP `systemPrompt` append 模式、真实 SSH 长任务 + 移动端审批 E2E、VSCode 扩展真实宿主验收与 VSIX、部署脚本与离线文档站、黄金评测基线刷新。
-- v1.47.1 完成服务器优化：每日备份改为本地 04:00 计划点 + 启动漏备补跑 + 失败每小时重试；Nginx `/assets/` 静态直出、安全头对齐 Go 端、`upstream` keepalive 复用，源机 443 路径静态资源 P95 1.881ms → 0.707ms；生产公网回源隧道落点切到 Nginx 回环 HTTP `127.0.0.1:4401`，公网静态资源实际经 Nginx 直出。
-- v1.47.2 完成全仓开源替代审计：`gofeed` 替换 `watches.go` 与 `search.go` 两处手写 XML/RSS 解析并修复 Atom `<link href>` 读取；`excelize/v2` 替换花名册手写 OOXML 解析、`encoding/csv` 支持跨行引号；`Masterminds/semver/v3` 替换手写版本约束；`x/net/html` 替换预览 HTML 正则改写；`internal/shquote` 统一三处 shell 转义并复用 `mvdan.cc/sh/v3`。
-- v1.47.4 保留项收口：`docs_service` 改用 Mistune AST 解析 Markdown 并随部署安装依赖；`appserver` 接入 `go.lsp.dev/jsonrpc2` 报文编解码并保留畸形 JSON 续跑；插件 ZIP 路径改用 `io/fs.ValidPath` 且修复顶层目录解包；`safehttp` 改用 `net/netip` 与集中保留网段表；`apply_patch` 强制 `Begin/End Patch`；易支付验签改常量时间比较。
-- v1.47.3 复查补丁：代码审查 diff 解析改用 `go-gitdiff`（正确解析带空格路径、重命名/复制与行号）；`deploy.sh` 将 `docs_service/server.py` 纳入发布包、SHA256 校验、生产同步与 `badseed-docs` 重启/健康检查/失败恢复，修复生产 server.py 版本漂移（曾缺少 `.html` 正文抽取）。
-- 剩余工作清单、逐项设计与验收结果见 `docs/REMAINING-WORK-PLAN.zh-CN.md`；交互式终端工作台截图保留在 `docs/assets/screenshots/cli-tui*.png`。
+## 已完成主线（概要）
 
-## 已完成里程碑（摘要）
+- **核心底座**：Go 单二进制 + SQLite/React SPA，多模型对话、SSE、上下文压缩、资料库 / 笔记 / 记忆与 BYOK 模型。
+- **智能体与工作区**：多项目隔离、bwrap 严格沙箱、审批 / 先规划模式、子智能体、代码索引、LSP、Git 面板、快照与逐编辑回滚、Skills / 钩子 / Python 插件。
+- **自动化与生态**：工作流 DAG、模板、Webhook、提醒 / 监控 / RSS、MCP 客户端与服务端、Agent Plugins 1.0 专项市场。
+- **教学与交付**：改试卷助手、多模型对比、教学场景工作流、Windows WebView2 客户端、PWA、移动远控。
+- **客户端与协议**：`badseed-cli`、TUI、ACP（`session/*` 会话管理、配置项、`systemPrompt` append）、app-server、VSCode 扩展、Go SDK、OpenAPI 3.1。
+- **工程与运维**：观察性与告警、备份演练、资金与退款、管理后台、Docker Compose、systemd 安装、Nginx 模板、离线文档站、黄金评测 13 场景与 CI（含文档服务 / 文档站测试）。
+- **完结收口（v1.48.0）**：构建 / 部署缺口修复、死代码与旧内容清理、文档和架构图更新、三端同步与生产验收。详见 [CLOSEOUT-AUDIT.zh-CN.md](CLOSEOUT-AUDIT.zh-CN.md) 与 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。
 
-- v1.44.0：自托管任务云（`local / worktree / remote`）、任务详情与移动端审批、确定性代码审查、13 场景真实仓库评测、TUI 进阶、生态示例。
-- v1.45.0：ACP 会话管理（`list/delete/resume`）、`model/reasoning` 配置项、`fs.readTextFile` 读取代理、真实 Zed 冒烟。
-- v1.46.0：GPT/豆包式对话首页与输入栏、侧栏分组、移动端 44px 触控与 `+` 能力菜单。
-- v1.46.1：全仓缺陷清查、依赖升级（Vite 7 / esbuild / `pkg/sftp`）、手写 HTML 剥离/分享密码哈希/版本比较/diff 替换为成熟库、视觉回归基线冻结时钟。
-- v1.47.1：服务器优化与每日备份调度修复（04:00 计划点、漏备立即补跑、失败每小时重试）、Nginx `/assets/` 静态直出与安全头对齐、upstream keepalive、公网回源隧道改接 Nginx 回环 HTTP 入口。
-- v1.47.2：全仓开源替代（`gofeed` / `Masterminds/semver/v3` / 既有 `excelize/v2`、`x/net/html`、`mvdan.cc/sh/v3`），删除手写 RSS/Atom、XLSX OOXML、版本约束、预览 HTML 正则与重复 shell 转义实现，补对应回归测试并发布生产。
-- v1.47.3：复查补丁（`go-gitdiff` 替换审查 diff 手写解析、`deploy.sh` 同源发布并同步/回滚 `docs_service/server.py`，生产文档服务 HTML 抽取实测恢复），发布生产。
-- v1.47.4：保留项收口（Mistune Markdown AST、jsonrpc2 编解码、ZIP 路径标准校验、net/netip SSRF、apply_patch 边界、易支付常量时间验签），发布生产。
-- v1.47.0：教学场景工作流模板、移动远控配对 SQLite 持久化、ACP `systemPrompt` append、真实 SSH 长任务 + 移动端审批 E2E（修复文件内容空白裁剪缺陷）、VSCode 真实宿主验收与 VSIX、systemd/Docker/文档站部署脚本。
+## 维护原则
 
-## 后续方向
+1. 安全漏洞、数据损坏、构建 / 部署失败优先修复，并补可复现测试。
+2. 依赖升级以通过全部测试与 CI 为准，不为了追新引入破坏性大版本。
+3. 继续优先复用成熟开源库与标准协议，避免重新手写解析器、协议栈与通用算法。
+4. 公开仓库只保留 `main` 与三端同步（GitHub / Gitee / GitCode）；密钥、备份、运维记录与私有配置不进公开仓。
+5. 文档跟随代码同步更新，不保留过期审计、失效脚本或版本化旧截图文件名。
 
-1. **维护与质量**：保持全量 Go/前端/移动 E2E 与安全扫描绿灯；新增接口同时补测试与 OpenAPI。
-2. **体验一致性**：以 `docs/DESIGN.zh-CN.md` 的 ZCode Neutral 为唯一视觉基线，桌面与移动统一触控与无障碍标准。
-3. **智能体可靠性**：继续补真实远程/沙箱/审批闭环与失败恢复测试，不伪造“看起来完成”的状态。
+## 明确边界
 
-## 明确不做
-
-- 团队成员模型、细粒度 RBAC、多租户企业云与计费平台堆叠（保留会话只读分享，可选密码与有效期）。
-- 跨端 outbox 合并或把 Git 当图床/素材库/备份盘。
-- macOS / Linux 原生桌面壳（TUI + PWA 已覆盖），ACP 客户端 `terminal/*` 与 `fs.writeTextFile` 代理（工具仍在服务端沙箱执行）。
-- 不把评测写成营销数字，不用静态截图代替真实终端/浏览器测试。
-
-历史版本与发布实收见 `docs/CHANGELOG.zh-CN.md`。
+- ACP 不代理客户端 `fs.writeTextFile` 与 `terminal/*`；`logout` 未声明 API 认证能力（返回 `-32601`）。
+- macOS / Linux 以可安装 PWA 为主，不维护原生 Electron/Tauri 壳；Windows 保留 WebView2 轻客户端。
+- VSCode 扩展与 Windows 客户端未上架 Marketplace / 应用商店，通过 VSIX / GitHub Releases 分发。
+- 不提供团队 RBAC、跨端 outbox 合并、独立钱包账本（余额统一为 `users.balance_micro` + `balance_ledger`）。
+- 浏览器 `isolate_tabs` 仅是标签页隔离/审计能力，不是安全沙箱；命令与插件执行边界由 `bwrap`、工作区权限与严格沙箱配置承担。
+- 生产部署依赖目标机的 systemd / Docker、Nginx 与证书 / 域名配置；部署脚本不内置真实服务器地址或密钥。

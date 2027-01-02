@@ -1,13 +1,13 @@
 import { trackApiFailure } from "./telemetry"
 
-export type ModelSource = {
+type ModelSource = {
   kind: "own" | "platform"
   label: string
   host?: string
   provider?: string
 }
 
-export type AutoModelItem = {
+type AutoModelItem = {
   id: string
   name: string
   vision: boolean
@@ -16,7 +16,7 @@ export type AutoModelItem = {
   current?: boolean
 }
 
-export type AutoRouteItem = {
+type AutoRouteItem = {
   task: "fast" | "smart" | "vision"
   label: string
   model_id?: string
@@ -155,7 +155,7 @@ export type KnowledgeHit = {
   memory_kind?: string
 }
 
-export type ApiErrorKind = "http" | "timeout" | "offline" | "network" | "bad_response" | "aborted"
+type ApiErrorKind = "http" | "timeout" | "offline" | "network" | "bad_response" | "aborted"
 
 /** 结构化接口错误：保留状态码、错误类型与接口路径，供页面按真实原因提示，也便于问题反馈附带定位。 */
 export class ApiError extends Error {
@@ -186,7 +186,7 @@ function isOffline(): boolean {
 }
 
 /** 把 HTTP 状态码翻译成用户能看懂、能采取行动的原因，而不是一律“网络错误”。 */
-export function describeHttpFailure(status: number, serverMessage?: unknown, statusText?: string): string {
+function describeHttpFailure(status: number, serverMessage?: unknown, statusText?: string): string {
   const own = typeof serverMessage === "string" ? serverMessage.trim() : ""
   if (own) {
     if (status === 401) return own.includes("重新登录") ? own : `${own}，请重新登录（HTTP 401）`

@@ -39,6 +39,14 @@ build_docs() {
   python3 "$ROOT/deploy/build_docs_site.py" --out "$ROOT/docs-site" --clean
 }
 
+build_docs_optional() {
+  if python3 -c 'import markdown' >/dev/null 2>&1; then
+    build_docs
+  else
+    log "未安装 Python markdown 包，跳过离线文档站构建（需要时执行 pip install markdown 后重跑）"
+  fi
+}
+
 if [ "$MODE" = "docs" ]; then
   build_docs
   log "文档站已生成到 $ROOT/docs-site"
@@ -55,7 +63,7 @@ if [ "$MODE" = "docker" ]; then
     sed -i "s/^BS_SECRET=.*/BS_SECRET=$SECRET/" "$ENV_FILE"
     log "已生成 deploy/.env（请按需修改 BS_PUBLIC_URL / 模型通道后重新执行）"
   fi
-  build_docs
+  build_docs_optional
   docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "$ENV_FILE" up -d --build
   log "Docker 部署完成；主服务仅监听 127.0.0.1:4400，请在前方配置 HTTPS 反向代理"
   exit 0
@@ -73,16 +81,21 @@ DATA_DIR="${BADSEED_DATA_DIR:-/var/lib/badseed}"
 ETC_DIR="/etc/badseed-v2"
 SERVICE_USER="bsv2"
 
-# 运行期需要 bubblewrap 与 socat（严格沙箱 / 白名单代理）；缺失时尽力用系统包管理器安装。
-if ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; then
+# 运行期需要 bubblewrap、socat 与 Python venv（严格沙箱 / 白名单代理 / 文档服务）；缺失时尽力用系统包管理器安装。
+if ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap socat >/dev/null 2>&1 || log "bubblewrap / socat 安装失败，将沿用非严格沙箱"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap socat python3-venv >/dev/null 2>&1 || log "bubblewrap / socat / python3-venv 安装失败，请按提示手动补齐"
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y -q bubblewrap socat >/dev/null 2>&1 || log "bubblewrap / socat 安装失败，将沿用非严格沙箱"
+    dnf install -y -q bubblewrap socat python3 >/dev/null 2>&1 || log "bubblewrap / socat / python3 安装失败，请按提示手动补齐"
   else
-    log "未识别包管理器，请自行确认已安装 bubblewrap 与 socat"
+    log "未识别包管理器，请自行确认已安装 bubblewrap、socat 与 python3-venv"
   fi
+fi
+command -v python3 >/dev/null 2>&1 || { echo "缺少 python3：文档生成/抽取服务需要 Python 3.12+" >&2; exit 1; }
+if ! python3 -m venv --help >/dev/null 2>&1; then
+  echo "缺少 python3-venv：请安装后重试（Debian/Ubuntu: apt-get install python3-venv）" >&2
+  exit 1
 fi
 
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
@@ -123,16 +136,31 @@ BS_FREE_DAILY=20
 BS_MEMORY_AUTO=1
 BS_MAX_UPLOAD_MB=20
 BS_SANDBOX_STRICT=1
+BS_DOCS_URL=http://127.0.0.1:4501
 ENV
   chmod 640 "$ENV_FILE"
   chown root:"$SERVICE_USER" "$ENV_FILE"
   log "已生成 $ENV_FILE"
 fi
 
-install -m644 "$ROOT/deploy/badseed-v2.service" /etc/systemd/system/badseed-v2.service
+# 文档生成/抽取服务与主服务同机安装：复制 server.py 与锁版本依赖到独立 venv。
+install -m644 "$ROOT/docs_service/server.py" "$PREFIX/server.py"
+install -m644 "$ROOT/docs_service/requirements.txt" "$PREFIX/requirements.txt"
+if [ ! -x "$PREFIX/venv/bin/python" ]; then
+  python3 -m venv "$PREFIX/venv"
+fi
+log "安装文档服务依赖…"
+"$PREFIX/venv/bin/pip" install --quiet --disable-pip-version-check --no-input -r "$PREFIX/requirements.txt"
+chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX"
+
+# 用实际部署前缀/数据目录渲染 systemd 单元，支持 BADSEED_PREFIX / BADSEED_DATA_DIR 覆盖。
+sed -e "s#/opt/badseed-v2#$PREFIX#g" -e "s#/var/lib/badseed#$DATA_DIR#g" "$ROOT/deploy/badseed-v2.service" > /etc/systemd/system/badseed-v2.service
+sed -e "s#/opt/badseed-v2#$PREFIX#g" "$ROOT/deploy/badseed-docs.service" > /etc/systemd/system/badseed-docs.service
 systemctl daemon-reload
+systemctl enable --now badseed-docs
 systemctl enable --now badseed-v2
 
+build_docs_optional
 if [ -d "$ROOT/docs-site" ]; then
   rm -rf "$PREFIX/docs-site" && cp -r "$ROOT/docs-site" "$PREFIX/docs-site"
   chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX/docs-site"
@@ -144,7 +172,7 @@ if [ "$WITH_NGINX" = "1" ]; then
   if [ ! -d "/etc/nginx/ssl/$DOMAIN" ]; then
     log "未找到 /etc/nginx/ssl/$DOMAIN/fullchain.pem 与 privkey.pem；请先放置证书（例如 certbot）后再加载 nginx 配置"
   fi
-  sed "s/badseed\.example\.com/$DOMAIN/g" "$ROOT/deploy/nginx.badseed.conf" > /etc/nginx/conf.d/badseed.conf
+  sed -e "s/badseed\.example\.com/$DOMAIN/g" -e "s#/opt/badseed-v2#$PREFIX#g" "$ROOT/deploy/nginx.badseed.conf" > /etc/nginx/conf.d/badseed.conf
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx
     log "nginx 配置已加载：https://$DOMAIN"
@@ -154,5 +182,5 @@ if [ "$WITH_NGINX" = "1" ]; then
   fi
 fi
 
-log "systemd 部署完成：$PREFIX（服务名 badseed-v2，数据目录 $DATA_DIR）"
+log "systemd 部署完成：$PREFIX（服务名 badseed-v2 / badseed-docs，数据目录 $DATA_DIR）"
 log "健康检查：curl -fsS http://127.0.0.1:4400/api/health"

@@ -65,7 +65,7 @@ Get-Content .\BadseedDesktop-windows-amd64.exe.sha256
 
 ## 构建
 
-要求：Go 1.23+、[`rsrc`](https://github.com/akavel/rsrc)（构建脚本会自动安装 `v0.10.2`）。Windows 下打开 PowerShell：
+要求：Go 1.26.12+（与 `desktop/windows/go.mod` 一致）、[`rsrc`](https://github.com/akavel/rsrc)（构建脚本会自动安装 `v0.10.2`）。Windows 下打开 PowerShell：
 
 ```powershell
 cd desktop\windows

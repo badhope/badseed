@@ -1,6 +1,6 @@
 # Badseed 运行手册（部署 · 升级 · 回滚 · 备份恢复 · 模型 · 插件 · 排查）
 
-适用版本：`v1.18.0` 及以上（含 v1.22.0 图片生成 / 实时语音与本机 Docker / WSL 说明；v1.29.0 起全站采用 ZCode Neutral 中性主题，浅色 `#FAFAFA` 默认 + 中性深色，支持舒适/紧凑密度与减少动效；v1.43.0 完成全站中性色收口与旧内容清理，详见 `docs/DESIGN.zh-CN.md` 与 `docs/MAINTENANCE-AUDIT.zh-CN.md`）。本手册只写公开、可复现的操作；真实域名、服务器地址、密钥与账号一律放在你自己的私有环境或密钥管理器中，不进仓库。
+适用版本：`v1.48.0`（完结维护版；ZCode Neutral 中性主题，浅色 `#FAFAFA` 默认 + 中性深色，支持舒适/紧凑密度与减少动效）。本手册只写公开、可复现的操作；真实域名、服务器地址、密钥与账号一律放在你自己的私有环境或密钥管理器中，不进仓库。设计与收口记录见 `docs/DESIGN.zh-CN.md` 与 `docs/CLOSEOUT-AUDIT.zh-CN.md`。
 
 ## 1. 30 分钟本地启动与跑通测试
 
@@ -38,16 +38,21 @@ cd server
 go vet ./...
 go run ./cmd/openapi -check
 CGO_ENABLED=1 go test ./... -count=1
-go run ./cmd/badseed-ops eval          # 9 个确定性黄金场景 + 基线比较
+go run ./cmd/badseed-ops eval          # 13 个确定性黄金场景（9 基础 + 4 真实仓库任务）+ 基线比较
 
 # 前端
 cd ../web
 npm run lint -- --quiet
 npm run typecheck
 npm run build
+
+# 文档服务与离线文档站
+cd ..
+python3 docs_service/test_server.py
+python3 deploy/build_docs_site.py --out docs-site --clean
 ```
 
-> CI（`.github/workflows/ci.yml`）还会执行 `govulncheck`、`npm audit --omit=dev --audit-level=high`、生成 Go / npm CycloneDX SBOM，并构建 server 与 docs 两个 Docker 镜像。依赖更新由 `.github/dependabot.yml` 每周检查。
+> CI（`.github/workflows/ci.yml`）还会执行 `govulncheck`、`npm audit --omit=dev --audit-level=high`、生成 Go / npm CycloneDX SBOM、验证文档服务测试与静态文档站，并构建 server 与 docs 两个 Docker 镜像。依赖更新由 `.github/dependabot.yml` 每周检查。
 
 ## 2. 部署与升级
 
@@ -60,33 +65,32 @@ DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 bash deploy/deploy.sh
 
 `deploy/deploy.sh` 的流程：
 
-1. 构建前端（`npm run build`）与三个 Linux 静态二进制：`badseed`、`badseed-cli`、`badseed-ops`。
-2. 生成发布包并输出 SHA-256；包内附带 `SHA256SUMS`（三个二进制 + 前端入口）。远端解包前校验 `bsv2pkg.tgz.sha256` 与 `SHA256SUMS`，校验失败立即停止。
-3. 保存当前版本 `prev.tgz` 用于自动回滚，替换二进制与前端资源；历史带哈希的静态资源保留 45 天（最多 1200 个文件）。
+1. 构建前端（`npm run build`）、离线文档站（`deploy/build_docs_site.py`）与三个 Linux 静态二进制：`badseed`、`badseed-cli`、`badseed-ops`。
+2. 生成发布包并输出 SHA-256；包内附带 `SHA256SUMS`（三个二进制 + 前端入口 + 文档站入口 + 文档服务代码/依赖）以及 `web/`、`docs-site/`、`docs_service/`。远端解包前校验 `bsv2pkg.tgz.sha256` 与 `SHA256SUMS`，校验失败立即停止。
+3. 保存当前版本 `prev.tgz`（含二进制、前端与文档站）用于自动回滚，替换二进制、前端资源与文档站；历史带哈希的静态资源保留 45 天（最多 1200 个文件）。
 4. 写入 systemd drop-in：`BS_SANDBOX_STRICT=1` 与 cgroup v2 `Delegate=yes`，重启 `badseed-v2`。
 5. 健康检查：`/api/health` 必须返回期望版本号、`sandbox=bwrap`、`resources.available=true`；失败则自动恢复 `prev.tgz` 并重启。
-6. 成功后把 `$DEPLOY_DIR/releases/<时间戳>/SHA256SUMS` 留存，清理其他旧发布目录。
+6. 若已安装 `badseed-docs.service`，同步 `server.py` 与锁版本依赖（`docs_service/requirements.txt`）并验证 `:4501/health`，失败恢复旧 `server.py`。
+7. 成功后把 `$DEPLOY_DIR/releases/<时间戳>/SHA256SUMS` 留存，清理其他旧发布目录与临时回滚包。
 
-首次部署额外步骤（只做一次）：`useradd -r -s /usr/sbin/nologin bsv2`（或 systemd 单元中配置你自己的运行用户）、准备数据目录属主、配置反代 HTTPS 与 `BS_PUBLIC_URL`、在服务器上安装 `bubblewrap`/`socat`、可选安装 `playwright-mcp` 与 Chromium。
+首次部署可用 `sudo bash deploy/install.sh systemd --domain <你的域名> --with-nginx` 一次完成：创建运行用户、安装 `bubblewrap`/`socat`/Python venv、部署 `badseed-v2.service` 与 `badseed-docs.service`、生成随机 `/etc/badseed-v2/badseed.env`、构建并复制离线文档站；也可按需手工准备这些步骤。`playwright-mcp` 与 Chromium 为浏览器工具可选依赖。
 
-Nginx 参考 `deploy/nginx.badseed.conf`：`/assets/` 由 Nginx 直接从 `/opt/badseed-v2/web` 读盘（存在的哈希资源 200 `immutable`、缺失资源 404 `no-store`，并带与 Go 端一致的 CSP 等安全头），`upstream badseed_app` 开启 `keepalive 32` 复用连接；若部署目录或静态目录不同，需同步修改模板中的 `root` 路径。
+Nginx 参考 `deploy/nginx.badseed.conf`：`/assets/` 由 Nginx 直接从 `/opt/badseed-v2/web` 读盘（存在的哈希资源 200 `immutable`、缺失资源 404 `no-store`，并带与 Go 端一致的 CSP 等安全头），`/docs/` 从 `/opt/badseed-v2/docs-site` 提供离线文档站，`upstream badseed_app` 开启 `keepalive 32` 复用连接；若部署目录或静态目录不同，需同步修改模板中的 `root`/`alias` 路径（`install.sh` 会自动替换部署前缀）。
 
-模板同时包含监听 `127.0.0.1:4401` 的回环 HTTP 入口，供外部 TLS 边缘（或反向 SSH 回源隧道）接入：边缘终止 TLS 后把 `Host` 与 `X-Forwarded-*` 头透传进来，Nginx 统一处理静态 `/assets/` 并把其余请求反代到 Go `127.0.0.1:4400`（SSE 不缓冲、WebSocket 升级参数与 443 入口一致）。如果站点经由回源隧道暴露到公网，隧道本地落点应指向 `127.0.0.1:4401` 而不是 Go 的 `4400`，否则公网请求会绕过 Nginx 静态层；切换前先在源机用 `curl -H "Host: <域名>" http://127.0.0.1:4401/api/health` 与静态资源响应头确认，并保留原隧道单元备份以便回退。
+模板同时包含监听 `127.0.0.1:4401` 的回环 HTTP 入口，供外部 TLS 边缘（或反向 SSH 回源隧道）接入：边缘终止 TLS 后把 `Host` 与 `X-Forwarded-*` 头透传进来，Nginx 统一处理静态 `/assets/`、`/docs/` 文档站并把其余请求反代到 Go `127.0.0.1:4400`（SSE 不缓冲、WebSocket 升级参数与 443 入口一致）。如果站点经由回源隧道暴露到公网，隧道本地落点应指向 `127.0.0.1:4401` 而不是 Go 的 `4400`，否则公网请求会绕过 Nginx 静态层；切换前先在源机用 `curl -H "Host: <域名>" http://127.0.0.1:4401/api/health`、`/docs/` 与静态资源响应头确认，并保留原隧道单元备份以便回退。
 
 ### 手动回滚
 
-```bash
-# 方式 A：使用仓库脚本（按需传入目标目录 / 版本）
-DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 bash deploy/rollback.sh
+`deploy.sh` 上线成功后会清理 `prev.tgz` 并只保留最新发布目录，因此不再提供会失效的独立回滚脚本。人工回滚请在发布机检出上一个已验证的提交或标签后重新执行发布：
 
-# 方式 B：手工
-systemctl stop badseed-v2
-# 在 $DEPLOY_DIR/releases/<上次时间戳>/ 中恢复 prev.tgz 到 $DEPLOY_DIR，确认属主后启动
-systemctl start badseed-v2
+```bash
+# 在仓库中切换到上一个已验证版本，再重新发布
+git checkout <上一个标签或提交>
+DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 bash deploy/deploy.sh
 curl -fsS http://127.0.0.1:4400/api/health
 ```
 
-回滚只替换程序与前端，不动 `data/` 与数据库；若新版本包含迁移，旧二进制通常可读取新增列/表（SQLite 迁移均为增量 `ALTER TABLE ADD COLUMN` / `CREATE TABLE IF NOT EXISTS`），但仍建议回滚前先手动备份一次数据库。
+发布失败但尚未清理 `prev.tgz` 时，`deploy.sh` 会先自动恢复上一版二进制、前端与文档站。人工回滚只替换程序、前端、文档站与文档服务，不动 `data/` 与数据库；若新版本包含迁移，旧二进制通常可读取新增列/表（SQLite 迁移均为增量 `ALTER TABLE ADD COLUMN` / `CREATE TABLE IF NOT EXISTS`），但仍建议回滚前先手动备份一次数据库。
 
 ## 3. 备份、恢复与演练
 
@@ -208,8 +212,8 @@ scrape_configs:
 
 ## 7. 黄金评测（Agent Eval）
 
-- 用例：`file_modify`、`apply_patch`、`grep`、`bash_policy`、`browser_click`（stdin MCP 模拟浏览器点击）、`tool_approval`（确认模式+审批放行）、`workflow`、`memory_retrieval`、`fault_recovery`，全部通过真实 HTTP API 与任务引擎执行，脚本化模型只负责给出确定性回复，不绕过任何工具/审批/工作流代码。
-- 基线：`docs/eval/golden-baseline.json` 记录通过率（9/9）、工具成功率（含策略拒绝与故意读取失败的 2 个预期失败调用）、平均轮数与失败原因分布；`go test ./internal/agenteval` 会运行并比较基线，CI 每次 push/PR 自动执行。
+- 用例：9 个基础场景 `file_modify`、`apply_patch`、`grep`、`bash_policy`、`browser_click`（stdin MCP 模拟浏览器点击）、`tool_approval`（确认模式+审批放行）、`workflow`、`memory_retrieval`、`fault_recovery`，加 4 个真实仓库任务基准 `repo_bugfix`、`repo_add_test`、`repo_split_file`、`repo_rename_symbol`（修复 bug / 补测试 / 拆分文件 / 跨文件重命名）；全部通过真实 HTTP API 与任务引擎执行，脚本化模型只负责给出确定性回复，不绕过任何工具/审批/工作流代码。
+- 基线：`docs/eval/golden-baseline.json` 记录通过率（13/13）、工具成功率（含策略拒绝与故意读取失败的 2 个预期失败调用）、平均轮数与失败原因分布；`go test ./internal/agenteval` 会运行并比较基线，CI 每次 push/PR 自动执行。
 - 更新基线（确认是有意变更后）：`cd server && UPDATE_GOLDEN_BASELINE=1 go test ./internal/agenteval -run TestGoldenEvalBaseline -count=1`，再提交 `docs/eval/golden-baseline.json`。
 - 命令行：`badseed-ops eval`（确定性 + 基线比较，失败退出码 1）；`badseed-ops eval -update-baseline` 更新基线；`badseed-ops eval -real -base-url https://your-upstream/v1 -api-key "$KEY" -model your-model` 用真实上游模型跑轻量回归（file_modify / apply_patch / grep / memory_retrieval / fault_recovery 5 项，临时数据目录，不碰生产数据；也可通过 `BS_EVAL_BASE_URL` / `BS_EVAL_API_KEY` / `BS_EVAL_MODEL` 提供）。
 
@@ -234,11 +238,12 @@ scrape_configs:
 
 ## 9. 发版检查清单
 
-- [ ] 版本号同步：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json`、`docs/openapi.json`。
+- [ ] 版本号同步：`server/internal/version/version.go`、`web/package.json`、`web/package-lock.json`、`docs/openapi.json`、`docs/eval/golden-baseline.json`。
 - [ ] `go vet ./...`、`go run ./cmd/openapi -check`、`CGO_ENABLED=1 go test ./... -count=1` 全部通过。
-- [ ] `go run ./cmd/badseed-ops eval` 通过且基线无意外回退。
+- [ ] `go run ./cmd/badseed-ops eval` 通过（13/13）且基线无意外回退。
 - [ ] `npm run lint -- --quiet`、`npm run typecheck`、`npm run build` 通过。
+- [ ] `python3 docs_service/test_server.py` 与 `python3 deploy/build_docs_site.py --out docs-site --clean` 通过。
 - [ ] `docs/CHANGELOG.zh-CN.md`、`README.md`、路线图与 PRD 已更新；公开文档不含密钥、真实服务器/邮箱/私有仓信息。
-- [ ] `DEPLOY_HOST=... bash deploy/deploy.sh` 成功并保留 `SHA256SUMS`。
-- [ ] 线上 `/api/health` 版本与沙箱状态正确；`/metrics` 鉴权抓取有数据；管理后台「可观测」可看趋势与 trace；备份演练有记录。
+- [ ] `DEPLOY_HOST=... bash deploy/deploy.sh` 成功并保留 `SHA256SUMS`；`docs-site/` 已上线且 `/docs/` 不是 SPA 回退页。
+- [ ] 线上 `/api/health` 版本、沙箱状态与文档服务 `/health`（Mistune）正确；`/metrics` 鉴权抓取有数据；管理后台「可观测」可看趋势与 trace；备份演练有记录。
 - [ ] 三端同步（GitHub / Gitee / GitCode）仅 `main`，无凭据/临时数据进入提交。
