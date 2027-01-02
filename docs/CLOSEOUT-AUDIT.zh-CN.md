@@ -50,7 +50,13 @@ v1.48.0 是一次**只修缺陷、清残留、补部署、对齐文档**的收�
 - `python3 docs_service/test_server.py`：8 项全部通过。
 - `python3 deploy/build_docs_site.py --out docs-site --clean`：11 页构建成功。
 - `bash -n deploy/*.sh`、`node --check` 扩展与示例脚本通过；CI YAML 可解析。
-- 生产发布后核验：`/api/health` 返回 1.48.0 且沙箱 / 资源状态正常，`badseed-v2`、`badseed-docs`、`nginx` 服务 active，`/docs/` 返回离线文档站，OpenAPI / 文档服务健康与匿名桌面 / 移动页面真实浏览器验收通过，生产数据库 `quick_check = ok`。
+生产发布后核验（2027-01-02）：
+
+- `/api/health`、Nginx 回源 `/api/health` 与公网 `https://bs.badhope.top/api/health` 均返回 `1.48.0`，`sandbox=bwrap`、`sandbox_strict=true`、`resources.available=true`；`badseed-v2`、`badseed-docs`、`nginx` 三个服务均 active。
+- `/docs/` 返回真正的离线文档站 `index.html`（标题「文档首页 · Badseed 文档」），`/docs/closeout.html` 可访问，缺失文档页返回 404；发布包 `SHA256SUMS` 中的 7 项校验全部通过。
+- `/api/openapi.json` 为 `1.48.0 / 353 paths`；文档服务 `/health` 返回 `{"ok":true,"service":"badseed-docs","parser":"mistune"}`。
+- 生产数据库 `quick_check=ok`（users 20 / sessions 42 / messages 275）；`badseed-ops backup-drill` 解密校验最新备份通过，`badseed-ops db-audit` 索引与查询计划检查通过。
+- 匿名真实浏览器验收：桌面 1440×900 首页、移动 390×844 首页、`/?login=1` 登录卡及文档站桌面页均为 HTTP 200、无横向溢出；生产 `web/index.html` 与本地构建 SHA-256 一致。
 
 ## 6. 明确边界
 
