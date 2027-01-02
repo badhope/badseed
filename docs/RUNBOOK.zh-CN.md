@@ -66,7 +66,7 @@ DEPLOY_HOST=root@your-server DEPLOY_DIR=/opt/badseed-v2 bash deploy/deploy.sh
 `deploy/deploy.sh` 的流程：
 
 1. 构建前端（`npm run build`）、离线文档站（`deploy/build_docs_site.py`）与三个 Linux 静态二进制：`badseed`、`badseed-cli`、`badseed-ops`。
-2. 生成发布包并输出 SHA-256；包内附带 `SHA256SUMS`（三个二进制 + 前端入口 + 文档站入口 + 文档服务代码/依赖）以及 `web/`、`docs-site/`、`docs_service/`。远端解包前校验 `bsv2pkg.tgz.sha256` 与 `SHA256SUMS`，校验失败立即停止。
+2. 生成发布包并输出 SHA-256；包内附带 `SHA256SUMS`（三个二进制 + 前端入口 + 文档站入口 + 文档服务代码/依赖）以及 `web/`、`docs-site/`、`docs_service/`。远端解包前校验 `bsv2pkg.tgz.sha256` 与 `SHA256SUMS`，校验失败立即停止；上线完成后在发布目录按实际安装路径生成 `SHA256SUMS`，可在部署目录执行 `sha256sum -c releases/latest/SHA256SUMS` 复核。
 3. 保存当前版本 `prev.tgz`（含二进制、前端与文档站）用于自动回滚，替换二进制、前端资源与文档站；历史带哈希的静态资源保留 45 天（最多 1200 个文件）。
 4. 写入 systemd drop-in：`BS_SANDBOX_STRICT=1` 与 cgroup v2 `Delegate=yes`，重启 `badseed-v2`。
 5. 健康检查：`/api/health` 必须返回期望版本号、`sandbox=bwrap`、`resources.available=true`；失败则自动恢复 `prev.tgz` 并重启。

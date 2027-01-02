@@ -107,7 +107,6 @@ cp /tmp/bsv2newassets.txt "$REMOTE/web/build-assets.txt"
 rm -rf "$REMOTE/docs-site" && cp -r /tmp/bsv2x/docs-site "$REMOTE/docs-site"
 install -m755 /tmp/bsv2x/badseed-cli "$REMOTE/badseed-cli"
 install -m755 /tmp/bsv2x/badseed-ops "$REMOTE/badseed-ops"
-install -m644 /tmp/bsv2x/SHA256SUMS "$REL/SHA256SUMS"
 ln -sfn "$REMOTE/badseed-cli" /usr/local/bin/badseed-cli
 ln -sfn "$REMOTE/badseed-ops" /usr/local/bin/badseed-ops
 chown -R bsv2:bsv2 "$REMOTE/badseed" "$REMOTE/badseed-cli" "$REMOTE/badseed-ops" "$REMOTE/web" "$REMOTE/docs-site"
@@ -155,6 +154,7 @@ if [ -f "$REMOTE/server.py" ] && [ -f /tmp/bsv2x/docs_service/server.py ]; then
     fi
   fi
   install -m644 -o bsv2 -g bsv2 /tmp/bsv2x/docs_service/server.py "$REMOTE/server.py"
+  install -m644 -o bsv2 -g bsv2 /tmp/bsv2x/docs_service/requirements.txt "$REMOTE/requirements.txt"
   if systemctl cat badseed-docs.service >/dev/null 2>&1; then
     systemctl restart badseed-docs || true
     DOC_OK=0
@@ -173,6 +173,14 @@ if [ -f "$REMOTE/server.py" ] && [ -f /tmp/bsv2x/docs_service/server.py ]; then
     fi
   fi
 fi
+# 发布目录校验和按实际安装路径生成，便于在部署目录直接执行 sha256sum -c releases/latest/SHA256SUMS。
+( cd "$REMOTE"
+  MANIFEST_FILES="badseed badseed-cli badseed-ops web/index.html docs-site/index.html"
+  [ -f server.py ] && MANIFEST_FILES="$MANIFEST_FILES server.py"
+  [ -f requirements.txt ] && MANIFEST_FILES="$MANIFEST_FILES requirements.txt"
+  # shellcheck disable=SC2086
+  sha256sum $MANIFEST_FILES > "$REL/SHA256SUMS"
+)
 # 上线成功后清理旧回滚包；只保留当前最新发布目录。
 rm -f "$REL/prev.tgz" "$REL/prev-server.py"
 ls -1dt "$REMOTE"/releases/2* 2>/dev/null | tail -n +2 | xargs -r rm -rf
